@@ -9,3 +9,4 @@ PANEFSG004 | RepositoryRegistration | Error | Repository types and contracts mus
 PANEFSG005 | ReadDbModelRegistration | Error | Read models must be accessible from generated code
 PANEFSG006 | ReadDbModelRegistration | Error | Read models must not be open generic types
 PANEFSG007 | EntityConfigurationRegistration | Error | Entity configurations and their entity types must be accessible from generated code
+PANEFSG008 | Sorting | Error | Enumeration sorting fields must match the projected model and provide a display name

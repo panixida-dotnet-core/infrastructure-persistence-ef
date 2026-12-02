@@ -13,6 +13,27 @@ public sealed class SortingGeneratorTests
             .Select(path => MetadataReference.CreateFromFile(path))
     ];
 
+    [Fact(DisplayName = "Sorting generator rejects an enumeration mapping without a public display name")]
+    public void Generate_RejectsEnumerationWithoutDisplayName()
+    {
+        var source = """
+            using PANiXiDA.Core.Domain.Enumerations;
+
+            public sealed class Status(int id, string name) : Enumeration<Status>(id, name);
+            public record Model(string Status);
+            public partial class Sorting : IReadModelSorting<Model>
+            {
+                private static readonly EnumerationSortMapping<Model, Status> StatusSort = new(item => item.Status);
+
+                public static SortingParameters DefaultSorting { get; } = SortingParameters.None;
+            }
+            """;
+
+        var result = Generate(source, expectedDiagnostic: "PANEFSG008");
+
+        result.GeneratedSources.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Sorting generator emits typed nullable nested selectors and ignores unsupported members")]
     public void Generate_EmitsTypedPropertyPaths()
     {
