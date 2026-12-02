@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
@@ -30,7 +31,12 @@ public sealed class SortingGenerator : IIncrementalGenerator
 
     private static readonly DiagnosticDescriptor InvalidEnumerationMapping = new(
         "PANEFSG008", "Invalid enumeration sorting mapping",
-        "Enumeration mapping '{0}' must be a static readonly field for '{1}' whose concrete enumeration type exposes a public string DisplayName",
+        "Enumeration mapping '{0}' must be a static readonly field for '{1}' initialized with a lambda that selects a public string property directly; the concrete enumeration type must expose a public string DisplayName",
+        "Sorting", DiagnosticSeverity.Error, true);
+
+    private static readonly DiagnosticDescriptor DuplicateEnumerationMapping = new(
+        "PANEFSG009", "Duplicate enumeration sorting mapping",
+        "Enumeration mappings '{0}' and '{1}' both select the property '{2}'",
         "Sorting", DiagnosticSeverity.Error, true);
 
     /// <summary>
@@ -39,23 +45,26 @@ public sealed class SortingGenerator : IIncrementalGenerator
     /// <param name="context">The generator initialization context.</param>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var contract = context.CompilationProvider.Select(static (compilation, _) =>
-            compilation.GetTypeByMetadataName("PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting.IReadModelSorting`1"));
         var sortingTypes = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is TypeDeclarationSyntax { BaseList: not null },
                 static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) as INamedTypeSymbol)
-            .Combine(contract)
-            .Where(static pair => pair.Left is { IsAbstract: false }
-                && pair.Right is not null && pair.Left.AllInterfaces.Any(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, pair.Right)))
-            .Collect();
+            .Where(static type => type is { IsAbstract: false })
+            .Collect()
+            .Combine(context.CompilationProvider);
 
-        context.RegisterSourceOutput(sortingTypes, static (output, candidates) => Generate(output, candidates));
+        context.RegisterSourceOutput(sortingTypes, static (output, input) => Generate(output, input.Left, input.Right));
     }
 
-    private static void Generate(SourceProductionContext context, ImmutableArray<(INamedTypeSymbol? Left, INamedTypeSymbol? Right)> candidates)
+    private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol?> candidates, Compilation compilation)
     {
+        var contract = compilation.GetTypeByMetadataName("PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting.IReadModelSorting`1");
+        if (contract is null)
+        {
+            return;
+        }
+
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (candidate, contract) in candidates)
+        foreach (var candidate in candidates)
         {
             var sortingType = candidate!;
             if (!seen.Add(sortingType))
@@ -64,6 +73,11 @@ public sealed class SortingGenerator : IIncrementalGenerator
             }
 
             var contracts = sortingType.AllInterfaces.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract)).ToArray();
+            if (contracts.Length == 0)
+            {
+                continue;
+            }
+
             if (contracts.Length == 1 && sortingType.FindImplementationForInterfaceMember(contracts[0].GetMembers("ApplySorting").Single()) is not null)
             {
                 continue;
@@ -104,30 +118,30 @@ public sealed class SortingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var mappings = GetEnumerationMappings(context, sortingType, model, contract!);
+            var mappings = GetEnumerationMappings(context, compilation, sortingType, model, contract, access, guards);
             if (mappings is null)
             {
                 continue;
             }
 
-            var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models),
-                mappings, nullableProjection: guards.Count > 0);
+            var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models), mappings);
             var hintName = (sortingType.ContainingNamespace.IsGlobalNamespace ? "" : sortingType.ContainingNamespace.ToDisplayString() + ".")
                 + string.Join("_", containers.Select(type => type.MetadataName)) + ".Sorting.g.cs";
             context.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
         }
     }
 
-    private static List<(IFieldSymbol Field, INamedTypeSymbol Enumeration)>? GetEnumerationMappings(
-        SourceProductionContext context, INamedTypeSymbol sortingType, INamedTypeSymbol model, INamedTypeSymbol contract)
+    private static Dictionary<string, EnumerationMapping>? GetEnumerationMappings(SourceProductionContext context,
+        Compilation compilation, INamedTypeSymbol sortingType, INamedTypeSymbol model, INamedTypeSymbol contract,
+        string access, List<string> guards)
     {
+        var mappings = new Dictionary<string, EnumerationMapping>(StringComparer.Ordinal);
         var mappingType = contract.ContainingNamespace.GetTypeMembers("EnumerationSortMapping", 2).SingleOrDefault();
         if (mappingType is null)
         {
-            return [];
+            return mappings;
         }
 
-        var mappings = new List<(IFieldSymbol, INamedTypeSymbol)>();
         var invalid = false;
         foreach (var field in sortingType.GetMembers().OfType<IFieldSymbol>())
         {
@@ -139,7 +153,8 @@ public sealed class SortingGenerator : IIncrementalGenerator
 
             if (field is not { IsStatic: true, IsReadOnly: true }
                 || !SymbolEqualityComparer.IncludeNullability.Equals(type.TypeArguments[0], model)
-                || type.TypeArguments[1] is not INamedTypeSymbol enumeration
+                || type.TypeArguments[1] is not INamedTypeSymbol { IsAbstract: false } enumeration
+                || ContainsTypeParameter(enumeration)
                 || !Properties(enumeration).Any(property => property is
                 {
                     Name: "DisplayName",
@@ -148,7 +163,8 @@ public sealed class SortingGenerator : IIncrementalGenerator
                     GetMethod.DeclaredAccessibility: Accessibility.Public,
                     Type.SpecialType: SpecialType.System_String,
                     NullableAnnotation: not NullableAnnotation.Annotated
-                }))
+                })
+                || GetMappedProperty(compilation, field, context.CancellationToken) is not { } property)
             {
                 context.ReportDiagnostic(Diagnostic.Create(InvalidEnumerationMapping, field.Locations[0],
                     field.Name, model.ToDisplayString()));
@@ -156,15 +172,72 @@ public sealed class SortingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            mappings.Add((field, enumeration));
+            if (mappings.TryGetValue(property.Name, out var existing))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(DuplicateEnumerationMapping, field.Locations[0],
+                    existing.Field.Name, field.Name, property.Name));
+                invalid = true;
+                continue;
+            }
+
+            mappings.Add(property.Name, new EnumerationMapping(field, enumeration, GuardSelector(access + ".@" + property.Name, "string", guards)));
         }
 
         return invalid ? null : mappings;
     }
 
+    private static IPropertySymbol? GetMappedProperty(Compilation compilation, IFieldSymbol field, CancellationToken cancellationToken)
+    {
+        if (field.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax(cancellationToken) is not VariableDeclaratorSyntax { Initializer.Value: var initializer })
+        {
+            return null;
+        }
+
+        var semanticModel = compilation.GetSemanticModel(initializer.SyntaxTree);
+        if (semanticModel.GetOperation(initializer, cancellationToken) is not IObjectCreationOperation { Arguments.Length: 1 } creation
+            || creation.Arguments[0].Value is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
+            || lambda.Syntax is not LambdaExpressionSyntax { Body: ExpressionSyntax }
+            || lambda.Body.Operations.Length != 1
+            || lambda.Body.Operations[0] is not IReturnOperation { ReturnedValue: IPropertyReferenceOperation reference }
+            || reference.Property is not
+            {
+                IsStatic: false,
+                IsIndexer: false,
+                ReturnsByRef: false,
+                ReturnsByRefReadonly: false,
+                GetMethod.DeclaredAccessibility: Accessibility.Public,
+                Type.SpecialType: SpecialType.System_String
+            })
+        {
+            return null;
+        }
+
+        var receiver = reference.Instance;
+        if (receiver is IPropertyReferenceOperation
+            {
+                Property: { Name: "Value", ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
+                Instance: var nullableReceiver
+            })
+        {
+            receiver = nullableReceiver;
+        }
+
+        return receiver is IParameterReferenceOperation parameter
+            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, lambda.Symbol.Parameters[0])
+            ? reference.Property
+            : null;
+    }
+
+    private sealed class EnumerationMapping(IFieldSymbol field, INamedTypeSymbol enumeration, string selector)
+    {
+        public IFieldSymbol Field { get; } = field;
+        public INamedTypeSymbol Enumeration { get; } = enumeration;
+        public string Selector { get; } = selector;
+    }
+
     private static string BuildSource(INamedTypeSymbol sortingType, INamedTypeSymbol model, INamedTypeSymbol[] containers,
         List<(string Path, string Selector)> paths, string projectionRewriter,
-        List<(IFieldSymbol Field, INamedTypeSymbol Enumeration)> mappings, bool nullableProjection)
+        Dictionary<string, EnumerationMapping> mappings)
     {
         var modelName = model.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
             SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
@@ -174,6 +247,8 @@ public sealed class SortingGenerator : IIncrementalGenerator
         const string directionType = "global::PANiXiDA.Core.Application.Querying.Sorting.SortDirection";
         var sortingTypeName = sortingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var enumerationCache = mappings.Count > 0 ? GetEnumerationCacheName(sortingType) : "";
+        var selectorType = $"global::System.Linq.Expressions.Expression<global::System.Func<{modelName}, ";
+        var keysType = $"({selectorType}int>> Ascending, {selectorType}int>> Descending, {selectorType}string?>> Code)";
         var source = new StringBuilder("#nullable enable\n");
         if (!sortingType.ContainingNamespace.IsGlobalNamespace)
         {
@@ -220,25 +295,22 @@ public sealed class SortingGenerator : IIncrementalGenerator
             .AppendLine("throw new global::System.ArgumentOutOfRangeException(nameof(sortingParameters), field.Order, \"Unsupported sorting direction.\");")
             .AppendLine("}");
 
-        if (mappings.Count > 0)
-        {
-            source.Append("if (field.Field is not null && ").Append(enumerationCache).AppendLine(".ByField.TryGetValue(field.Field, out var keys))")
-                .AppendLine("{")
-                .Append("var position = field.Order == ").Append(directionType).AppendLine(".Desc ? keys.Descending : keys.Ascending;")
-                .Append("ordered = Order(query, ordered, position, ").Append(directionType).AppendLine(".Asc);")
-                .AppendLine("ordered = Order(query, ordered, keys.Code, field.Order);")
-                .AppendLine("continue;")
-                .AppendLine("}");
-        }
-
         source.AppendLine("ordered = field.Field switch")
             .AppendLine("{");
 
         foreach (var path in paths.OrderBy(path => path.Path, StringComparer.Ordinal))
         {
             source.Append("var name when global::System.String.Equals(name, ").Append(SymbolDisplay.FormatLiteral(path.Path, true))
-                .Append(", global::System.StringComparison.OrdinalIgnoreCase) => Order(query, ordered, item => ")
-                .Append(path.Selector).AppendLine(", field.Order),");
+                .Append(", global::System.StringComparison.OrdinalIgnoreCase) => ");
+            if (mappings.TryGetValue(path.Path, out var mapping))
+            {
+                source.Append("OrderEnumeration(query, ordered, ").Append(enumerationCache).Append(".@")
+                    .Append(mapping.Field.Name).AppendLine(", field.Order),");
+            }
+            else
+            {
+                source.Append("Order(query, ordered, item => ").Append(path.Selector).AppendLine(", field.Order),");
+            }
         }
 
         source.AppendLine("_ => throw new global::System.ArgumentException($\"Sorting field '{field.Field}' is not supported.\", nameof(sortingParameters))")
@@ -268,10 +340,21 @@ public sealed class SortingGenerator : IIncrementalGenerator
                 .AppendLine("}");
         }
 
+        if (mappings.Count > 0)
+        {
+            source.Append("static ").Append(orderedType).Append(" OrderEnumeration(").Append(queryType).Append(" source, ")
+                .Append(orderedType).Append("? previous, ").Append(keysType).Append(" keys, ").Append(directionType).AppendLine(" direction)")
+                .AppendLine("{")
+                .Append("var position = direction == ").Append(directionType).AppendLine(".Desc ? keys.Descending : keys.Ascending;")
+                .Append("var byPosition = Order(source, previous, position, ").Append(directionType).AppendLine(".Asc);")
+                .AppendLine("return Order(source, byPosition, keys.Code, direction);")
+                .AppendLine("}");
+        }
+
         source.AppendLine("}");
         if (mappings.Count > 0)
         {
-            AppendEnumerationCache(source, modelName, sortingTypeName, enumerationCache, mappings, nullableProjection);
+            AppendEnumerationCache(source, keysType, sortingTypeName, enumerationCache, mappings.Values);
         }
 
         source.Append(projectionRewriter);
@@ -295,28 +378,22 @@ public sealed class SortingGenerator : IIncrementalGenerator
         return name;
     }
 
-    private static void AppendEnumerationCache(StringBuilder source, string modelName, string sortingTypeName, string cacheName,
-        List<(IFieldSymbol Field, INamedTypeSymbol Enumeration)> mappings, bool nullableProjection)
+    private static void AppendEnumerationCache(StringBuilder source, string keysType, string sortingTypeName, string cacheName,
+        IEnumerable<EnumerationMapping> mappings)
     {
-        var selectorType = $"global::System.Linq.Expressions.Expression<global::System.Func<{modelName}, ";
         source.Append("private static class ").AppendLine(cacheName)
-            .AppendLine("{")
-            .Append("internal static readonly global::System.Collections.Generic.Dictionary<string, (")
-            .Append(selectorType).Append("int>> Ascending, ")
-            .Append(selectorType).Append("int>> Descending, ")
-            .Append(selectorType).AppendLine("string?>> Code)> ByField = new(global::System.StringComparer.OrdinalIgnoreCase)")
             .AppendLine("{");
 
-        foreach (var (field, enumeration) in mappings)
+        foreach (var mapping in mappings.OrderBy(mapping => mapping.Field.Name, StringComparer.Ordinal))
         {
-            var mapping = sortingTypeName + ".@" + field.Name;
-            source.Append("{ ").Append(mapping).Append(".FieldName, ").Append(mapping).Append(".CreateSortKeys(")
-                .Append(enumeration.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
-                .Append(".GetAll(), static value => value.DisplayName, nullableProjection: ")
-                .Append(nullableProjection ? "true" : "false").AppendLine(") },");
+            source.Append("internal static readonly ").Append(keysType).Append(" @").Append(mapping.Field.Name)
+                .Append(" = ").Append(sortingTypeName).Append(".@").Append(mapping.Field.Name)
+                .Append(".CreateSortKeys(static item => ").Append(mapping.Selector).Append(", ")
+                .Append(mapping.Enumeration.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+                .AppendLine(".GetAll(), static value => value.DisplayName);");
         }
 
-        source.AppendLine("};\n}");
+        source.AppendLine("}");
     }
 
     private static void CollectPaths(INamedTypeSymbol model, string prefix, string access, List<string> guards,
@@ -358,9 +435,7 @@ public sealed class SortingGenerator : IIncrementalGenerator
         if (IsScalar(type))
         {
             var resultType = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var selector = guards.Count == 0 ? propertyAccess
-                : string.Join(" || ", guards) + " ? default(" + resultType + "?) : " + propertyAccess;
-            projection.Paths.Add((path, selector));
+            projection.Paths.Add((path, GuardSelector(propertyAccess, resultType, guards)));
             return;
         }
 
@@ -382,6 +457,11 @@ public sealed class SortingGenerator : IIncrementalGenerator
 
             CollectPaths(nested, path + ".", propertyAccess + (nullable ? ".Value" : ""), nestedGuards, traversal.Ancestors, projection, cancellationToken);
         }
+    }
+
+    private static string GuardSelector(string access, string resultType, List<string> guards)
+    {
+        return guards.Count == 0 ? access : string.Join(" || ", guards) + " ? default(" + resultType + "?) : " + access;
     }
 
     internal static IEnumerable<IPropertySymbol> Properties(INamedTypeSymbol model)

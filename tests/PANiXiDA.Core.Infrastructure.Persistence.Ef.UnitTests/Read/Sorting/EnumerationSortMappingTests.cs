@@ -1,3 +1,4 @@
+using PANiXiDA.Core.Application.Querying.Sorting;
 using PANiXiDA.Core.Domain.Enumerations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
 
@@ -13,52 +14,56 @@ public sealed partial class EnumerationSortMappingTests
         create.Should().Throw<ArgumentNullException>().WithParameterName("field");
     }
 
-    [Fact(DisplayName = "Enumeration mappings require a direct property selector")]
-    public void Constructor_RejectsComputedSelector()
+    [Fact(DisplayName = "Generated enumeration sorting orders unranked codes by display name and handles null reference projections")]
+    public void ApplySorting_OrdersByDisplayNameAndGuardsNullReference()
     {
-        var create = () => new EnumerationSortMapping<Projection, Status>(item => item.Code!.ToUpper());
-
-        create.Should().Throw<ArgumentException>().WithParameterName("field");
-    }
-
-    [Fact(DisplayName = "Enumeration mapping orders unranked codes by display name and handles null reference projections")]
-    public void CreateSortKeys_OrdersByDisplayNameAndGuardsNullReference()
-    {
-        var mapping = new EnumerationSortMapping<Projection?, Status>(item => item!.Code);
         Projection?[] projections = [new("Unknown"), new("A"), null, new("Z"), new(null)];
 
-        var keys = mapping.CreateSortKeys([Status.A, Status.Z], status => status.DisplayName, nullableProjection: true);
-        var sorted = projections.AsQueryable().OrderBy(keys.Ascending).ThenBy(keys.Code).ToArray();
+        var sorted = ReferenceSorting.ApplySorting(projections.AsQueryable(), SortingParameters.Ascending("code")).ToArray();
 
-        mapping.FieldName.Should().Be(nameof(Projection.Code));
         sorted.Should().Equal(new Projection("Z"), new Projection("A"), null, new Projection(null), new Projection("Unknown"));
     }
 
-    [Fact(DisplayName = "Enumeration mapping handles null value projections")]
-    public void CreateSortKeys_GuardsNullValueProjection()
+    [Theory(DisplayName = "Generated enumeration sorting handles nullable struct projections in both directions")]
+    [InlineData(SortDirection.Asc, "Z", "A")]
+    [InlineData(SortDirection.Desc, "A", "Z")]
+    public void ApplySorting_GuardsNullValueProjection(SortDirection direction, string first, string second)
     {
-        var mapping = new EnumerationSortMapping<ValueProjection?, Status>(item => item!.Value.Code);
         ValueProjection?[] projections = [null, new("Z"), new("A")];
+        var criteria = SortingParameters.Of(new SortField("code", direction));
 
-        var keys = mapping.CreateSortKeys([Status.A, Status.Z], status => status.DisplayName, nullableProjection: true);
-        var sorted = projections.AsQueryable().OrderBy(keys.Descending).ThenByDescending(keys.Code).ToArray();
+        var sorted = ValueSorting.ApplySorting(projections.AsQueryable(), criteria).ToArray();
 
-        sorted.Should().Equal(new ValueProjection("A"), new ValueProjection("Z"), null);
+        sorted.Should().Equal(new ValueProjection(first), new ValueProjection(second), null);
     }
 
-    [Fact(DisplayName = "Enumeration mapping rejects null guards for non-nullable value projections")]
-    public void CreateSortKeys_RejectsGuardForNonNullableValueProjection()
+    [Fact(DisplayName = "Enumeration mappings reject a null generated code selector")]
+    public void CreateSortKeys_RejectsNullCodeSelector()
     {
         var mapping = new EnumerationSortMapping<ValueProjection, Status>(item => item.Code);
 
-        var create = () => mapping.CreateSortKeys([Status.A], status => status.DisplayName, nullableProjection: true);
+        var create = () => mapping.CreateSortKeys(null!, [Status.A], status => status.DisplayName);
 
-        create.Should().Throw<ArgumentException>().WithParameterName("nullableProjection");
+        create.Should().Throw<ArgumentNullException>().WithParameterName("code");
     }
 
     private sealed record Projection(string? Code);
 
     private readonly record struct ValueProjection(string? Code);
+
+    private sealed partial class ReferenceSorting : IReadModelSorting<Projection?>
+    {
+        private static readonly EnumerationSortMapping<Projection?, Status> CodeSort = new(item => item!.Code);
+
+        public static SortingParameters DefaultSorting => SortingParameters.None;
+    }
+
+    private sealed partial class ValueSorting : IReadModelSorting<ValueProjection?>
+    {
+        private static readonly EnumerationSortMapping<ValueProjection?, Status> CodeSort = new(item => item!.Value.Code);
+
+        public static SortingParameters DefaultSorting => SortingParameters.None;
+    }
 
     private sealed partial class Status(int id, string name, string displayName) : Enumeration<Status>(id, name)
     {

@@ -271,6 +271,8 @@ public sealed partial class OrderListItemSorting : IReadModelSorting<OrderListIt
 
 Sorting by `Status` compares `Rank`, then `DisplayName` using invariant case-insensitive comparison, then the stored code. Values without a rank follow ranked values in both directions. Unknown and null codes follow declared values. The generated sort uses SQL `CASE` before pagination and applies remaining criteria and defaults after the code.
 
+Initialize the field with a lambda that directly reads the property. The generator validates the selector and the enumeration at build time and reports invalid or duplicate mappings on the fields. For a nullable projection, use `new(item => item!.Status)` for a reference type or `new(item => item!.Value.Status)` for a nullable struct. The generated selector treats a null projection as a null code.
+
 ### Read Repository
 
 ```csharp
