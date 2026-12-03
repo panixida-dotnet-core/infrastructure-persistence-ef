@@ -71,6 +71,56 @@ public sealed class SortingGeneratorTests
         result.GeneratedSources.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "Sorting generator requires enumeration mappings to have field initializers")]
+    public void Generate_RejectsEnumerationMappingAssignedInStaticConstructor()
+    {
+        var result = Generate("""
+            using PANiXiDA.Core.Domain.Enumerations;
+
+            public sealed class Status(int id, string name) : Enumeration<Status>(id, name)
+            {
+                public string DisplayName => Name;
+            }
+            public record Model(string Status);
+            public partial class Sorting : IReadModelSorting<Model>
+            {
+                private static readonly EnumerationSortMapping<Model, Status> StatusSort;
+
+                static Sorting() => StatusSort = new(item => item.Status);
+
+                public static SortingParameters DefaultSorting => SortingParameters.None;
+            }
+            """, expectedDiagnostic: "PANEFSG008");
+
+        result.GeneratedSources.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Sorting generator ignores synthesized fields and chooses an unused enumeration cache name")]
+    public void Generate_IgnoresSynthesizedFieldsAndAvoidsEnumerationCacheNameCollisions()
+    {
+        var result = Generate("""
+            using PANiXiDA.Core.Domain.Enumerations;
+
+            public sealed class Status(int id, string name) : Enumeration<Status>(id, name)
+            {
+                public static IReadOnlyList<Status> GetAll() => [];
+                public string DisplayName => Name;
+            }
+            public record Model(string Status);
+            public partial class Sorting : IReadModelSorting<Model>
+            {
+                public static readonly int[] EnumerationSortKeys = [];
+                private static readonly EnumerationSortMapping<Model, Status> StatusSort = new(item => item.Status);
+
+                public static EnumerationSortMapping<Model, Status> Mapping { get; } = new(item => item.Status);
+                public static SortingParameters DefaultSorting => SortingParameters.None;
+            }
+            """);
+
+        var generated = result.GeneratedSources.Should().ContainSingle().Subject.SourceText.ToString();
+        generated.Should().ContainAll("private static class EnumerationSortKeys_", "EnumerationSortKeys_.@StatusSort");
+    }
+
     [Fact(DisplayName = "Sorting generator rejects two enumeration mappings for the same property")]
     public void Generate_RejectsDuplicateEnumerationMappings()
     {

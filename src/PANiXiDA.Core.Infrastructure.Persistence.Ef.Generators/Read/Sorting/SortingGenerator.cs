@@ -47,8 +47,7 @@ public sealed class SortingGenerator : IIncrementalGenerator
     {
         var sortingTypes = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is TypeDeclarationSyntax { BaseList: not null },
-                static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) as INamedTypeSymbol)
-            .Where(static type => type is { IsAbstract: false })
+                static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol((TypeDeclarationSyntax)syntax.Node, token))
             .Collect()
             .Combine(context.CompilationProvider);
 
@@ -64,10 +63,9 @@ public sealed class SortingGenerator : IIncrementalGenerator
         }
 
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var candidate in candidates)
+        foreach (var sortingType in candidates.OfType<INamedTypeSymbol>())
         {
-            var sortingType = candidate!;
-            if (!seen.Add(sortingType))
+            if (sortingType.IsAbstract || !seen.Add(sortingType))
             {
                 continue;
             }
@@ -137,15 +135,11 @@ public sealed class SortingGenerator : IIncrementalGenerator
     {
         var mappings = new Dictionary<string, EnumerationMapping>(StringComparer.Ordinal);
         var mappingType = contract.ContainingNamespace.GetTypeMembers("EnumerationSortMapping", 2).SingleOrDefault();
-        if (mappingType is null)
-        {
-            return mappings;
-        }
 
         var invalid = false;
         foreach (var field in sortingType.GetMembers().OfType<IFieldSymbol>())
         {
-            if (field.Type is not INamedTypeSymbol type
+            if (field.IsImplicitlyDeclared || field.Type is not INamedTypeSymbol type
                 || !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, mappingType))
             {
                 continue;
@@ -188,7 +182,8 @@ public sealed class SortingGenerator : IIncrementalGenerator
 
     private static IPropertySymbol? GetMappedProperty(Compilation compilation, IFieldSymbol field, CancellationToken cancellationToken)
     {
-        if (field.DeclaringSyntaxReferences.SingleOrDefault()?.GetSyntax(cancellationToken) is not VariableDeclaratorSyntax { Initializer.Value: var initializer })
+        var declaration = (VariableDeclaratorSyntax)field.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken);
+        if (declaration.Initializer is not { Value: var initializer })
         {
             return null;
         }
