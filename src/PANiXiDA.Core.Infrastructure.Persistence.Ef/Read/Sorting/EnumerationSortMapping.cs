@@ -55,7 +55,6 @@ public sealed class EnumerationSortMapping<TReadModel, TEnumeration>
         bool descending)
     {
         var comparer = StringComparer.InvariantCultureIgnoreCase;
-        // EF can simplify the code selector's projection guard inside a method call in a CASE condition.
         var codeEquality = (MethodCallExpression)CompareCodes.Body;
         Expression positionByCode = Expression.Constant(int.MaxValue);
         int position = 0;
