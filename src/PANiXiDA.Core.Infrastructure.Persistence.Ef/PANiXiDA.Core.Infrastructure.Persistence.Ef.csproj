@@ -27,7 +27,6 @@
         <PackageReference Include="Npgsql" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
         <PackageReference Include="PANiXiDA.Core.Application" />
-        <PackageReference Include="PANiXiDA.Core.Domain" />
     </ItemGroup>
 
     <ItemGroup>
