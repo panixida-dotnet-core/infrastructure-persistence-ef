@@ -14,30 +14,32 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
 [Generator(LanguageNames.CSharp)]
 public sealed class SortingGenerator : IIncrementalGenerator
 {
+    private const string DiagnosticCategory = "Sorting";
+
     private static readonly DiagnosticDescriptor PartialSorting = new(
         "PANEFSG001", "Sorting requires a partial sorting class",
         "Sorting type '{0}' and its containing types must be partial to generate sorting",
-        "Sorting", DiagnosticSeverity.Error, true);
+        DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor ConcreteModel = new(
         "PANEFSG002", "Sorting requires a concrete projection",
         "Sorting type '{0}' must implement exactly one IReadModelSorting contract with a concrete projected model",
-        "Sorting", DiagnosticSeverity.Error, true);
+        DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor FieldCollision = new(
         "PANEFSG003", "Sorting field names are ambiguous",
         "Projected model '{0}' contains sorting paths that differ only by case: '{1}'",
-        "Sorting", DiagnosticSeverity.Error, true);
+        DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor InvalidEnumerationMapping = new(
         "PANEFSG008", "Invalid enumeration sorting mapping",
         "Enumeration mapping '{0}' must be a static readonly field for '{1}' initialized with a lambda that selects a public string property directly; the concrete enumeration type must expose a public string DisplayName",
-        "Sorting", DiagnosticSeverity.Error, true);
+        DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor DuplicateEnumerationMapping = new(
         "PANEFSG009", "Duplicate enumeration sorting mapping",
         "Enumeration mappings '{0}' and '{1}' both select the property '{2}'",
-        "Sorting", DiagnosticSeverity.Error, true);
+        DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers generation for read model sorting classes declared in the consuming project.
@@ -70,63 +72,68 @@ public sealed class SortingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var contracts = sortingType.AllInterfaces.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract)).ToArray();
-            if (contracts.Length == 0)
-            {
-                continue;
-            }
-
-            if (contracts.Length == 1 && sortingType.FindImplementationForInterfaceMember(contracts[0].GetMembers("ApplySorting").Single()) is not null)
-            {
-                continue;
-            }
-
-            if (contracts.Length != 1 || contracts[0].TypeArguments[0] is not INamedTypeSymbol model || ContainsTypeParameter(model))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(ConcreteModel, sortingType.Locations[0], sortingType.ToDisplayString()));
-                continue;
-            }
-
-            var containers = ContainingTypes(sortingType).Reverse().ToArray();
-            if (containers.Any(type => type.DeclaringSyntaxReferences.Any(reference =>
-                reference.GetSyntax(context.CancellationToken) is not TypeDeclarationSyntax declaration
-                || !declaration.Modifiers.Any(SyntaxKind.PartialKeyword) || declaration.Modifiers.Any(SyntaxKind.FileKeyword))))
-            {
-                context.ReportDiagnostic(Diagnostic.Create(PartialSorting, sortingType.Locations[0], sortingType.ToDisplayString()));
-                continue;
-            }
-
-            var paths = new List<(string Path, string Selector)>();
-            var models = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-            List<string> guards = model.IsReferenceType && model.NullableAnnotation == NullableAnnotation.Annotated ? ["item == null"] : [];
-            var projectionModel = model;
-            var access = "item";
-            if (model.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-            {
-                projectionModel = (INamedTypeSymbol)model.TypeArguments[0];
-                access = "item.Value";
-                guards.Add("!item.HasValue");
-            }
-
-            CollectPaths(projectionModel, "", access, guards, new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default), (models, paths), context.CancellationToken);
-            var collision = paths.GroupBy(path => path.Path, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1);
-            if (collision is not null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(FieldCollision, sortingType.Locations[0], model.ToDisplayString(), string.Join(", ", collision.Select(path => path.Path))));
-                continue;
-            }
-
-            var mappings = GetEnumerationMappings(context, compilation, sortingType, model, contract, access, guards);
-            if (mappings is null)
-            {
-                continue;
-            }
-
-            var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models), mappings);
-            var hintName = (sortingType.ContainingNamespace.IsGlobalNamespace ? "" : sortingType.ContainingNamespace.ToDisplayString() + ".")
-                + string.Join("_", containers.Select(type => type.MetadataName)) + ".Sorting.g.cs";
-            context.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
+            GenerateSorting(context, compilation, sortingType, contract);
         }
+    }
+
+    private static void GenerateSorting(SourceProductionContext context, Compilation compilation, INamedTypeSymbol sortingType, INamedTypeSymbol contract)
+    {
+        var contracts = sortingType.AllInterfaces.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract)).ToArray();
+        if (contracts.Length == 0)
+        {
+            return;
+        }
+
+        if (contracts.Length == 1 && sortingType.FindImplementationForInterfaceMember(contracts[0].GetMembers("ApplySorting").Single()) is not null)
+        {
+            return;
+        }
+
+        if (contracts.Length != 1 || contracts[0].TypeArguments[0] is not INamedTypeSymbol model || ContainsTypeParameter(model))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(ConcreteModel, sortingType.Locations[0], sortingType.ToDisplayString()));
+            return;
+        }
+
+        var containers = ContainingTypes(sortingType).Reverse().ToArray();
+        if (containers.Any(type => type.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(context.CancellationToken) is not TypeDeclarationSyntax declaration
+            || !declaration.Modifiers.Any(SyntaxKind.PartialKeyword) || declaration.Modifiers.Any(SyntaxKind.FileKeyword))))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(PartialSorting, sortingType.Locations[0], sortingType.ToDisplayString()));
+            return;
+        }
+
+        var paths = new List<(string Path, string Selector)>();
+        var models = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        List<string> guards = model.IsReferenceType && model.NullableAnnotation == NullableAnnotation.Annotated ? ["item == null"] : [];
+        var projectionModel = model;
+        var access = "item";
+        if (model.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            projectionModel = (INamedTypeSymbol)model.TypeArguments[0];
+            access = "item.Value";
+            guards.Add("!item.HasValue");
+        }
+
+        CollectPaths(projectionModel, "", access, guards, new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default), (models, paths), context.CancellationToken);
+        var collision = paths.GroupBy(path => path.Path, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1);
+        if (collision is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(FieldCollision, sortingType.Locations[0], model.ToDisplayString(), string.Join(", ", collision.Select(path => path.Path))));
+            return;
+        }
+
+        var mappings = GetEnumerationMappings(context, compilation, sortingType, model, contract, access, guards);
+        if (mappings is null)
+        {
+            return;
+        }
+
+        var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models), mappings);
+        var hintName = (sortingType.ContainingNamespace.IsGlobalNamespace ? "" : sortingType.ContainingNamespace.ToDisplayString() + ".")
+            + string.Join("_", containers.Select(type => type.MetadataName)) + ".Sorting.g.cs";
+        context.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
     }
 
     private static Dictionary<string, EnumerationMapping>? GetEnumerationMappings(SourceProductionContext context,
@@ -245,22 +252,7 @@ public sealed class SortingGenerator : IIncrementalGenerator
         var selectorType = $"global::System.Linq.Expressions.Expression<global::System.Func<{modelName}, ";
         var keysType = $"({selectorType}int>> Ascending, {selectorType}int>> Descending, {selectorType}string?>> Code)";
         var source = new StringBuilder("#nullable enable\n");
-        if (!sortingType.ContainingNamespace.IsGlobalNamespace)
-        {
-            source.Append("namespace ").Append(sortingType.ContainingNamespace.ToDisplayString()).AppendLine(";");
-        }
-
-        foreach (var type in containers)
-        {
-            source.Append("partial ").Append(type.IsRecord ? "record " : "")
-                .Append(type.TypeKind == TypeKind.Struct ? "struct " : "class ").Append('@').Append(type.Name);
-            if (type.TypeParameters.Length > 0)
-            {
-                source.Append('<').Append(string.Join(", ", type.TypeParameters.Select(parameter => "@" + parameter.Name))).Append('>');
-            }
-
-            source.AppendLine("\n{");
-        }
+        AppendTypeDeclarations(source, sortingType.ContainingNamespace, containers);
 
         source.AppendLine("/// <summary>Applies sorting by the projected model's scalar property paths without runtime member discovery.</summary>")
             .AppendLine("/// <param name=\"query\">The projected query to sort.</param>")
@@ -361,16 +353,37 @@ public sealed class SortingGenerator : IIncrementalGenerator
         return source.ToString();
     }
 
-    private static string GetEnumerationCacheName(INamedTypeSymbol sortingType)
+    private static void AppendTypeDeclarations(StringBuilder source, INamespaceSymbol sortingNamespace, INamedTypeSymbol[] containers)
     {
-        var name = "EnumerationSortKeys";
-        var memberNames = new HashSet<string>(BaseTypes(sortingType).SelectMany(type => type.GetMembers()).Select(member => member.Name));
-        while (memberNames.Contains(name))
+        if (!sortingNamespace.IsGlobalNamespace)
         {
-            name += "_";
+            source.Append("namespace ").Append(sortingNamespace.ToDisplayString()).AppendLine(";");
         }
 
-        return name;
+        foreach (var type in containers)
+        {
+            source.Append("partial ").Append(type.IsRecord ? "record " : "")
+                .Append(type.TypeKind == TypeKind.Struct ? "struct " : "class ").Append('@').Append(type.Name);
+            if (type.TypeParameters.Length > 0)
+            {
+                source.Append('<').Append(string.Join(", ", type.TypeParameters.Select(parameter => "@" + parameter.Name))).Append('>');
+            }
+
+            source.AppendLine("\n{");
+        }
+    }
+
+    private static string GetEnumerationCacheName(INamedTypeSymbol sortingType)
+    {
+        var name = new StringBuilder("EnumerationSortKeys");
+        var memberNames = new HashSet<string>(BaseTypes(sortingType).SelectMany(type => type.GetMembers()).Select(member => member.Name));
+        var candidate = name.ToString();
+        while (memberNames.Contains(candidate))
+        {
+            candidate = name.Append('_').ToString();
+        }
+
+        return candidate;
     }
 
     private static void AppendEnumerationCache(StringBuilder source, string keysType, string sortingTypeName, string cacheName,

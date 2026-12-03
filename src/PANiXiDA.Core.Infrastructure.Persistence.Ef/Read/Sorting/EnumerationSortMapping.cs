@@ -12,8 +12,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
 public sealed class EnumerationSortMapping<TReadModel, TEnumeration>
     where TEnumeration : Enumeration<TEnumeration>
 {
-    private static readonly Expression<Func<string?, string, bool>> CompareCodes = static (code, name) => string.Equals(code, name);
-
     /// <summary>
     /// Declares a mapping from a public string property to a domain enumeration for the source generator.
     /// </summary>
@@ -55,7 +53,7 @@ public sealed class EnumerationSortMapping<TReadModel, TEnumeration>
         bool descending)
     {
         var comparer = StringComparer.InvariantCultureIgnoreCase;
-        var codeEquality = (MethodCallExpression)CompareCodes.Body;
+        var codeEquality = (MethodCallExpression)EnumerationSortExpressions.CompareCodes.Body;
         Expression positionByCode = Expression.Constant(int.MaxValue);
         int position = 0;
         foreach (var rank in ranks)
@@ -80,4 +78,9 @@ public sealed class EnumerationSortMapping<TReadModel, TEnumeration>
 
         return Expression.Lambda<Func<TReadModel, int>>(positionByCode, code.Parameters);
     }
+}
+
+file static class EnumerationSortExpressions
+{
+    internal static readonly Expression<Func<string?, string, bool>> CompareCodes = static (code, name) => string.Equals(code, name);
 }
