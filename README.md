@@ -239,6 +239,40 @@ The package generates `ApplySorting` for partial `IReadModelSorting<TReadModel>`
 
 Plain positional records are supported across assemblies, including Application read models and nested record structs. Keep read models as DTOs and perform transformations in `Select`, for example `new Model(row.Name.ToUpper())`. Referenced constructors are matched by parameter/property names and types; this relies on the DTO convention because hidden transformations cannot be verified from metadata. Nullable projections (`IReadModelSorting<Model?>`) use the model's field paths and null keys for null rows. For nullable root projections in EF queries, use reference types: nullable structs are supported in memory, but their SQL translation is limited by EF. Sorting and pagination run after projection; counts also use the projected query, including supported `GroupBy` and `Distinct` projections.
 
+#### Sorting domain enumerations
+
+Declare a static readonly `EnumerationSortMapping<TReadModel, TEnumeration>` field on the sorting class to associate a public string property with an enumeration. Use a partial `Enumeration<TEnumeration>` type with a public string `DisplayName` and public static readonly values.
+
+```csharp
+using PANiXiDA.Core.Application.Querying.Sorting;
+using PANiXiDA.Core.Domain.Enumerations;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+
+public sealed record OrderListItem(int Id, string Status);
+
+public sealed partial class OrderStatus(int id, string name, string displayName, int? rank = null)
+    : Enumeration<OrderStatus>(id, name, rank)
+{
+    public static readonly OrderStatus Draft = new(1, nameof(Draft), "Draft", rank: 10);
+    public static readonly OrderStatus Submitted = new(2, nameof(Submitted), "Submitted", rank: 20);
+    public static readonly OrderStatus Cancelled = new(3, nameof(Cancelled), "Cancelled");
+
+    public string DisplayName { get; } = displayName;
+}
+
+public sealed partial class OrderListItemSorting : IReadModelSorting<OrderListItem>
+{
+    private static readonly EnumerationSortMapping<OrderListItem, OrderStatus> StatusSort =
+        new(item => item.Status);
+
+    public static SortingParameters DefaultSorting { get; } = SortingParameters.Ascending(nameof(OrderListItem.Id));
+}
+```
+
+Sorting by `Status` compares `Rank`, then `DisplayName` using invariant case-insensitive comparison, then the stored code. Values without a rank follow ranked values in both directions. Unknown and null codes follow declared values. The generated sort uses SQL `CASE` before pagination and applies remaining criteria and defaults after the code.
+
+Initialize the field with a lambda that directly reads the property. The generator validates the selector and the enumeration at build time and reports invalid or duplicate mappings on the fields. For a nullable projection, use `new(item => item!.Status)` for a reference type or `new(item => item!.Value.Status)` for a nullable struct. The generated selector treats a null projection as a null code.
+
 ### Read Repository
 
 ```csharp

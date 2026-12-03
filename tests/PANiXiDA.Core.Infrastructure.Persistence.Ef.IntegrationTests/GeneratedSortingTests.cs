@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PANiXiDA.Core.Application.Querying;
 using PANiXiDA.Core.Application.Querying.Pagination;
 using PANiXiDA.Core.Application.Querying.Sorting;
+using PANiXiDA.Core.Domain.Enumerations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.DbContexts;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.Infrastructure;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.ReadModels;
@@ -14,6 +15,65 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests;
 [Collection(PostgreSqlCollection.Name)]
 public sealed class GeneratedSortingTests(PostgreSqlContainerFixture fixture)
 {
+    [Theory(DisplayName = "Generated enumeration sorting applies rank, display name and code before PostgreSQL pagination")]
+    [InlineData(SortDirection.Asc, "8,2,1,3,4,5,6,7")]
+    [InlineData(SortDirection.Desc, "4,3,1,8,2,6,5,7")]
+    public async Task Sorting_OrdersEnumerationValuesBeforePagination(SortDirection direction, string expected)
+    {
+        await using var context = await fixture.CreateInitializedDbContextAsync<WritableReadDbContext>(options => new WritableReadDbContext(options));
+        context.AddRange(
+            new ProductReadDbModel { Id = 1, Name = "ZStart" },
+            new ProductReadDbModel { Id = 2, Name = "BStart" },
+            new ProductReadDbModel { Id = 3, Name = "ABuild" },
+            new ProductReadDbModel { Id = 4, Name = "ARelease" },
+            new ProductReadDbModel { Id = 5, Name = "ZHold" },
+            new ProductReadDbModel { Id = 6, Name = "AHold" },
+            new ProductReadDbModel { Id = 7, Name = "Unknown" },
+            new ProductReadDbModel { Id = 8, Name = "BStart" });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new ExposedReadRepository(context);
+        var query = repository.Products.Select(item => new StatusProductView(item.Id, item.Name));
+        var criteria = SortingParameters.Of(new SortField("status", direction));
+        var expectedIds = expected.Split(',').Select(int.Parse).ToArray();
+
+        var sorted = StatusProductSorting.ApplySorting(query, criteria);
+        var ids = await sorted.Select(item => item.Id).ToArrayAsync(TestContext.Current.CancellationToken);
+        var page = await sorted.Skip(1).Take(3).ToArrayAsync(TestContext.Current.CancellationToken);
+
+        ids.Should().Equal(expectedIds);
+        page.Select(item => item.Id).Should().Equal(expectedIds.Skip(1).Take(3));
+        sorted.ToQueryString().Should().ContainAll("ORDER BY CASE", "ELSE");
+    }
+
+    [Theory(DisplayName = "Generated enumeration sorting translates nullable projections and codes in PostgreSQL")]
+    [InlineData(SortDirection.Asc, "2,1,3,5,0")]
+    [InlineData(SortDirection.Desc, "1,2,5,0,3")]
+    public async Task Sorting_OrdersNullableEnumerationProjectionsInDatabase(SortDirection direction, string expected)
+    {
+        await using var context = await fixture.CreateInitializedDbContextAsync<WritableReadDbContext>(options => new WritableReadDbContext(options));
+        context.AddRange(
+            new ProductReadDbModel { Id = 1, Name = "First", Department = new DepartmentReadDbModel { Id = 1, Name = "ZStart", Rank = 1 } },
+            new ProductReadDbModel { Id = 2, Name = "Second", Department = new DepartmentReadDbModel { Id = 2, Name = "BStart", Rank = 1 } },
+            new ProductReadDbModel { Id = 3, Name = "Third", Department = new DepartmentReadDbModel { Id = 3, Name = "Unknown", Rank = 1 } },
+            new ProductReadDbModel { Id = 4, Name = "Fourth" },
+            new ProductReadDbModel { Id = 5, Name = "Fifth", Department = new DepartmentReadDbModel { Id = 5, Name = "ARelease" } });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var repository = new ExposedReadRepository(context);
+        var query = repository.Products.Select(item => item.Department == null ? null
+            : new NullableStatusProductView(item.Id, item.Department.Rank == 0 ? null : item.Department.Name));
+        var criteria = SortingParameters.Of(new SortField("status", direction));
+        var expectedIds = expected.Split(',').Select(int.Parse).ToArray();
+
+        var sorted = NullableStatusProductSorting.ApplySorting(query, criteria);
+        var items = await sorted.ToArrayAsync(TestContext.Current.CancellationToken);
+        var page = sorted.Skip(1).Take(3);
+        var pageItems = await page.ToArrayAsync(TestContext.Current.CancellationToken);
+
+        items.Select(item => item?.Id ?? 0).Should().Equal(expectedIds);
+        pageItems.Select(item => item?.Id ?? 0).Should().Equal(expectedIds.Skip(1).Take(3));
+        page.ToQueryString().Should().ContainAll("ORDER BY CASE", "LEFT JOIN", "LIMIT", "OFFSET");
+    }
+
     [Theory(DisplayName = "Generated sorting translates self-referencing projection paths in PostgreSQL")]
     [InlineData(SortDirection.Asc, "1,3,2,4")]
     [InlineData(SortDirection.Desc, "4,2,1,3")]
@@ -344,6 +404,39 @@ internal sealed record ProductView : IReadModel
 }
 
 internal sealed record EmployeeView(string Name, int Rank, EmployeeView? Manager) : IReadModel;
+
+internal sealed record StatusProductView(int Id, string Status) : IReadModel;
+
+internal sealed partial class StatusProductSorting : IReadModelSorting<StatusProductView>
+{
+    private static readonly EnumerationSortMapping<StatusProductView, ProductStatus> StatusSort =
+        new(item => item.Status);
+
+    public static SortingParameters DefaultSorting { get; } = SortingParameters.Descending(nameof(StatusProductView.Id));
+}
+
+internal sealed record NullableStatusProductView(int Id, string? Status);
+
+internal sealed partial class NullableStatusProductSorting : IReadModelSorting<NullableStatusProductView?>
+{
+    private static readonly EnumerationSortMapping<NullableStatusProductView?, ProductStatus> StatusSort =
+        new(item => item!.Status);
+
+    public static SortingParameters DefaultSorting { get; } = SortingParameters.Ascending(nameof(NullableStatusProductView.Id));
+}
+
+internal sealed partial class ProductStatus(int id, string name, string displayName, int? rank = null)
+    : Enumeration<ProductStatus>(id, name, rank)
+{
+    public static readonly ProductStatus ZStart = new(1, nameof(ZStart), "Alpha", rank: 1);
+    public static readonly ProductStatus BStart = new(2, nameof(BStart), "alpha", rank: 1);
+    public static readonly ProductStatus ABuild = new(3, nameof(ABuild), "Zulu", rank: 1);
+    public static readonly ProductStatus ARelease = new(4, nameof(ARelease), "Alpha", rank: 2);
+    public static readonly ProductStatus ZHold = new(5, nameof(ZHold), "Alpha");
+    public static readonly ProductStatus AHold = new(6, nameof(AHold), "Zulu");
+
+    public string DisplayName { get; } = displayName;
+}
 
 internal sealed partial class EmployeeSorting : IReadModelSorting<EmployeeView>
 {
