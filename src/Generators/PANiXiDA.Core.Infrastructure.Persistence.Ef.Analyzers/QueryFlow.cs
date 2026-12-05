@@ -348,13 +348,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation assignment:
                 InvalidateUntrackedWrite(assignment.Target, state);
                 break;
-            case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
+            case ICompoundAssignmentOperation
+            { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
                 when Storage(combined.Target) is { } destination:
-                RecordDelegateCombination(combined, combined.Target, combined.Value, state);
+                RecordDelegateCombination(combined, combined.Target, combined.Value, combined.OperatorKind, state);
                 state.AssignStorage(destination, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(combined));
                 break;
-            case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined:
-                RecordDelegateCombination(combined, combined.LeftOperand, combined.RightOperand, state);
+            case IBinaryOperation
+            { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined:
+                RecordDelegateCombination(combined, combined.LeftOperand, combined.RightOperand, combined.OperatorKind, state);
                 break;
             case IMethodReferenceOperation reference:
                 CaptureMethodReceiver(reference, state, exceptional, observed);
@@ -431,8 +433,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
 
-    private void RecordDelegateCombination(IOperation combined, IOperation first, IOperation second, QueryState state) =>
-        state.RecordDelegateCombination(combined, evaluator.CallableOrigins(first, state), evaluator.CallableOrigins(second, state));
+    private void RecordDelegateCombination(IOperation combined, IOperation first, IOperation second, BinaryOperatorKind operation, QueryState state) =>
+        state.RecordDelegateCombination(combined, evaluator.CallableOrigins(first, state), evaluator.CallableOrigins(second, state),
+            operation == BinaryOperatorKind.Subtract);
 
     private void CaptureMethodReceiver(IMethodReferenceOperation reference, QueryState state, QueryState? exceptional, QueryState? observed)
     {
@@ -733,6 +736,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             try
             {
+                if (combination.Removes)
+                {
+                    return Merge(DelegateInvocationLists([target], state, []).Select(list => list.Aggregate(state, (input, candidate) =>
+                        candidate is not null
+                            ? AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? UnknownDelegateEffects(call, input)
+                            : UnknownDelegateEffects(call, input))));
+                }
+
                 return Invoke(combination.Second, Invoke(combination.First, state));
             }
             finally
@@ -757,6 +768,72 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? UnknownDelegateEffects(call, input)))
             ?? UnknownDelegateEffects(call, input);
     }
+
+    private IEnumerable<ImmutableArray<IOperation?>> DelegateInvocationLists(
+        ImmutableHashSet<IOperation> targets, QueryState state, HashSet<IOperation> active)
+    {
+        if (targets.IsEmpty)
+        {
+            yield return [null];
+            yield break;
+        }
+
+        foreach (var target in targets)
+        {
+            if (target.ConstantValue is { HasValue: true, Value: null })
+            {
+                yield return [];
+            }
+            else if (state.GetDelegateCombination(target) is not { } combination)
+            {
+                yield return [target];
+            }
+            else if (active.Add(target))
+            {
+                try
+                {
+                    var second = DelegateInvocationLists(combination.Second, state, active).ToArray();
+                    foreach (var first in DelegateInvocationLists(combination.First, state, active))
+                    {
+                        foreach (var tail in second)
+                        {
+                            yield return combination.Removes ? RemoveDelegateInvocation(first, tail) : first.AddRange(tail);
+                        }
+                    }
+                }
+                finally
+                {
+                    active.Remove(target);
+                }
+            }
+            else
+            {
+                yield return [null];
+            }
+        }
+    }
+
+    private ImmutableArray<IOperation?> RemoveDelegateInvocation(ImmutableArray<IOperation?> source, ImmutableArray<IOperation?> removal)
+    {
+        for (var index = source.Length - removal.Length; removal.Length > 0 && index >= 0; index--)
+        {
+            if (source.Skip(index).Take(removal.Length).Zip(removal, SameDelegate).All(equal => equal))
+            {
+                return source.RemoveRange(index, removal.Length);
+            }
+        }
+
+        return source;
+    }
+
+    private bool SameDelegate(IOperation? left, IOperation? right) => left is not null && (left == right
+        || (left is IMethodReferenceOperation first && right is IMethodReferenceOperation second
+            && SymbolEqualityComparer.Default.Equals(first.Method, second.Method)
+            && (first.Method.MethodKind == MethodKind.LocalFunction
+                || (first.Method.IsStatic && first.Instance is null && second.Instance is null
+                    && !functions.ReducedReceivers.ContainsKey(first) && !functions.ReducedReceivers.ContainsKey(second))
+                || (first.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+                    && second.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))));
 
     private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments)
     {

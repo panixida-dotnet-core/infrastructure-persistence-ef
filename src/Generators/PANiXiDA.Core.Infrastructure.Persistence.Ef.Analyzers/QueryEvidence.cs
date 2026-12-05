@@ -263,8 +263,8 @@ internal sealed class QueryState
         }
     }
 
-    internal void RecordDelegateCombination(IOperation operation, ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second) =>
-        _delegateCombinations[operation] = new DelegateCombination(first, second);
+    internal void RecordDelegateCombination(IOperation operation, ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second, bool removes) =>
+        _delegateCombinations[operation] = new DelegateCombination(first, second, removes);
 
     internal DelegateCombination? GetDelegateCombination(IOperation operation) =>
         _delegateCombinations.TryGetValue(operation, out var combination) ? combination : null;
@@ -460,14 +460,15 @@ internal sealed class QueryState
         internal bool SameAs(QueryValueState other) => Evidence == other.Evidence && Origins.SetEquals(other.Origins);
     }
 
-    internal readonly struct DelegateCombination(ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second)
+    internal readonly struct DelegateCombination(ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second, bool removes)
     {
         internal ImmutableHashSet<IOperation> First { get; } = first;
         internal ImmutableHashSet<IOperation> Second { get; } = second;
+        internal bool Removes { get; } = removes;
 
-        internal DelegateCombination Merge(DelegateCombination other) => new(First.Union(other.First), Second.Union(other.Second));
+        internal DelegateCombination Merge(DelegateCombination other) => new(First.Union(other.First), Second.Union(other.Second), Removes);
 
-        internal bool SameAs(DelegateCombination other) => First.SetEquals(other.First) && Second.SetEquals(other.Second);
+        internal bool SameAs(DelegateCombination other) => Removes == other.Removes && First.SetEquals(other.First) && Second.SetEquals(other.Second);
     }
 
     private readonly struct TaskCompletion(ImmutableDictionary<object, CompletionChange> successful, ImmutableDictionary<object, CompletionChange> suppressing)

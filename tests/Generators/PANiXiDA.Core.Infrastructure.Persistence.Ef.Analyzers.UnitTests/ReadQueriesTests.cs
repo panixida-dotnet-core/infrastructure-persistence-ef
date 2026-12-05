@@ -456,6 +456,9 @@ public sealed class ReadQueriesTests
     [InlineData("var copy = (HeroReadModel[])items.Clone(); var second = copy.ToList(); second[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = items[1..]; copy[0].SortKey++;", "PANEF143")]
     [InlineData("HeroReadModel[] copy = [.. items]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var filtered = Array.FindAll(items, item => true); filtered[0].SortKey++;", "PANEF143")]
+    [InlineData("var list = items.ToList(); var filtered = list.FindAll(item => true); filtered[0].SortKey++;", "PANEF143")]
+    [InlineData("var filtered = Array.FindAll(items, item => true); filtered[0] = new();", "")]
     [InlineData("var copy = items.ToArray(); copy[0] = new();", "")]
     [InlineData("var copy = items.ToArray(); items[0] = new(); items = copy;", "")]
     [InlineData("var other = " + Sorted + ".ToArray(); var copy = other.ToArray(); copy[0].SortKey++;", "")]
@@ -1036,6 +1039,11 @@ public sealed class ReadQueriesTests
     [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = sort + unsort; change();", "PANEF143")]
     [InlineData("Action? change = null; change += () => { query = " + Project + "; }; change!();", "PANEF143")]
     [InlineData("Action change = () => { }; var alias = (change += () => { query = " + Project + "; }); alias();", "PANEF143")]
+    [InlineData("Action change = () => { query = " + Project + "; }; Action noop = () => { }; change += noop; change -= noop; change();", "PANEF143")]
+    [InlineData("Action change = () => { }; Action remove = () => { query = " + Project + "; }; change += remove; change -= remove; change();", "")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = (unsort + sort + unsort) - unsort; change!();", "")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var pair = unsort + sort; var change = (pair + unsort) - pair; change!();", "PANEF143")]
+    [InlineData("void Unsort() { query = " + Project + "; } Action change = () => { }; change += Unsort; change -= Unsort; change!();", "")]
     public async Task CombinedDelegateEffects(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {body} return query.ToArray(); }}", expected);

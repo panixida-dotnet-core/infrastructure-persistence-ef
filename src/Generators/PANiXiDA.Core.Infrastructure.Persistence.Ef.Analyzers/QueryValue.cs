@@ -527,6 +527,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
+        || (method.Name == "FindAll" && IsCollectionSearch(method))
         || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)))
         || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
         || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
