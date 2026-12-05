@@ -303,6 +303,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
             IPropertyReferenceOperation property => property.Instance,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
+            IBinaryOperation { OperatorMethod: not null } binary => binary.LeftOperand,
+            ICompoundAssignmentOperation { OperatorMethod: not null } compound => compound.Target,
             IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
             _ => null
@@ -430,6 +432,30 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IPropertyReferenceOperation property when ReadsProperty(property):
                 ApplyPropertyAccessor(property, property.Property.GetMethod, state);
+                break;
+            case IConversionOperation { OperatorMethod: { } conversionOperator } conversion when !evaluator.IsStorageViewConversion(conversion):
+                ApplyOperator(conversion, conversionOperator, state, [conversion.Operand]);
+                break;
+            case IUnaryOperation { OperatorMethod: { } unaryOperator } unary:
+                ApplyOperator(unary, unaryOperator, state, [unary.Operand]);
+                break;
+            case IBinaryOperation { OperatorMethod: { } binaryOperator } binary:
+                ApplyOperator(binary, binaryOperator, state, [binary.LeftOperand, binary.RightOperand]);
+                break;
+            case ICompoundAssignmentOperation { OperatorMethod: { } compoundOperator } compound:
+                ApplyOperator(compound, compoundOperator, state, [compound.Target, compound.Value]);
+                AssignTarget(compound.Target, compound, state, state);
+                break;
+            case IIncrementOrDecrementOperation { OperatorMethod: { } incrementOperator } increment:
+                ApplyOperator(increment, incrementOperator, state, [increment.Target]);
+                var previousEvidence = evaluator.InputEvidence(increment.Target, state);
+                var previousOrigins = evaluator.InputOrigins(increment.Target, state);
+                AssignTarget(increment.Target, increment, state, state);
+                if (increment.IsPostfix)
+                {
+                    state.StoreSourceResult(increment, previousEvidence, previousOrigins);
+                }
+
                 break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
@@ -898,7 +924,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return false;
         }
 
-        var result = AnalyzeFunction(body, method, property, state, receiver: property.Instance, assignedValue: assignedValue);
+        var values = method.MethodKind == MethodKind.PropertySet ? ImmutableArray.Create(assignedValue) : [];
+        var result = AnalyzeFunction(body, method, property, state, receiver: property.Instance, valueArguments: values);
         if (result is null)
         {
             result = UnknownCallEffects(property, state);
@@ -916,10 +943,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.ReplaceWith(result);
         if (method.MethodKind == MethodKind.PropertyGet)
         {
-            state.StoreEvaluation(property, state.Get(property), state.GetOrigins(property));
+            state.StoreSourceResult(property, state.Get(property), state.GetOrigins(property));
         }
 
         return true;
+    }
+
+    private void ApplyOperator(IOperation operation, IMethodSymbol symbol, QueryState state, ImmutableArray<IOperation?> operands)
+    {
+        if (evaluator.SourceHelper(symbol) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, operation, state, valueArguments: operands) is { } result)
+        {
+            state.ReplaceWith(result);
+        }
+        else
+        {
+            state.Forget(operation);
+            foreach (var operand in operands.OfType<IOperation>())
+            {
+                InvalidateExposedValue(operand, state);
+            }
+        }
+
+        state.StoreSourceResult(operation, state.Get(operation), state.GetOrigins(operation));
     }
 
     private static bool ReadsProperty(IPropertyReferenceOperation property)
@@ -1459,7 +1505,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IOperation call, QueryState state,
-        bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null, IOperation? assignedValue = null)
+        bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null,
+        ImmutableArray<IOperation?> valueArguments = default)
     {
         var declaration = function.OriginalOperation.Syntax;
         var deferred = call is IInvocationOperation && declaration.DescendantNodes(node => node == declaration
@@ -1558,17 +1605,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            if (method.MethodKind == MethodKind.PropertySet)
+            if (!valueArguments.IsDefaultOrEmpty)
             {
-                var parameter = method.Parameters.Last();
-                entry.UnbindStorage(parameter);
-                if (assignedValue is null)
+                var position = method.Parameters.Length - valueArguments.Length;
+                foreach (var value in valueArguments)
                 {
-                    entry.Forget(parameter);
-                }
-                else
-                {
-                    Assign(entry, parameter, assignedValue);
+                    var parameter = method.Parameters[position++];
+                    entry.UnbindStorage(parameter);
+                    if (value is null)
+                    {
+                        entry.Forget(parameter);
+                    }
+                    else
+                    {
+                        Assign(entry, parameter, value);
+                    }
                 }
             }
 

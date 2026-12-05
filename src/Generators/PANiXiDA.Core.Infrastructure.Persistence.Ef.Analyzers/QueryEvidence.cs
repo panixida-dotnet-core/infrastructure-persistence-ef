@@ -97,6 +97,18 @@ internal sealed class QueryState
     internal void StoreEvaluation(IOperation operation, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
         Assign(ValueTuple.Create(operation), evidence, origins);
 
+    internal (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
+        operation is IPropertyReferenceOperation or IConversionOperation { OperatorMethod: not null }
+            or IUnaryOperation { OperatorMethod: not null } or IBinaryOperation { OperatorMethod: not null }
+            or ICompoundAssignmentOperation { OperatorMethod: not null } or IIncrementOrDecrementOperation { OperatorMethod: not null }
+        && _values.TryGetValue(new SourceResult(operation), out var result) ? (result.Evidence, result.Origins) : null;
+
+    internal void StoreSourceResult(IOperation operation, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    {
+        _values.Remove(ValueTuple.Create(operation));
+        Assign(new SourceResult(operation), evidence, origins);
+    }
+
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         if (target is ISymbol)
@@ -492,6 +504,11 @@ internal sealed class QueryState
         }
 
         return storage is ISymbol ? ImmutableHashSet.Create(storage) : ImmutableHashSet<object>.Empty;
+    }
+
+    private readonly struct SourceResult(IOperation operation)
+    {
+        internal IOperation Operation { get; } = operation;
     }
 
     private readonly struct QueryValueState(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)

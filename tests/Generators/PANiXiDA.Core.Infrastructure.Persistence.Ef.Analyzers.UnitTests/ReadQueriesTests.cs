@@ -323,6 +323,39 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Source operators preserve effects and results from the actual operands")]
+    [InlineData("_ = (int)items[0]; return items;", "PANEF143")]
+    [InlineData("_ = (long)items[0]; return items;", "")]
+    [InlineData("_ = -items[0]; return items;", "PANEF143")]
+    [InlineData("_ = 1 + items[0]; return items;", "PANEF143")]
+    [InlineData("var item = items[0]; item += 1; return items;", "PANEF143")]
+    [InlineData("var item = items[0]; item++; return items;", "PANEF143")]
+    [InlineData("((HeroReadModel)items.ToArray()).SortKey++; return items;", "PANEF143")]
+    [InlineData("return (List<HeroReadModel>)(ReadResult)items;", "")]
+    public async Task SourceOperatorEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public static explicit operator int(HeroReadModel model) => model.SortKey = int.MaxValue;
+                public static explicit operator long(HeroReadModel model) => model.SortKey;
+                public static explicit operator HeroReadModel(HeroReadModel[] models) => models[0];
+                public static int operator -(HeroReadModel model) => model.SortKey = int.MinValue;
+                public static int operator +(int key, HeroReadModel model) => model.SortKey = key;
+                public static HeroReadModel operator +(HeroReadModel model, int key) { model.SortKey = key; return model; }
+                public static HeroReadModel operator ++(HeroReadModel model) { model.SortKey++; return model; }
+            }
+            internal sealed class ReadResult
+            {
+                public static explicit operator ReadResult(List<HeroReadModel> models) => new();
+                public static explicit operator List<HeroReadModel>(ReadResult result) => [];
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

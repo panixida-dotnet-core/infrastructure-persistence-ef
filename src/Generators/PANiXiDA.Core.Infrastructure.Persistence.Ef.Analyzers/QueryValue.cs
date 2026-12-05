@@ -93,6 +93,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private ImmutableHashSet<IOperation> CurrentOrigins(IOperation operation, QueryState state)
     {
+        if (state.GetSourceResult(operation) is { } result)
+        {
+            return result.Origins;
+        }
+
         return operation switch
         {
             IArgumentOperation argument => Origins(argument.Value, state),
@@ -127,6 +132,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private QueryEvidence EvaluateCurrent(IOperation operation, QueryState state)
     {
+        if (state.GetSourceResult(operation) is { } result)
+        {
+            return result.Evidence;
+        }
+
         return operation switch
         {
             IArgumentOperation argument => Evaluate(argument.Value, state),
@@ -169,7 +179,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (method is not
             {
-                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet,
+                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet
+                    or MethodKind.Conversion or MethodKind.UserDefinedOperator,
                 IsAbstract: false, IsExtern: false
             }
             || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
@@ -1487,7 +1498,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsListCount(IPropertySymbol property) => property.Name == "Count" && IsList(property.ContainingType);
 
-    private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
+    internal bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
         && IsStorageViewType(conversion.OperatorMethod?.ContainingType);
 
     private bool IsStorageViewType(ITypeSymbol? type) => IsSpan(type) || IsMemory(type) || IsArraySegment(type);
