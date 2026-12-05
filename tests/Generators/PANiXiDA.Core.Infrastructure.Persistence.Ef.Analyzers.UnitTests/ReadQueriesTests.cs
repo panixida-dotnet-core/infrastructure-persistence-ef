@@ -314,6 +314,10 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); ICollection<HeroReadModel> alias = list; alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); var alias = choice ? list : new List<HeroReadModel>(); alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.Shuffle(array); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Random.Shared.Shuffle(alias.AsSpan()); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> shuffle = Random.Shared.Shuffle; shuffle(array); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.Shuffle(new HeroReadModel[2]); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel()); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(destinationArray: array, sourceArray: new HeroReadModel[1], length: 1); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Array.ConstrainedCopy(new HeroReadModel[1], 0, alias, 0, 1); return array;", "PANEF143,PANEF145")]
@@ -429,6 +433,9 @@ public sealed class ReadQueriesTests
     [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "")]
     [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PANEF143")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Sorted + "; choice = false; } }", "")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = Array.Empty<HeroReadModel>().AsQueryable(); choice = false; } }", "")]
     public async Task CatchPaths(string statement, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statement} return query.ToArray(); }}", expected);

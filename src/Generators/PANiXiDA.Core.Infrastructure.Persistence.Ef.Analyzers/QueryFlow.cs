@@ -180,12 +180,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static QueryState? GetInput(BasicBlock block, Dictionary<ControlFlowBranch, QueryState> edges,
         ControlFlowRegion region, QueryState entry, IEnumerable<QueryState>? exceptional)
     {
+        var ordinary = block.Predecessors.Where(edges.ContainsKey).Select(branch => edges[branch]);
         if (block.Ordinal == region.FirstBlockOrdinal)
         {
-            return entry.Copy();
+            ordinary = ordinary.Prepend(entry);
         }
 
-        var ordinary = block.Predecessors.Where(edges.ContainsKey).Select(branch => edges[branch]);
         return Merge(ordinary.Concat(exceptional ?? []));
     }
 
@@ -906,7 +906,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var copies = evaluator.CopiesToCollection(method);
         var changesSpanOrder = evaluator.ChangesSpanOrder(method);
-        if (!copies && !changesSpanOrder && method.ContainingType.SpecialType != SpecialType.System_Array)
+        var shuffles = evaluator.ShufflesCollection(method);
+        if (!copies && !changesSpanOrder && !shuffles && method.ContainingType.SpecialType != SpecialType.System_Array)
         {
             return;
         }
@@ -918,6 +919,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 "CopyTo" or "TryCopyTo" when copies && (parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array }
                     || evaluator.IsWritableView(parameter?.Type)) => QueryEvidence.Both,
+                "Shuffle" when shuffles && (parameter?.Type is IArrayTypeSymbol || evaluator.IsWritableSpan(parameter?.Type)) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when changesSpanOrder && evaluator.IsWritableSpan(parameter?.Type) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,
                 "Fill" or "Clear" when parameter?.Name == "array" => QueryEvidence.Both,

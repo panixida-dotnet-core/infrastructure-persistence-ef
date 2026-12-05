@@ -655,6 +655,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
 
+    internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
+
     private IArgumentOperation? AdditionalInput(InvocationTarget call)
     {
         return call.Method.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.Method.ContainingType)
