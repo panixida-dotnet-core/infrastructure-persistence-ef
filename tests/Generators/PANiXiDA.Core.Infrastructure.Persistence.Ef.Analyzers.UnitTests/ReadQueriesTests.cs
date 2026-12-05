@@ -793,6 +793,38 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Deferred grouping keeps shared keys and selected elements distinct")]
+    [InlineData("var groups = items.GroupBy(_ => 0); groups.First().First().SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(item => 0, item => item); groups.First().First().SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(keySelector: item => 0, elementSelector: item => choice ? item : new HeroReadModel()); groups.First().First().SortKey++;", "PANEF143")]
+    [InlineData("var groups = new[] { 0 }.GroupBy(_ => 0, _ => items[0]); groups.First().First().SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(item => item, _ => 0); groups.First().Key.SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(item => 0, item => new HeroReadModel()); groups.First().First().SortKey++;", "")]
+    [InlineData("var groups = items.GroupBy(item => item, _ => new HeroReadModel()); groups.First().First().SortKey++;", "")]
+    [InlineData("var groups = items.GroupBy(item => new HeroReadModel(), item => item); groups.First().Key.SortKey++;", "")]
+    [InlineData("var groups = items.GroupBy(item => item, item => item); groups.First();", "")]
+    [InlineData("_ = items.GroupBy(item => { item.SortKey++; return 0; });", "")]
+    [InlineData("var groups = items.GroupBy(item => { item.SortKey++; return 0; }); _ = groups.ToArray();", "PANEF143")]
+    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => 0, item => item); (await groups.FirstAsync()).First().SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => item, item => 0); (await groups.FirstAsync()).Key.SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => 0, item => new HeroReadModel()); (await groups.FirstAsync()).First().SortKey++;", "")]
+    public async Task GroupByElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Retrieving grouped elements and keys preserves their separate mapping evidence")]
+    [InlineData(Project + ".AsEnumerable().GroupBy(item => 0).First().First()", "")]
+    [InlineData(Project + ".AsEnumerable().GroupBy(item => 0, item => item).First().First()", "")]
+    [InlineData(Project + ".AsEnumerable().GroupBy(item => item, _ => 0).First().Key", "")]
+    [InlineData(Project + ".AsEnumerable().GroupBy(item => 0, _ => new HeroReadModel()).First().First()", "PANEF145")]
+    public async Task GroupByElementMapping(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() => {expression};", expected);
+    }
+
     [Theory(DisplayName = "Lookup groups preserve the materialized references of their elements")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PANEF143")]

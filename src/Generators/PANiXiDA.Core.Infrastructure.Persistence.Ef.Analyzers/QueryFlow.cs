@@ -1137,7 +1137,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
             && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
-        var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method);
+        var groupsElements = evaluator.IsDeferredGrouping(call.Method);
+        var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
         var keySelector = createsKeyedCollection ? call.Argument("keySelector") : null;
         var keyStorage = new KeyedCollectionKeys(call.Operation);
@@ -1178,6 +1179,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             var evidence = conversionSorting | (state.Get(call.Operation) & QueryEvidence.Mapped);
             state.Assign(call.Operation, evidence, ImmutableHashSet.Create<IOperation>(call.Operation));
+        }
+        else if (groupsElements && call.Source is { } source)
+        {
+            RecordCopiedElements(call.Operation, [source], state);
         }
 
         return resultSelector is null ? invoked : ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false);
@@ -1403,10 +1408,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var visited = new HashSet<IInvocationOperation>();
         while (pending.Count > 0)
         {
-            var call = pending.Dequeue();
+            VisitOperation(pending.Dequeue());
+        }
+
+        void VisitOperation(IInvocationOperation call)
+        {
             if (!visited.Add(call))
             {
-                continue;
+                return;
             }
 
             Visit(new QueryValue.InvocationTarget(call));
@@ -1423,6 +1432,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         void Visit(QueryValue.InvocationTarget call)
         {
+            if (evaluator.IsDeferredGrouping(call.Method) && call.Source is { } groupingSource)
+            {
+                foreach (var input in evaluator.InputOrigins(groupingSource, state).OfType<IInvocationOperation>())
+                {
+                    VisitOperation(input);
+                }
+            }
+
             foreach (var input in evaluator.DeferredSecondarySources(call)
                 .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
             {

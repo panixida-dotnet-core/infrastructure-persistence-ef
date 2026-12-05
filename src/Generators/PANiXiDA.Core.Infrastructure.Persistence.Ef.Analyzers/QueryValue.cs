@@ -304,6 +304,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
+        if (IsDeferredGrouping(method))
+        {
+            return ImmutableHashSet.Create<IOperation>(call.Operation);
+        }
+
         var dictionaryRead = IsDictionaryRead(method);
         if (dictionaryRead || (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation))
         {
@@ -355,8 +360,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
         input is IMethodReferenceOperation reference ? state.GetOrigins(reference) : Origins(input, state);
 
-    internal QueryEvidence InputEvidence(IOperation? input, QueryState state) =>
-        input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
+    internal QueryEvidence InputEvidence(IOperation? input, QueryState state)
+    {
+        if (input is null)
+        {
+            return QueryEvidence.None;
+        }
+
+        var evidence = input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
+        var origins = InputOrigins(input, state);
+        return !origins.IsEmpty && origins.All(origin => origin is IInvocationOperation call && IsDeferredGrouping(call.TargetMethod))
+            ? (evidence & QueryEvidence.Sorted) | (origins.Aggregate(QueryEvidence.Mapped, (mapped, origin) => mapped & state.Get(origin)))
+            : evidence;
+    }
 
     internal IOperation? ReferencedCollection(InvocationTarget call)
     {
@@ -431,7 +447,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(referenced, state) & QueryEvidence.Mapped;
         }
 
-        if (Selector(call) is not null || IsKeyedMaterialization(method))
+        if (Selector(call) is not null || IsKeyedMaterialization(method) || IsDeferredGrouping(method))
         {
             return state.Get(call.Operation);
         }
@@ -510,7 +526,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
             || IsAwaiterAccess(method) || IsReinterpretedStorage(method)
             || IsIterationMember(method)
-            || (IsCollectionElementOperator(method) && PersistenceSymbols.IsDefinition(method.ReturnType, module.Type("System.Linq.IGrouping`2")))
+            || (IsCollectionElementOperator(method) && ReturnsGrouping(method.ReturnType))
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "WaitAsync"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
@@ -521,6 +537,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsValueTask(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    private bool ReturnsGrouping(ITypeSymbol type) => IsGrouping(type is INamedTypeSymbol { TypeArguments.Length: 1 } awaited && IsAwaitable(awaited)
+        ? awaited.TypeArguments[0] : type);
+
+    private bool IsGrouping(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IGrouping`2"));
 
     private bool IsTaskValueTaskWrapper(IObjectCreationOperation creation) =>
         PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Threading.Tasks.ValueTask"))
@@ -900,6 +921,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "ToLookupAsync" => IsAsyncLinq(method.ContainingType),
         _ => false
     };
+
+    internal bool IsDeferredGrouping(IMethodSymbol method) => method.Name == "GroupBy"
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
+        && method.OriginalDefinition.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence
+        && IsGrouping(sequence.TypeArguments[0]);
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
