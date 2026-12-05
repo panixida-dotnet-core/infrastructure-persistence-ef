@@ -304,7 +304,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
-        if (IsDeferredGrouping(method))
+        if (IsDeferredGrouping(method) || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
         }
@@ -376,11 +376,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var evidence = input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
-        var origins = InputOrigins(input, state);
-        return !origins.IsEmpty && origins.All(origin => origin is IInvocationOperation call && IsDeferredGrouping(call.TargetMethod))
-            ? (evidence & QueryEvidence.Sorted) | (origins.Aggregate(QueryEvidence.Mapped, (mapped, origin) => mapped & state.Get(origin)))
-            : evidence;
+        return DeferredElementEvidence(evidence, InputOrigins(input, state), state);
     }
+
+    internal QueryEvidence DeferredElementEvidence(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryState state) =>
+        !origins.IsEmpty && origins.All(origin => origin is IInvocationOperation call
+            && (IsDeferredGrouping(call.TargetMethod) || IsDeferredProjection(call.TargetMethod)))
+            ? (evidence & QueryEvidence.Sorted) | origins.Aggregate(QueryEvidence.Mapped, (mapped, origin) => mapped & state.Get(origin))
+            : evidence;
 
     internal IOperation? ReferencedCollection(InvocationTarget call)
     {
@@ -940,6 +943,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && method.OriginalDefinition.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence
         && IsGrouping(sequence.TypeArguments[0]);
 
+    internal bool IsDeferredProjection(IMethodSymbol method) => method.Name == "Select" && IsLinq(method.ContainingType);
+
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
     private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
@@ -1159,9 +1164,38 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return false;
         }
 
-        var roots = InputOrigins(source, state)
-            .Where(origin => origin is not IInvocationOperation invocation || !IsDeferredCallbackApi(invocation.TargetMethod)).ToArray();
-        return roots.Length > 0 && roots.All(root => IsMaterializedCollection(root.Type));
+        var pending = new Queue<IOperation>(InputOrigins(source, state));
+        var visited = new HashSet<IOperation>();
+        var materialized = false;
+        while (pending.Count > 0)
+        {
+            var origin = pending.Dequeue();
+            if (!visited.Add(origin))
+            {
+                continue;
+            }
+
+            if (IsMaterializedCollection(origin.Type))
+            {
+                materialized = true;
+                continue;
+            }
+
+            if (origin is not IInvocationOperation invocation || !IsDeferredCallbackApi(invocation.TargetMethod))
+            {
+                return false;
+            }
+
+            if (IsDeferredProjection(invocation.TargetMethod) && new InvocationTarget(invocation).Source is { } projected)
+            {
+                foreach (var input in InputOrigins(projected, state))
+                {
+                    pending.Enqueue(input);
+                }
+            }
+        }
+
+        return materialized;
     }
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>

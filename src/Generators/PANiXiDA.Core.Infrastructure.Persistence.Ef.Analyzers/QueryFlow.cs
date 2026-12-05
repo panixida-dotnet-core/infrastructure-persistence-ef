@@ -148,16 +148,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return;
             }
 
-            if (consumeReturnedSequences && IsValueReturn(branch))
-            {
-                ApplyDeferredEffects(completedOutput.GetOrigins(branch), completedOutput);
-            }
-            else if (validateReturnedSequences && IsValueReturn(branch))
+            if ((consumeReturnedSequences || validateReturnedSequences) && IsValueReturn(branch))
             {
                 var returnedOrigins = completedOutput.GetOrigins(branch);
-                var consumed = completedOutput.Copy();
+                var consumed = consumeReturnedSequences ? completedOutput : completedOutput.Copy();
                 ApplyDeferredEffects(returnedOrigins, consumed);
-                completedOutput.Assign(branch, consumed.Get(branch), returnedOrigins);
+                completedOutput.Assign(branch, evaluator.DeferredElementEvidence(consumed.Get(branch), returnedOrigins, consumed), returnedOrigins);
             }
 
             edges[branch] = completedOutput;
@@ -1147,6 +1143,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var resultSelector = aggregates ? call.Argument("resultSelector") : null;
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector && evaluator.IsCallbackParameter(call.Parameter(argument)));
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
+        var projectsElements = evaluator.IsDeferredProjection(call.Method);
         var groupsElements = evaluator.IsDeferredGrouping(call.Method);
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
@@ -1157,9 +1154,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(keyStorage, QueryEvidence.Mapped, []);
         }
 
-        var usesCallbackValues = convertsCollection || valueSelector is not null;
+        var usesCallbackValues = convertsCollection || projectsElements || valueSelector is not null;
         var conversionSorting = QueryEvidence.None;
-        if (convertsCollection)
+        if (convertsCollection || projectsElements)
         {
             conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
         }
@@ -1173,7 +1170,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
         }
 
-        var returnsResult = convertsCollection || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
+        var returnsResult = convertsCollection || projectsElements || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector, keySelector);
         if (keySelector is not null && evaluator.HasReferenceElements)
         {
@@ -1185,6 +1182,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (evaluator.HasReferenceElements)
             {
                 state.RecordCopiedElements(call.Operation, evaluator.ElementCollectionOrigins(state.GetOrigins(call.Operation), state));
+            }
+
+            if (projectsElements)
+            {
+                conversionSorting &= evaluator.InputEvidence(call.Source, state);
             }
 
             var evidence = conversionSorting | (state.Get(call.Operation) & QueryEvidence.Mapped);
@@ -1447,9 +1449,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         void Visit(QueryValue.InvocationTarget call)
         {
-            if (evaluator.IsDeferredGrouping(call.Method) && call.Source is { } groupingSource)
+            var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
+            if (localCallback && call.Source is { } deferredSource)
             {
-                foreach (var input in evaluator.InputOrigins(groupingSource, state).OfType<IInvocationOperation>())
+                foreach (var input in evaluator.InputOrigins(deferredSource, state).OfType<IInvocationOperation>())
                 {
                     VisitOperation(input);
                 }
@@ -1461,7 +1464,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 pending.Enqueue(input);
             }
 
-            if (evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state))
+            if (localCallback)
             {
                 ApplyCallbackEffects(call, state, count: null);
             }

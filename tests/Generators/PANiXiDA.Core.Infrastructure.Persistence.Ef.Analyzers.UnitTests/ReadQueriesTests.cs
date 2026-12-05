@@ -793,6 +793,36 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Materialized Select results retain the reference origins returned by their selectors")]
+    [InlineData("var copy = new[] { 0 }.Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.Select((_, index) => items[index]).ToList(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.Select(item => choice ? item : new HeroReadModel()).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.Select(item => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var select = new[] { 0 }.Select(_ => items[0]); select.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.AsQueryable().Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var query = items.AsQueryable().Select(item => item).Where(item => Change(item)); _ = query.ToArray();", "PANEF143")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Select(_ => items[0]);", "")]
+    public async Task SelectReturnedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        const string helper = "private static bool Change(HeroReadModel item) { item.SortKey = -item.SortKey; return true; }";
+        await AnalyzeAsync($"public {signature} Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }} {helper}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Actual selected values establish mapping independently of identity ordering")]
+    [InlineData("HeroReadModel", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]).First();", "")]
+    [InlineData("HeroReadModel[]", "return " + Sorted + ".AsEnumerable().Select(item => item).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]).ToArray();", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]);", "PANEF143")]
+    [InlineData("IAsyncEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]);", "PANEF143")]
+    [InlineData("HeroReadModel", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => choice ? items[0] : new HeroReadModel()).First();", "PANEF145")]
+    public async Task SelectReturnedElementMapping(string type, string statements, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Explicit fallback values keep their reference origins when read from a sequence")]
     [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).First()", "PANEF143")]
     [InlineData("Array.Empty<HeroReadModel>().AsQueryable().DefaultIfEmpty(defaultValue: items[0]).First()", "PANEF143")]
