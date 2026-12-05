@@ -315,7 +315,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             ApplyEffects(child, state, exceptional, observed);
             if (child == receiver || operation is ITupleOperation
-                || (operation is IArrayInitializerOperation or ICollectionExpressionOperation && evaluator.IsTaskExpression(child)))
+                || (operation is IArrayInitializerOperation or ICollectionExpressionOperation
+                    && (evaluator.IsTaskExpression(child) || child.Type?.TypeKind == TypeKind.Delegate)))
             {
                 evaluator.CaptureEvaluation(child, state);
             }
@@ -384,7 +385,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
                 state.Forget(localCall);
-                state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod.OriginalDefinition, localCall, state));
+                state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod, localCall, state));
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } delegateCall:
                 state.Forget(delegateCall);
@@ -770,7 +771,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             if (AnalyzeFunction(body, method, call, state, receiver: method.IsExtensionMethod ? null : source,
-                    valueArguments: [.. values]) is { } result)
+                    valueArguments: [.. values], constructedMethod: symbol.ReducedFrom ?? symbol) is { } result)
             {
                 state.ReplaceWith(result);
                 return [.. method.Parameters.Where(parameter => parameter.RefKind == RefKind.Out)
@@ -933,8 +934,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
     {
-        var function = LocalFunctionGraph(method);
-        return function is null ? null : AnalyzeFunction(function, method, call, state, bindArguments: bindArguments, callback: callback);
+        var definition = method.OriginalDefinition;
+        var function = LocalFunctionGraph(definition);
+        return function is null ? null : AnalyzeFunction(function, definition, call, state, bindArguments: bindArguments, callback: callback,
+            constructedMethod: method);
     }
 
     private ControlFlowGraph? LocalFunctionGraph(IMethodSymbol method)
@@ -954,8 +957,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         Callback callback = default, IOperation? receiver = null)
     {
         var helper = SourceHelperGraph(method);
+        var constructedMethod = receiver is IMethodReferenceOperation reference ? reference.Method : call switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IObjectCreationOperation creation => creation.Constructor,
+            _ => null
+        };
         return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
-            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance);
+            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance, constructedMethod: constructedMethod);
     }
 
     private ControlFlowGraph? SourceHelperGraph(IMethodSymbol method)
@@ -977,7 +986,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var values = method.MethodKind == MethodKind.PropertyGet ? [] : ImmutableArray.Create(assignedValue);
-        var result = AnalyzeFunction(body, method, call, state, receiver: receiver, valueArguments: values);
+        var result = AnalyzeFunction(body, method, call, state, receiver: receiver, valueArguments: values, constructedMethod: accessor);
         if (result is null)
         {
             result = UnknownCallEffects(call, state);
@@ -1004,7 +1013,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyOperator(IOperation operation, IMethodSymbol symbol, QueryState state, ImmutableArray<IOperation?> operands)
     {
         if (evaluator.SourceHelper(symbol) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, operation, state, valueArguments: operands) is { } result)
+            && AnalyzeFunction(body, method, operation, state, valueArguments: operands, constructedMethod: symbol) is { } result)
         {
             state.ReplaceWith(result);
         }
@@ -1116,7 +1125,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state,
                     bindArguments: bindArguments, callback: callback),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
-                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callback),
+                AnalyzeLocalFunction(local.Method, call, state, bindArguments, callback),
             IMethodReferenceOperation { Method.IsExtensionMethod: false } source when evaluator.SourceHelper(source.Method) is { } helper =>
                 AnalyzeSourceHelper(helper, call, state, bindArguments, callback, source),
             IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments, callback),
@@ -1346,6 +1355,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
+        if (call.Method.Name == "Invoke" && evaluator.IsSynchronousParallel(call.Method))
+        {
+            ApplyParallelInvoke(call, state);
+            return;
+        }
+
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         if (!asyncTerminal && (!evaluator.IsEagerCallbackApi(call.Method) || !evaluator.ExecutesCallbacksLocally(call, state)))
         {
@@ -1356,6 +1371,33 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
+        }
+    }
+
+    private void ApplyParallelInvoke(QueryValue.InvocationTarget call, QueryState state)
+    {
+        if (call.Argument("actions") is not { } actions)
+        {
+            return;
+        }
+
+        var effects = evaluator.InputOrigins(actions, state).Select(group =>
+        {
+            var input = state.Copy();
+            var members = group switch
+            {
+                IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,
+                ICollectionExpressionOperation collection => collection.Elements,
+                _ => []
+            };
+            var callbacks = members.SelectMany(member => evaluator.CallableOrigins(member, input).DefaultIfEmpty()
+                .Select(target => (Target: (IOperation?)target, Callback: default(Callback))));
+            ApplyCallbackTargets(call, input, callbacks, members.Length == 1 ? 1 : null);
+            return input;
+        });
+        if (Merge(effects) is { } merged)
+        {
+            state.ReplaceWith(merged);
         }
     }
 
@@ -1494,8 +1536,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
                     returnsResult || argument == valueSelector, aggregates: aggregates, returnsKey: argument == keySelector,
                     preservesTaskResult: evaluator.IsTaskContinuation(call.Method));
-                return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
-            }).ToArray();
+                return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
+            });
+        return ApplyCallbackTargets(call, state, targets, count);
+    }
+
+    private bool ApplyCallbackTargets(QueryValue.InvocationTarget call, QueryState state,
+        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count)
+    {
+        var targets = callbacks.ToArray();
         if (targets.Length == 0)
         {
             return false;
@@ -1558,8 +1607,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IOperation call, QueryState state,
         bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null,
-        ImmutableArray<IOperation?> valueArguments = default)
+        ImmutableArray<IOperation?> valueArguments = default, IMethodSymbol? constructedMethod = null)
     {
+        var boundEvaluator = evaluator.WithMethodBinding(constructedMethod);
         var declaration = function.OriginalOperation.Syntax;
         var deferred = call is IInvocationOperation && declaration.DescendantNodes(node => node == declaration
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
@@ -1580,7 +1630,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return captured;
             }
 
-            functions.RegisterIterator(invocation, function, method);
+            functions.RegisterIterator(invocation, function, method, boundEvaluator);
             captured.Assign(call, QueryEvidence.Both, ImmutableHashSet.Create<IOperation>(call));
             foreach (var argument in arguments)
             {
@@ -1680,7 +1730,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 && (callback.PreservesTaskResult || !evaluator.IsAwaited(asyncCall));
             var possibleCompletion = deferredCompletion && !enumerate ? state.Copy() : null;
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
-            var result = new QueryFlow(function, evaluator, cancellationToken, functions)
+            var result = new QueryFlow(function, boundEvaluator, cancellationToken, functions)
                 .AnalyzeRegion(function.Root, entry, observed ?? possibleCompletion, returnsReference: returnsReference,
                     consumeReturnedSequences: callback.EnumeratesResult);
             var completion = result.Completed;
@@ -1823,7 +1873,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var evidence = QueryEvidence.Both;
         foreach (var target in targets)
         {
-            var effects = AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
+            var effects = new QueryFlow(graph, target.Evaluator, cancellationToken, functions)
+                .AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
             evidence &= effects?.Get(call) ?? QueryEvidence.None;
             state.Intersect(effects ?? new QueryState());
         }
@@ -1933,11 +1984,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal Dictionary<IMethodSymbol, ControlFlowGraph?> SourceHelpers { get; } = new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
-        internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method)>> Iterators { get; } = [];
+        internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];
         internal Dictionary<IInvocationOperation, HashSet<IMethodReferenceOperation>> DeferredMethods { get; } = [];
         internal Dictionary<IMethodReferenceOperation, IOperation?> ReducedReceivers { get; } = [];
 
-        internal void RegisterIterator(IInvocationOperation call, ControlFlowGraph body, IMethodSymbol method)
+        internal void RegisterIterator(IInvocationOperation call, ControlFlowGraph body, IMethodSymbol method, QueryValue evaluator)
         {
             if (!Iterators.TryGetValue(call, out var targets))
             {
@@ -1945,9 +1996,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Iterators.Add(call, targets);
             }
 
-            if (!targets.Any(target => SymbolEqualityComparer.Default.Equals(target.Method, method)))
+            if (!targets.Any(target => SymbolEqualityComparer.Default.Equals(target.Method, method) && target.Evaluator.SameMethodBindings(evaluator)))
             {
-                targets.Add((body, method));
+                targets.Add((body, method, evaluator));
             }
         }
     }

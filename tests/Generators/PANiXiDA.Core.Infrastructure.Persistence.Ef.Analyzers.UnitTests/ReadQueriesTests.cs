@@ -479,6 +479,55 @@ public sealed class ReadQueriesTests
             """, "PANEF145");
     }
 
+    [Theory(DisplayName = "Constructed source helpers retain matching mapper and sorter contracts")]
+    [InlineData("Project<HeroReadModel, HeroMapper>().First()", "HeroReadModel")]
+    [InlineData("Forward<HeroReadModel, HeroMapper>().First()", "HeroReadModel")]
+    [InlineData("Sort<HeroReadModel, HeroSorter>(Project<HeroReadModel, HeroMapper>()).ToArray()", "HeroReadModel[]")]
+    [InlineData("TypedProjection<HeroReadModel, HeroMapper>.Apply(Query).First()", "HeroReadModel")]
+    public async Task ConstructedSourceHelpers(string expression, string result)
+    {
+        await AnalyzeAsync($$"""
+            public {{result}} Read() => {{expression}};
+            private IQueryable<TModel> Project<TModel, TMapper>()
+                where TModel : IReadModel
+                where TMapper : IReadModelMapper<int, HeroReadDbModel, TModel> => TMapper.ProjectTo(Query);
+            private IQueryable<TModel> Forward<TModel, TMapper>()
+                where TModel : IReadModel
+                where TMapper : IReadModelMapper<int, HeroReadDbModel, TModel> => Project<TModel, TMapper>();
+            private static IQueryable<TModel> Sort<TModel, TSorter>(IQueryable<TModel> source)
+                where TModel : IReadModel
+                where TSorter : IReadModelSorting<TModel> => TSorter.ApplySorting(source, SortingParameters.None);
+            private static class TypedProjection<TModel, TMapper>
+                where TModel : IReadModel
+                where TMapper : IReadModelMapper<int, HeroReadDbModel, TModel>
+            {
+                public static IQueryable<TModel> Apply(IQueryable<HeroReadDbModel> source) => TMapper.ProjectTo(source);
+            }
+            """, "");
+    }
+
+    [Theory(DisplayName = "Synchronous parallel calls observe their callbacks before returning")]
+    [InlineData("Parallel.Invoke(() => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke(actions);", "PANEF143")]
+    [InlineData("Action action = () => { query = " + Project + "; }; Action[] actions = [action]; action = () => { }; Parallel.Invoke(actions);", "PANEF143")]
+    [InlineData("Parallel.Invoke(() => { query = " + Project + "; }, () => { });", "PANEF143")]
+    [InlineData("Parallel.Invoke(() => { }, () => { });", "")]
+    [InlineData("Parallel.For(0, 2, _ => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("Parallel.For(0, 0, _ => { query = " + Project + "; });", "")]
+    [InlineData("Parallel.ForEach(new[] { 0, 1 }, _ => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("var items = query.ToList(); Parallel.ForEach(items, item => item.SortKey++); query = items.AsQueryable();", "PANEF143")]
+    public async Task SynchronousParallelCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{Sorted}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "Apparent flow across a user-defined conversion cannot establish projection")]
     public async Task UserDefinedConversion()
     {

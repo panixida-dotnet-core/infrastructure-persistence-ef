@@ -13,6 +13,9 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
     QueryEvidence pagination, QueryEvidence basePagination)
 {
+    private readonly ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> _typeArguments =
+        ImmutableDictionary.Create<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+
     private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
@@ -225,6 +228,46 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return null;
     }
+
+    private QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
+        QueryEvidence pagination, QueryEvidence basePagination, ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments)
+        : this(module, model, sortModel, repository, pagination, basePagination)
+    {
+        _typeArguments = typeArguments;
+    }
+
+    internal QueryValue WithMethodBinding(IMethodSymbol? method)
+    {
+        if (method is null)
+        {
+            return this;
+        }
+
+        var arguments = _typeArguments;
+        Bind(method.OriginalDefinition.TypeParameters, method.TypeArguments);
+        for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+        {
+            Bind(type.OriginalDefinition.TypeParameters, type.TypeArguments);
+        }
+
+        return ReferenceEquals(arguments, _typeArguments) ? this : new QueryValue(module, model, sortModel, repository, pagination, basePagination, arguments);
+
+        void Bind(ImmutableArray<ITypeParameterSymbol> parameters, ImmutableArray<ITypeSymbol> values)
+        {
+            for (var index = 0; index < parameters.Length; index++)
+            {
+                var bound = ResolveTypeParameter(values[index]);
+                if (!PersistenceSymbols.Equal(parameters[index], bound))
+                {
+                    arguments = arguments.SetItem(parameters[index], bound);
+                }
+            }
+        }
+    }
+
+    internal bool SameMethodBindings(QueryValue other) => ReferenceEquals(_typeArguments, other._typeArguments)
+        || (_typeArguments.Count == other._typeArguments.Count && _typeArguments.All(pair =>
+            other._typeArguments.TryGetValue(pair.Key, out var argument) && PersistenceSymbols.Equal(pair.Value, argument)));
 
     internal DeconstructionInfo Deconstruction(IDeconstructionAssignmentOperation operation)
     {
@@ -1192,6 +1235,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
             "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
+            "ForEach" when IsSynchronousParallel(call.Method) => call.Argument("source"),
             "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
                 && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 => call.Argument(0),
@@ -1210,6 +1254,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal int? EagerCallbackCount(InvocationTarget call)
     {
+        if (call.Method.Name == "For" && IsSynchronousParallel(call.Method)
+            && Bound(call.Argument("fromInclusive")) is { } first && Bound(call.Argument("toExclusive")) is { } last)
+        {
+            return first >= last ? 0 : first + 1 == last ? 1 : null;
+        }
+
         if (call.Method.Name is not ("ForEach" or "RemoveWhere" or "ConvertAll") && !IsAggregate(call.Method))
         {
             return null;
@@ -1218,6 +1268,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var count = KnownElementCount(call.Source);
         return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
             ? Math.Max(0, length - 1) : count;
+
+        static long? Bound(IArgumentOperation? argument) => argument?.Value.ConstantValue is { HasValue: true } constant
+            ? constant.Value switch { int value => value, long value => value, _ => null } : null;
     }
 
     private int? KnownElementCount(IOperation? source)
@@ -1276,8 +1329,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
         }
 
-        return IsCollectionCallbackApi(method);
+        return IsSynchronousParallel(method) || IsCollectionCallbackApi(method);
     }
+
+    internal bool IsSynchronousParallel(IMethodSymbol method) => method.Name is "Invoke" or "For" or "ForEach"
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Parallel"));
 
     private bool IsCollectionCallbackApi(IMethodSymbol method) =>
         (s_collectionCallbackOperators.Contains(method.Name)
@@ -1328,6 +1384,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
                 call.Source is { } source ? ImmutableHashSet.Create(source) : []);
             return [.. signature.Parameters.Select(_ => element)];
+        }
+
+        if (call.Method.Name == "ForEach" && IsSynchronousParallel(call.Method)
+            && callbackParameter.Name == "body" && call.Argument("source") is { } parallelSource)
+        {
+            var element = new CallbackArgument(InputEvidence(parallelSource, state) & QueryEvidence.Mapped, ImmutableHashSet.Create<IOperation>(parallelSource));
+            return [.. signature.Parameters.Select(parameter => parameter.Ordinal == 0 ? element : new CallbackArgument(QueryEvidence.None, []))];
         }
 
         var method = call.Method.OriginalDefinition;
@@ -1665,28 +1728,29 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (repository is null || method.Name is not ("GetByIdAsync" or "GetPagedResultAsync")
             || method.TypeArguments.Length != (method.Name == "GetByIdAsync" ? 2 : 3)
-            || !PersistenceSymbols.Equal(method.TypeArguments[0], model))
+            || !TypesEqual(method.TypeArguments[0], model))
         {
             return false;
         }
 
-        return PersistenceSymbols.Equal(method.ContainingType, repository);
+        return TypesEqual(method.ContainingType, repository);
     }
 
     private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
     {
         return repository is not null && Matches(mapper, PersistenceSymbols.Mapper, method, contract =>
-            PersistenceSymbols.Equal(contract.TypeArguments[0], repository.TypeArguments[1])
-            && PersistenceSymbols.Equal(contract.TypeArguments[1], repository.TypeArguments[2])
-            && PersistenceSymbols.Equal(contract.TypeArguments[2], model));
+            TypesEqual(contract.TypeArguments[0], repository.TypeArguments[1])
+            && TypesEqual(contract.TypeArguments[1], repository.TypeArguments[2])
+            && TypesEqual(contract.TypeArguments[2], model));
     }
 
     private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>
         Matches(sorter, PersistenceSymbols.Sorting, method, contract =>
-            PersistenceSymbols.Equal(contract.TypeArguments[0], sortModel ?? model));
+            TypesEqual(contract.TypeArguments[0], sortModel ?? model));
 
     private bool Matches(ITypeSymbol type, string metadataName, IMethodSymbol? method, Func<INamedTypeSymbol, bool> arguments)
     {
+        type = ResolveTypeParameter(type);
         var contracts = module.Contracts(type, metadataName);
         if (type is INamedTypeSymbol named && PersistenceSymbols.IsDefinition(named, module.Type(metadataName)))
         {
@@ -1696,6 +1760,29 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return contracts.Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
             || contract.GetMembers(method.Name).Any(member => PersistenceSymbols.Equal(
                 type.FindImplementationForInterfaceMember(member), method))));
+    }
+
+    private ITypeSymbol ResolveTypeParameter(ITypeSymbol type) =>
+        type is ITypeParameterSymbol parameter && _typeArguments.TryGetValue(parameter, out var bound) ? bound : type;
+
+    private bool TypesEqual(ITypeSymbol? left, ITypeSymbol? right)
+    {
+        left = left is null ? null : ResolveTypeParameter(left);
+        right = right is null ? null : ResolveTypeParameter(right);
+        if (PersistenceSymbols.Equal(left, right))
+        {
+            return true;
+        }
+
+        return (left, right) switch
+        {
+            (IArrayTypeSymbol first, IArrayTypeSymbol second) => first.Rank == second.Rank && first.IsSZArray == second.IsSZArray
+                && TypesEqual(first.ElementType, second.ElementType),
+            (INamedTypeSymbol first, INamedTypeSymbol second) => PersistenceSymbols.Equal(first.OriginalDefinition, second.OriginalDefinition)
+                && TypesEqual(first.ContainingType, second.ContainingType)
+                && first.TypeArguments.Zip(second.TypeArguments, TypesEqual).All(equal => equal),
+            _ => false
+        };
     }
 
     internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryEvidence? initialEvidence = null)
