@@ -90,7 +90,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Origins(indexer.Instance, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
                 => Origins(creation.Arguments[0], state),
-            IObjectCreationOperation creation when BackingArray(creation) is { } array => Origins(array, state),
+            IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
             IInvocationOperation call => InvocationOrigins(new InvocationTarget(call), state),
             _ => ImmutableHashSet.Create(operation)
@@ -172,9 +172,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return Evaluate(creation.Arguments.FirstOrDefault(), state);
         }
 
-        if (BackingArray(creation) is { } array)
+        if (BackingCollection(creation) is { } source)
         {
-            return Evaluate(array, state);
+            return Evaluate(source, state);
         }
 
         if (!IsList(creation.Type) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
@@ -519,8 +519,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.List`1")));
     }
 
-    private IArgumentOperation? BackingArray(IObjectCreationOperation creation) => IsStorageViewType(creation.Type)
-        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
+    private IArgumentOperation? BackingCollection(IObjectCreationOperation creation)
+    {
+        if (IsReadOnlyCollection(creation.Type))
+        {
+            return creation.Arguments.FirstOrDefault(argument =>
+                argument.Parameter is { Ordinal: 0, Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IList_T });
+        }
+
+        return IsStorageViewType(creation.Type)
+            ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
+    }
+
+    private bool IsReadOnlyCollection(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1"));
 
     private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
         || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType,
@@ -571,7 +583,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || IsSpan(owner)
             || IsArraySegment(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
-            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1")));
+            || IsReadOnlyCollection(owner));
     }
 
     private bool IsValueProperty(IPropertySymbol property)

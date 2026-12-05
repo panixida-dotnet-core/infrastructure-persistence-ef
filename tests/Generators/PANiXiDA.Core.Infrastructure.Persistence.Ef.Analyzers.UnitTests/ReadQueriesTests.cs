@@ -871,6 +871,18 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {body} }}", expected);
     }
 
+    [Theory(DisplayName = "Read-only collection construction preserves source evidence and tracks the backing list")]
+    [InlineData("return new ReadOnlyCollection<HeroReadModel>(" + Sorted + ".ToList());", "")]
+    [InlineData("return new ReadOnlyCollection<HeroReadModel>(list: " + Project + ".ToList());", "PANEF143")]
+    [InlineData("return new ReadOnlyCollection<HeroReadModel>(new List<HeroReadModel> { new() });", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Add(new()); return view;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Reverse(); return view;", "PANEF143")]
+    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list = [new()]; return view;", "")]
+    public async Task ReadOnlyCollectionConstruction(string body, string expected)
+    {
+        await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {body} }}", expected);
+    }
+
     [Theory(DisplayName = "Array and list searches preserve source evidence and account for their implicit defaults")]
     [InlineData("HeroReadModel?", "return " + Project + ".ToList().Find(item => true);", false, "")]
     [InlineData("HeroReadModel?", "return " + Project + ".ToList().FindLast(item => true);", false, "")]
@@ -1048,6 +1060,7 @@ public sealed class ReadQueriesTests
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Repository.cs", $$"""
             using System;
             using System.Collections.Generic;
+            using System.Collections.ObjectModel;
             using System.Linq;
             using System.Threading.Tasks;
             using Microsoft.EntityFrameworkCore;
