@@ -382,6 +382,19 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
     }
 
+    [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
+    [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("GetArray get = MemoryMarshal.TryGetArray; if (get(items, out var segment)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = new HeroReadModel[1]; if (MemoryMarshal.TryGetArray(view, out var segment)) segment[0] = new(); return items;", "")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; return MemoryMarshal.TryGetArray(view, out var segment) ? segment.ToArray() : [];", "")]
+    public async Task RecoveredArraySegments(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} }}", expected, """
+            internal delegate bool GetArray(ReadOnlyMemory<HeroReadModel> memory, out ArraySegment<HeroReadModel> segment);
+            """);
+    }
+
     [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
     [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
     [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]

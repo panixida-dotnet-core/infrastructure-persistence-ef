@@ -661,6 +661,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsMemoryMarshal(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"));
 
+    internal bool RecoversBackingArray(IMethodSymbol method) => method is { Name: "TryGetArray", IsStatic: true } && IsMemoryMarshal(method);
+
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
 
     internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }

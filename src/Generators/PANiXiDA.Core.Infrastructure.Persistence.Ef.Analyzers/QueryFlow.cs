@@ -596,6 +596,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
+            && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
+        {
+            state.AssignStorage(output, evaluator.Evaluate(memory, state), evaluator.Origins(memory, state));
+        }
+
         if (evaluator.SetsListCount(call.Method) && call.Argument(0) is { } list && call.Argument(1) is { } requestedCount
             && CountCanGrow(list, requestedCount.Value, state))
         {
