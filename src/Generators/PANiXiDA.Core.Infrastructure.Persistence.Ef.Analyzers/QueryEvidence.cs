@@ -72,6 +72,8 @@ internal sealed class QueryState
         }
     }
 
+    internal void UnbindStorage(object target) => _references.Remove(Key(target));
+
     internal void AssignStorage(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         var key = Key(target);

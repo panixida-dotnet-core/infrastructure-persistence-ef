@@ -537,12 +537,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     {
                         entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
                     }
-                    else if (parameter.RefKind == RefKind.Out)
+                    else if (parameter.RefKind is RefKind.Ref or RefKind.Out && Storage(argument.Value) is { } callerStorage)
                     {
-                        entry.Forget(parameter);
+                        entry.BindStorage(parameter, callerStorage);
                     }
                     else
                     {
+                        entry.UnbindStorage(parameter);
+                        if (parameter.RefKind == RefKind.Out)
+                        {
+                            entry.Forget(parameter);
+                            continue;
+                        }
+
                         Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
                     }
                 }
@@ -554,18 +561,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (observed is not null)
             {
                 return observed;
-            }
-            if (completion is not null)
-            {
-                foreach (var argument in arguments)
-                {
-                    if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length
-                        && WrittenArgument(argument) is { } storage)
-                    {
-                        var parameter = method.Parameters[index];
-                        completion.AssignStorage(storage, completion.Get(parameter), completion.GetOrigins(parameter));
-                    }
-                }
             }
             if (method.IsAsync && call.Parent is not IAwaitOperation)
             {

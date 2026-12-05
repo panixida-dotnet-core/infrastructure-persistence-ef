@@ -431,6 +431,22 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "By-reference parameters share live caller storage")]
+    [InlineData(Sorted, "void Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = " + Project
+        + "; Reset(ref query, ref query); return query.ToArray();", "PANEF143")]
+    [InlineData(Sorted, "IQueryable<HeroReadModel> Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) { first = "
+        + Project + "; return second; } return Reset(ref query, ref query).ToArray();", "PANEF143")]
+    [InlineData(Project, "IQueryable<HeroReadModel> Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) { first = "
+        + Sorted + "; return second; } return Reset(ref query, ref query).ToArray();", "")]
+    [InlineData(Sorted, "ref var alias = ref query; void Reset(out IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = "
+        + Project + "; Reset(out alias, ref query); return query.ToArray();", "PANEF143")]
+    [InlineData(Sorted, "var other = query; void Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = "
+        + Project + "; Reset(ref other, ref query); return query.ToArray();", "")]
+    public async Task SharedRefParameters(string initial, string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {initial}; {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Query inputs are evaluated before arguments that reassign or mutate the source")]
     [InlineData(Project, "query = " + Sorted, "query.Take(Prepare()).ToArray()", "PANEF143")]
     [InlineData(Sorted, "query = " + Project, "query.Take(Prepare()).ToArray()", "")]
