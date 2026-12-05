@@ -24,6 +24,13 @@ public sealed class ReadQueriesTests
     [InlineData("Task<HeroReadModel?>", Project + ".SingleOrDefaultAsync()", "")]
     [InlineData("HeroReadModel", Project + ".Where(item => choice).Take(1).Single()", "")]
     [InlineData("HeroReadModel", Project + ".Skip(1).First()", "")]
+    [InlineData("HeroReadModel", Project + ".Last()", "")]
+    [InlineData("HeroReadModel?", Project + ".LastOrDefault()", "")]
+    [InlineData("Task<HeroReadModel>", Project + ".LastAsync()", "")]
+    [InlineData("Task<HeroReadModel?>", Project + ".LastOrDefaultAsync()", "")]
+    [InlineData("HeroReadModel", Project + ".ElementAt(0)", "")]
+    [InlineData("HeroReadModel?", Project + ".ElementAtOrDefault(0)", "")]
+    [InlineData("HeroReadModel?", Project + ".AsEnumerable().MaxBy(item => item.GetHashCode())", "")]
     [InlineData("Task<HeroReadModel>", Project + ".FirstAsync()", "")]
     [InlineData("HeroReadModel[]", Sorted + ".AsEnumerable().ToList().ToArray()", "")]
     [InlineData("IQueryable<HeroReadModel>", Sorted + ".AsEnumerable().AsQueryable()", "")]
@@ -229,6 +236,8 @@ public sealed class ReadQueriesTests
     [InlineData("FirstOrDefault", "new HeroReadModel()", "PANEF145")]
     [InlineData("SingleOrDefault", "new HeroReadModel()", "PANEF145")]
     [InlineData("SingleOrDefault", "HeroMapper.ProjectTo(Query).First()", "")]
+    [InlineData("LastOrDefault", "new HeroReadModel()", "PANEF145")]
+    [InlineData("LastOrDefault", "HeroMapper.ProjectTo(Query).First()", "")]
     public async Task ExplicitFallback(string method, string fallback, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {Project}.AsEnumerable().{method}({fallback});", expected);

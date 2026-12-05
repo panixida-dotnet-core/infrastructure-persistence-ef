@@ -15,7 +15,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
         "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "FirstOrDefaultAsync", "SingleOrDefaultAsync",
-        "FirstAsync", "SingleAsync", "First", "FirstOrDefault", "Single", "SingleOrDefault"
+        "FirstAsync", "SingleAsync", "First", "FirstOrDefault", "Single", "SingleOrDefault",
+        "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync", "ElementAt", "ElementAtAsync",
+        "ElementAtOrDefault", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync"
     };
 
     private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
@@ -26,7 +28,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
         "All", "Any", "Contains", "Count", "CountAsync", "ElementAt", "ElementAtOrDefault", "First", "FirstAsync",
-        "FirstOrDefault", "FirstOrDefaultAsync", "Last", "LastOrDefault", "LongCount", "LongCountAsync",
+        "FirstOrDefault", "FirstOrDefaultAsync", "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync",
+        "LongCount", "LongCountAsync", "ElementAtAsync", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync",
         "Single", "SingleAsync", "SingleOrDefault", "SingleOrDefaultAsync", "ToArray", "ToArrayAsync",
         "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
     };
