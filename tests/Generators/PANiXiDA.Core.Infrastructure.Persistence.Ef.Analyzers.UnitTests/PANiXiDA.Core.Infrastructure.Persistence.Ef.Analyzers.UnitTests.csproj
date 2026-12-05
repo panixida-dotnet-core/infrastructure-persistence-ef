@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" />
+        <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+        <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.csproj" />
+        <ProjectReference Include="../../../src/PANiXiDA.Core.Infrastructure.Persistence.Ef/PANiXiDA.Core.Infrastructure.Persistence.Ef.csproj" />
+        <Using Include="Xunit" />
+    </ItemGroup>
+</Project>

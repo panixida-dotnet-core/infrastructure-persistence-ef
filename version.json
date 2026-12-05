@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/main/src/NerdBank.GitVersioning/version.schema.json",
-  "version": "5.1",
+  "version": "5.2",
   "publicReleaseRefSpec": [
     "^refs/heads/main$",
     "^refs/heads/master$"
@@ -11,7 +11,7 @@
     }
   },
   "pathFilters": [
-    ":/src/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/",
+    ":/src/Generators/",
     ":/src/PANiXiDA.Core.Infrastructure.Persistence.Ef/",
     ":/Directory.Build.props",
     ":/Directory.Build.targets",

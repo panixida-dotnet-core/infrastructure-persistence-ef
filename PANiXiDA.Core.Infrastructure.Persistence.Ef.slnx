@@ -16,11 +16,20 @@
     <File Path="version.json" />
   </Folder>
   <Folder Name="/src/">
-    <Project Path="src/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.csproj" />
     <Project Path="src/PANiXiDA.Core.Infrastructure.Persistence.Ef/PANiXiDA.Core.Infrastructure.Persistence.Ef.csproj" />
+  </Folder>
+  <Folder Name="/src/Generators/">
+    <Project Path="src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.csproj" />
+    <Project Path="src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.csproj" />
+    <Project Path="src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.csproj" />
+    <Project Path="src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.csproj" />
     <Project Path="tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Generators/">
+    <Project Path="tests/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.csproj" />
+    <Project Path="tests/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests.csproj" />
   </Folder>
 </Solution>

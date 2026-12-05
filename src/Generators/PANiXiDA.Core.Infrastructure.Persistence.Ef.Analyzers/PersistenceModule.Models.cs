@@ -1,0 +1,34 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
+
+internal sealed partial class PersistenceModule
+{
+    private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _types = new(() =>
+        [.. PersistenceSymbols.Types(compilation.Assembly.GlobalNamespace).Where(type =>
+            type is { TypeKind: TypeKind.Class, IsAbstract: false })]);
+
+    internal IEnumerable<INamedTypeSymbol> ReadDatabaseModels => _types.Value.Where(type =>
+        BaseType(type, PersistenceSymbols.ReadDbModel) is not null);
+
+    internal bool HasMapperAt(INamedTypeSymbol sorter, ITypeSymbol model, string path)
+    {
+        var folder = GetDirectory(path);
+        return _types.Value.Any(mapper =>
+            PersistenceSymbols.Equal(mapper.ContainingNamespace, sorter.ContainingNamespace)
+            && Contracts(mapper, PersistenceSymbols.Mapper).Any(contract => PersistenceSymbols.Equal(contract.TypeArguments[2], model))
+            && mapper.DeclaringSyntaxReferences.Any(reference =>
+                folder.Equals(GetDirectory(reference.SyntaxTree.FilePath), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static string GetDirectory(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        var separator = normalized.LastIndexOf('/');
+        return separator < 0 ? string.Empty : normalized.Substring(0, separator);
+    }
+}

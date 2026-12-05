@@ -1,0 +1,182 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeActions;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
+
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
+
+public sealed class PersistenceCodeFixTests
+{
+    private const string ReadRepository = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using PANiXiDA.Core.Application.Persistence;
+        namespace Sample.Game.Infrastructure;
+        internal class Adapter : IReadRepository<int>
+        {
+            public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+            public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+        }
+        """;
+
+    private const string WriteRepository = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using PANiXiDA.Core.Domain.Abstractions;
+        using PANiXiDA.Core.Domain.AggregateRoots;
+        using PANiXiDA.Core.Domain.Identifiers;
+        namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+        public readonly record struct HeroId(System.Guid Value) : IStronglyTypedId;
+        public sealed class Hero() : AggregateRoot<HeroId>(default);
+        internal class OldRepository : IRepository<HeroId, Hero>
+        {
+            public Task<Hero?> GetByIdAsync(HeroId id, CancellationToken token) => Task.FromResult<Hero?>(null);
+            public void Add(Hero entity) { }
+            public void Update(Hero entity) { }
+            public void Delete(Hero entity) { }
+        }
+        """;
+
+    private const string ILike = """
+        using Microsoft.EntityFrameworkCore;
+        namespace Sample.Search.Infrastructure;
+        internal static class Search
+        {
+            internal static bool Matches(string value) => EF.Functions.ILike(value, $"%{value.Trim()}%");
+        }
+        """;
+
+    [Fact(DisplayName = "A single sealing fix updates an internal repository")]
+    public async Task SealsInternalRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var solution = await ApplyAsync(action);
+        Assert.Contains("internal sealed class Adapter", (await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+    }
+
+    [Theory(DisplayName = "Sealing and renaming decline public, derived, conflicting and misplaced declarations")]
+    [InlineData("PANEF091", "public ", "", "Adapter.cs")]
+    [InlineData("PANEF091", "internal ", "internal sealed class Derived : Adapter;", "Adapter.cs")]
+    [InlineData("PANEF073", "", "internal sealed class HeroesRepository;", "HeroesRepository.cs")]
+    [InlineData("PANEF073", "", "", "OldRepository.cs")]
+    public async Task NoUnsafeFix(string id, string access, string extra, string fileName)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = id == "PANEF091" ? ReadRepository.Replace("internal class", access + "class", StringComparison.Ordinal) : WriteRepository;
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, fileName, source + "\n" + extra);
+        Assert.Empty(await GetActionsAsync(document, id));
+    }
+
+    [Fact(DisplayName = "A semantic rename updates a dependent project's reference to an internal repository")]
+    public async Task RenamesReferencesAcrossProjects()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("namespace Sample", """
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Sample.Dependent.Infrastructure")]
+            namespace Sample
+            """, StringComparison.Ordinal);
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var dependent = AddProject(repository.Project.Solution, "Sample.Dependent.Infrastructure", "Registration.cs", """
+            using Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal static class Registration
+            {
+                internal static System.Type Adapter => typeof(OldRepository);
+            }
+            """);
+        var linked = dependent.Project.Solution.AddProjectReference(dependent.Project.Id, new ProjectReference(repository.Project.Id));
+        var action = Assert.Single(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PANEF073"));
+        var solution = await ApplyAsync(action);
+        Assert.Contains("typeof(HeroesRepository)", (await solution.GetDocument(dependent.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+        Assert.Contains("class HeroesRepository", (await solution.GetDocument(repository.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+    }
+
+    [Fact(DisplayName = "Solution Fix All applies safe edits across projects and leaves SQL and layout diagnostics")]
+    public async Task FixAllAcrossProjects()
+    {
+        using var workspace = new AdhocWorkspace();
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var search = AddProject(repository.Project.Solution, "Sample.Search.Infrastructure", "Search.cs", ILike + """
+
+                internal static class Guarded
+                {
+                    internal static bool Matches(string? value) => value != null && EF.Functions.ILike(value, "fixed");
+                }
+                """);
+        var provider = new PersistenceConventionCodeFixProvider();
+        var document = search.Project.Solution.GetDocument(repository.Id)!;
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF073"));
+        var context = new FixAllContext(document.Project, provider, FixAllScope.Solution, action.EquivalenceKey,
+            provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
+
+        var fix = await provider.GetFixAllProvider().GetFixAsync(context);
+        Assert.NotNull(fix);
+        var solution = await ApplyAsync(fix);
+        Assert.Contains("sealed class HeroesRepository", (await solution.GetDocument(repository.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+        var updatedSearch = (await solution.GetDocument(search.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString();
+        Assert.Contains("ILike(matchExpression: value, pattern:", updatedSearch);
+        Assert.Contains("value != null", updatedSearch);
+        var diagnostics = (await Task.WhenAll(solution.Projects.Select(DiagnosticsAsync))).SelectMany(items => items).ToArray();
+        Assert.Equal(["PANEF075", "PANEF146", "PANEF147"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+    }
+
+    [Fact(DisplayName = "A substring violation with named arguments and a SQL null guard has no safe fix")]
+    public async Task LeavesSqlBehaviorToTheAuthor()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs",
+            ILike.Replace("EF.Functions.ILike(value, $\"%{value.Trim()}%\")",
+                "value != null && EF.Functions.ILike(matchExpression: value, pattern: value)", StringComparison.Ordinal));
+        Assert.Empty(await GetActionsAsync(document, "PANEF146"));
+        Assert.Empty(await GetActionsAsync(document, "PANEF147"));
+    }
+
+    private static Document AddProject(Solution solution, string name, string file, string source)
+    {
+        var projectId = ProjectId.CreateNewId();
+        var documentId = DocumentId.CreateNewId(projectId);
+        return solution.AddProject(ProjectInfo.Create(projectId, VersionStamp.Create(), name, name, LanguageNames.CSharp,
+                compilationOptions: PersistenceWorkspace.CompilationOptions, parseOptions: PersistenceWorkspace.ParseOptions,
+                metadataReferences: PersistenceWorkspace.References))
+            .AddDocument(documentId, file, SourceText.From(source), filePath: PersistenceWorkspace.Root + file).GetDocument(documentId)!;
+    }
+
+    private static async Task<List<CodeAction>> GetActionsAsync(Document document, string id)
+    {
+        var diagnostic = Assert.Single(await DiagnosticsAsync(document.Project), item => item.Id == id);
+        var actions = new List<CodeAction>();
+        var provider = new PersistenceConventionCodeFixProvider();
+        await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), TestContext.Current.CancellationToken));
+        return actions;
+    }
+
+    private static async Task<Solution> ApplyAsync(CodeAction action) =>
+        (await action.GetOperationsAsync(TestContext.Current.CancellationToken)).OfType<ApplyChangesOperation>().Single().ChangedSolution;
+
+    private static async Task<ImmutableArray<Diagnostic>> DiagnosticsAsync(Project project)
+    {
+        var compilation = await project.GetCompilationAsync();
+        return await compilation!.WithAnalyzers([new PersistenceArchitectureAnalyzer()],
+            new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["layout", "ilike"]))).GetAnalyzerDiagnosticsAsync();
+    }
+
+    private sealed class DiagnosticProvider : FixAllContext.DiagnosticProvider
+    {
+        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken cancellationToken) =>
+            (await DiagnosticsAsync(document.Project)).Where(diagnostic => diagnostic.Location.SourceTree?.FilePath == document.FilePath);
+
+        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
+            Task.FromResult(Enumerable.Empty<Diagnostic>());
+
+        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
+            await DiagnosticsAsync(project);
+    }
+}

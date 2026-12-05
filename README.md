@@ -48,6 +48,42 @@ Install the package in each project containing a DbContext and keep its analyzer
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 ```
 
+### Architecture analyzers
+
+The package includes optional Roslyn diagnostics. Enable the desired groups in
+the consuming projects' `.editorconfig` and reference the package wherever
+those projects compile the code to be checked.
+
+```ini
+[*.cs]
+panixida_ef.layout = true
+panixida_ef.ef_mapping = true
+panixida_ef.query = true
+panixida_ef.ilike = true
+dotnet_analyzer_diagnostic.category-PEfPersistence.severity = error
+```
+
+- `layout` checks repository, read model, EF configuration, and DbContext
+  names, declarations, and locations in `*.Infrastructure` assemblies. It
+  includes generated migrations and snapshots. It uses the sibling `.Domain`
+  assembly to resolve aggregate features and the sibling `.Application` model's
+  namespace to determine the read slice. Cross-project source paths and
+  solution-wide implementation counts still belong in architecture tests.
+- `ef_mapping` checks explicit store names and domain length constants in
+  EF configurations, plus intra-module read model navigations.
+- `query` checks that read repository return paths use the matching sorter and,
+  for EF repositories, the matching mapper. It follows supported materializers,
+  result wrappers, and pagination helpers.
+- `ilike` checks Npgsql substring search arguments and redundant null guards
+  in the enabled source files.
+
+The [release tracking file](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
+lists the diagnostic IDs. Code fixes support Solution Fix All for sealing
+eligible internal types, renaming eligible internal types already in the
+expected file, and naming arguments on an existing Npgsql `ILike` call.
+File and folder moves, mapping changes, and changes to public types require a
+manual edit.
+
 ### Configuration
 
 The built-in PostgreSQL registration methods read the connection string named `PostgreSqlConnectionString`.

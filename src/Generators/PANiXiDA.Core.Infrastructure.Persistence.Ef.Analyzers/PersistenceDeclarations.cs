@@ -1,0 +1,199 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
+
+internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext context, PersistenceModule module)
+{
+    private readonly INamedTypeSymbol _type = (INamedTypeSymbol)context.Symbol;
+
+    internal static void Analyze(SymbolAnalysisContext context, PersistenceModule module)
+    {
+        new PersistenceDeclarations(context, module).Analyze();
+    }
+
+    private void Analyze()
+    {
+        var declarations = _type.DeclaringSyntaxReferences
+            .Select(reference => reference.GetSyntax(context.CancellationToken))
+            .OfType<TypeDeclarationSyntax>()
+            .ToArray();
+        var authorDeclarations = declarations.Where(declaration =>
+            module.Options.IsAuthorSource(declaration.SyntaxTree)).ToArray();
+        var concrete = _type is { TypeKind: TypeKind.Class, IsAbstract: false };
+
+        if (_type.TypeKind != TypeKind.Interface)
+        {
+            var mappers = module.Contracts(_type, PersistenceSymbols.Mapper).ToArray();
+            var sorters = module.Contracts(_type, PersistenceSymbols.Sorting).ToArray();
+            foreach (var declaration in authorDeclarations.Where(UsesLayout))
+            {
+                CheckComponents(declaration, mappers, sorters, concrete);
+                if (concrete)
+                {
+                    CheckRepository(declaration);
+                    CheckContext(declaration);
+                    if (module.Contracts(_type, PersistenceSymbols.Configuration).Any())
+                    {
+                        CheckAggregateLocation(declaration,
+                            module.BaseType(_type, PersistenceSymbols.AuditableConfiguration) is null
+                                ? PersistenceRules.ConfigurationLocation : PersistenceRules.AuditableConfigurationLocation,
+                            "Write");
+                    }
+
+                    if (module.BaseType(_type, PersistenceSymbols.ReadDbModel) is not null)
+                    {
+                        if (!_type.Name.EndsWith(PersistenceSymbols.ReadDbModelSuffix, StringComparison.Ordinal))
+                        {
+                            Report(PersistenceRules.DbModelName, declaration,
+                                $"'{_type.Name}' must end with '{PersistenceSymbols.ReadDbModelSuffix}'.");
+                        }
+
+                        CheckAggregateLocation(declaration, PersistenceRules.DbModelLocation, "Read", "DbModels");
+                    }
+                }
+            }
+        }
+
+        if (!concrete)
+        {
+            return;
+        }
+
+        if (module.BaseType(_type, PersistenceSymbols.Migration) is not null
+            || module.BaseType(_type, PersistenceSymbols.Snapshot) is not null)
+        {
+            foreach (var declaration in declarations.Where(UsesLayout).Where(declaration =>
+                !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(segment =>
+                    segment.Equals("obj", StringComparison.OrdinalIgnoreCase) || segment.Equals("bin", StringComparison.OrdinalIgnoreCase))))
+            {
+                CheckLocation(declaration, PersistenceRules.MigrationLocation, [["Persistence", "Core", "Migrations"]]);
+            }
+        }
+
+        if (module.BaseType(_type, PersistenceSymbols.ReadDbModel) is not null
+            && authorDeclarations.FirstOrDefault(declaration =>
+                module.Options.Enabled(declaration.SyntaxTree, PersistenceOptions.Mapping)) is { } databaseModel)
+        {
+            CheckNavigations(databaseModel);
+        }
+    }
+
+    private bool UsesLayout(TypeDeclarationSyntax declaration) =>
+        module.Options.Enabled(declaration.SyntaxTree, PersistenceOptions.Layout);
+
+    private void Report(DiagnosticDescriptor rule, TypeDeclarationSyntax declaration, string message,
+        ImmutableDictionary<string, string?>? properties = null)
+    {
+        context.ReportDiagnostic(Diagnostic.Create(rule, declaration.Identifier.GetLocation(), properties, message));
+    }
+
+    private void CheckName(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string expected, bool checkFile, bool canRename)
+    {
+        var path = PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).LastOrDefault();
+        var wrongFile = checkFile && path is not null && path != expected + ".cs";
+        if (_type.Name == expected && !wrongFile)
+        {
+            return;
+        }
+
+        var file = checkFile ? $" and be declared in '{expected}.cs'" : string.Empty;
+        var properties = canRename && _type.Name != expected
+            ? ImmutableDictionary<string, string?>.Empty.Add(PersistenceDiagnosticIds.ExpectedName, expected)
+            : null;
+        Report(rule, declaration, $"'{_type.Name}' must be named '{expected}'{file}.", properties);
+    }
+
+    private void CheckAggregateLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, params string[] suffix)
+    {
+        if (!module.Aggregates.IsDefault)
+        {
+            string[][] candidates = [.. module.Aggregates.Select(type => Feature(PersistenceModule.Pluralize(type.Name), suffix))];
+            CheckLocation(declaration, rule, candidates);
+        }
+    }
+
+    private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates)
+    {
+        var namespaces = candidates.Select(parts => module.AssemblyName + "." + string.Join(".", parts)).ToArray();
+        var directory = module.Options.RelativeDirectory(declaration.SyntaxTree.FilePath);
+        if (!namespaces.Contains(_type.ContainingNamespace.ToDisplayString(), StringComparer.Ordinal)
+            || (directory is not null && !candidates.Any(parts => parts.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase))))
+        {
+            var expected = candidates.Length == 0
+                ? "a feature for a concrete aggregate root in its module"
+                : string.Join(", ", candidates.Select((parts, index) => $"'{string.Join("/", parts)}' ({namespaces[index]})"));
+            Report(rule, declaration, $"'{_type.Name}' must use the directory and namespace for {expected}.");
+        }
+    }
+
+    private static string[] Feature(string feature, params string[] suffix) => ["Persistence", "Features", feature, .. suffix];
+
+    private void CheckContext(TypeDeclarationSyntax declaration)
+    {
+        if (module.BaseType(_type, PersistenceSymbols.ReadContext) is not null)
+        {
+            CheckName(declaration, PersistenceRules.ReadContext, module.ShortName + "ReadDbContext", checkFile: false, canRename: false);
+            CheckLocation(declaration, PersistenceRules.ReadContext, [["Persistence", "Core"]]);
+        }
+
+        if (module.BaseType(_type, PersistenceSymbols.WriteContext) is not null)
+        {
+            CheckName(declaration, PersistenceRules.WriteContext, module.ShortName + "WriteDbContext", checkFile: false, canRename: false);
+            CheckLocation(declaration, PersistenceRules.WriteContext, [["Persistence", "Core"]]);
+        }
+    }
+
+    private void CheckRepository(TypeDeclarationSyntax declaration)
+    {
+        var writes = module.Contracts(_type, PersistenceSymbols.Repository).ToArray();
+        var reads = module.Contracts(_type, PersistenceSymbols.ReadRepository).ToArray();
+        if ((writes.Length != 0 || reads.Length != 0) && !_type.IsSealed)
+        {
+            Report(PersistenceRules.RepositorySealed, declaration, $"Repository '{_type.Name}' must be sealed.",
+                ImmutableDictionary<string, string?>.Empty.Add(PersistenceDiagnosticIds.SealType, "true"));
+        }
+
+        foreach (var feature in writes.Select(contract => PersistenceModule.Pluralize(contract.TypeArguments[1].Name))
+            .Distinct(StringComparer.Ordinal))
+        {
+            CheckName(declaration, PersistenceRules.WriteRepositoryName, feature + "Repository", checkFile: true,
+                canRename: writes.Length == 1 && reads.Length == 0);
+            CheckLocation(declaration, PersistenceRules.WriteRepositoryLocation, [Feature(feature, "Write")]);
+        }
+
+        if (reads.Length != 0 && !module.Aggregates.IsDefault)
+        {
+            var feature = GetReadFeature();
+            if (feature is null)
+            {
+                Report(PersistenceRules.ReadRepositoryName, declaration,
+                    $"Read repository '{_type.Name}' must correspond to one aggregate root in '{module.ModuleName}'.");
+                return;
+            }
+
+            CheckName(declaration, PersistenceRules.ReadRepositoryName, feature + "ReadRepository", checkFile: true,
+                canRename: writes.Length == 0);
+            CheckLocation(declaration, PersistenceRules.ReadRepositoryLocation, [Feature(feature, "Read")]);
+        }
+    }
+
+    private string? GetReadFeature()
+    {
+        if (module.BaseType(_type, PersistenceSymbols.EfReadRepository) is { } repository
+            && module.ReadFeature(repository.TypeArguments[2]) is { } readFeature)
+        {
+            return readFeature;
+        }
+
+        var features = module.Aggregates.Select(type => PersistenceModule.Pluralize(type.Name))
+            .Where(feature => _type.AllInterfaces.Any(contract => contract.Name == "I" + feature + "ReadRepository"))
+            .Take(2).ToArray();
+        return features.Length == 1 ? features[0] : null;
+    }
+}
