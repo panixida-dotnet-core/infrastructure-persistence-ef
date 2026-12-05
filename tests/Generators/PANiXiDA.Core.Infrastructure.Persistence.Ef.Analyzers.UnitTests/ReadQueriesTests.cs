@@ -92,6 +92,18 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Min and Max preserve projection when the bound overload returns a source element")]
+    [InlineData("HeroReadModel?", Project + ".AsEnumerable().Max(Comparer<HeroReadModel>.Create((left, right) => 0))", "")]
+    [InlineData("HeroReadModel?", Project + ".Min()", "")]
+    [InlineData("Task<HeroReadModel?>", Project + ".MaxAsync()", "")]
+    [InlineData("HeroReadModel?", Project + ".AsEnumerable().Min(item => new HeroReadModel())", "PANEF145")]
+    [InlineData("Task<HeroReadModel?>", Project + ".MaxAsync(item => new HeroReadModel())", "PANEF145")]
+    [InlineData("HeroReadModel?", "new[] { new HeroReadModel() }.Max()", "PANEF145")]
+    public async Task LinqExtremum(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
     [Fact(DisplayName = "Adding an unprojected item to a hash set invalidates mapping")]
     public async Task HashSetMutation()
     {

@@ -39,8 +39,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
-        "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "Min",
-        "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
+        "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "MaxAsync",
+        "Min", "MinAsync", "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
     };
 
     private static readonly HashSet<string> s_collectionCallbackOperators = new(StringComparer.Ordinal)
@@ -224,7 +224,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = Evaluate(Source(call), state);
-            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
+            if (IsElementOperator(method) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
             {
                 source &= QueryEvidence.Mapped;
             }
@@ -304,11 +304,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (IsLinq(type))
         {
-            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name) || IsLinqOrdering(name) || IsDeduplication(name);
+            return s_sequenceOperators.Contains(name) || IsElementOperator(method) || IsLinqOrdering(name) || IsDeduplication(name);
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
-            || ((s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+            || ((s_sequenceOperators.Contains(name) || IsElementOperator(method))
                 && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
             || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
     }
@@ -352,6 +352,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
     private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
+
+    private static bool IsElementOperator(IMethodSymbol method) => s_elementOperators.Contains(method.Name)
+        || (method.Name is "Min" or "MinAsync" or "Max" or "MaxAsync"
+            && method.Parameters.All(parameter => parameter.Name != "selector" && parameter.Type.TypeKind != TypeKind.Delegate));
 
     private bool IsEfQueryOption(IMethodSymbol method)
     {
