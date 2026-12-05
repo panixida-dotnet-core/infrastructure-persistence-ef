@@ -79,6 +79,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
             IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
+            ISimpleAssignmentOperation assignment => Origins(assignment.Value, state),
             IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
                 => Origins(conversion.Operand, state),
             IAwaitOperation awaited => Origins(awaited.Operation, state),

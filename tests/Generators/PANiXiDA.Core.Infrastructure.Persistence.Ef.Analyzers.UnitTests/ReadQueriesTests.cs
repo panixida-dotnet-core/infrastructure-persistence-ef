@@ -336,6 +336,9 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; view.Insert(0, new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; Func<object?, int> add = view.Add; _ = add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).RemoveAt(0); return list;", "")]
+    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); alias.Add(new()); return items;", "PANEF143,PANEF145")]
+    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); items.Reverse(); return alias;", "PANEF143")]
+    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); alias = []; alias.Add(new()); return items;", "")]
     [InlineData("return [.." + Sorted + "];", "")]
     public async Task Mutations(string statements, string expected)
     {
