@@ -733,6 +733,35 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Retrieving and removing dictionary values preserve the origins of shared references")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PANEF143")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(value: out var removed, key: 1)) removed.SortKey++;", "PANEF143")]
+    [InlineData("IDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PANEF143")]
+    [InlineData("IReadOnlyDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.GetValueOrDefault(1) is { } value) value.SortKey++;", "PANEF143")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); var value = values.GetValueOrDefault(1); if (value is not null) value.SortKey++;", "PANEF143")]
+    [InlineData("var values = new Dictionary<int, HeroReadModel>(); values.GetValueOrDefault(1, items[0]).SortKey++;", "PANEF143")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); values.Remove(1, out _);", "")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey, item => new HeroReadModel()); if (values.Remove(1, out var removed)) removed.SortKey++;", "")]
+    public async Task DictionaryReturnedValuesOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Dictionary removal and default-value lookups preserve the correct projection evidence")]
+    [InlineData("if (values.Remove(0, out var removed)) return removed; return null;", "")]
+    [InlineData("IDictionary<int, HeroReadModel> collection = values; return collection.Remove(0, out var removed) ? removed : null;", "")]
+    [InlineData("return values.GetValueOrDefault(0);", "")]
+    [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "")]
+    [InlineData("return values.GetValueOrDefault(0) switch { HeroReadModel matched => matched, _ => null };", "")]
+    [InlineData("if (values.GetValueOrDefault(0) is HeroReadModel matched) return matched; return null;", "")]
+    [InlineData("return values.GetValueOrDefault(0, new HeroReadModel());", "PANEF145")]
+    [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : null;", "PANEF145")]
+    public async Task DictionaryReturnedValuesMapping(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read() {{ var values = {Project}.ToDictionary(item => 0); {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Lookup groups preserve the materialized references of their elements")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PANEF143")]

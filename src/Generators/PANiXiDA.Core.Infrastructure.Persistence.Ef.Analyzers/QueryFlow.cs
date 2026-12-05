@@ -347,6 +347,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
                 break;
+            case IIsPatternOperation match when PatternLocal(match.Pattern) is { } local:
+                Assign(state, local, match.Value);
+                break;
             case ICompoundAssignmentOperation
             { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
                 when Storage(combined.Target) is { } destination:
@@ -440,6 +443,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private static ILocalSymbol? PatternLocal(IPatternOperation pattern) => pattern switch
+    {
+        IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } => local,
+        IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol local } => local,
+        _ => null
+    };
 
     private void RecordDelegateCombination(IOperation combined, IOperation first, IOperation second, BinaryOperatorKind operation, QueryState state) =>
         state.RecordDelegateCombination(combined, evaluator.CallableOrigins(first, state), evaluator.CallableOrigins(second, state),

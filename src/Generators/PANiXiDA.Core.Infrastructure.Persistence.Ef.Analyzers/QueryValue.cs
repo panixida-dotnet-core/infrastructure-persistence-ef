@@ -303,9 +303,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
-        if (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation reference)
+        var dictionaryRead = IsDictionaryRead(method);
+        if (dictionaryRead || (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation))
         {
-            return ImmutableHashSet.Create<IOperation>(reference);
+            var origin = call.Receiver is IMethodReferenceOperation reference ? (IOperation)reference : call.Operation;
+            var origins = ImmutableHashSet.Create(origin);
+            return dictionaryRead && call.Argument("defaultValue") is { } fallback ? origins.Union(Origins(fallback, state)) : origins;
         }
 
         if (method.IsGenericMethod && RunsCallbackAsTask(method))
@@ -412,6 +415,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsQueueStackElementOperator(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsDictionaryRead(method))
+        {
+            var fallback = call.Argument("defaultValue");
+            var fallbackEvidence = fallback is not null ? Evaluate(fallback, state)
+                : HasUnmappedDefault(method.ReturnType) ? QueryEvidence.None : QueryEvidence.Mapped;
+            return InputEvidence(call.Source, state) & fallbackEvidence & QueryEvidence.Mapped;
         }
 
         if (ReferencedCollection(call) is { } referenced)
@@ -550,7 +561,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsCollectionElementOperator(IMethodSymbol method) =>
         (IsElementOperator(method) && IsLinq(method.ContainingType))
         || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method)
-        || IsQueueStackElementOperator(method);
+        || IsQueueStackElementOperator(method) || IsDictionaryRead(method);
 
     private bool IsQueueStackElementOperator(IMethodSymbol method) => method.Parameters.Length == 0 && method.Name switch
     {
@@ -1030,9 +1041,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
 
+    private bool IsDictionaryExtension(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.CollectionExtensions"));
+
+    private bool IsDictionaryRead(IMethodSymbol method) => method.Name == "GetValueOrDefault" && IsDictionaryExtension(method);
+
     private bool IsCollectionLookup(IMethodSymbol method)
     {
-        if (method.IsStatic || method.Parameters.LastOrDefault() is not { RefKind: RefKind.Out } result || HasUnmappedDefault(result.Type))
+        var dictionaryExtension = IsDictionaryExtension(method);
+        if ((method.IsStatic && !dictionaryExtension) || method.Parameters.LastOrDefault() is not { RefKind: RefKind.Out } result
+            || HasUnmappedDefault(result.Type))
         {
             return false;
         }
@@ -1041,6 +1059,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return method.Name switch
         {
             "TryGetValue" => method.Parameters.Length == 2 && (IsSet(owner) || IsDictionary(owner)),
+            "Remove" => dictionaryExtension || (method.Parameters.Length == 2 && IsDictionary(owner)),
             "TryPeek" => method.Parameters.Length == 1 && (IsQueue(owner) || IsStack(owner)),
             "TryDequeue" => method.Parameters.Length == 1 && IsQueue(owner),
             "TryPop" => method.Parameters.Length == 1 && IsStack(owner),
@@ -1049,7 +1068,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal IArgumentOperation? CollectionLookupOutput(InvocationTarget call) => IsCollectionLookup(call.Method)
-        ? call.Argument(call.Method.Parameters.Length - 1) : null;
+        ? call.Argument(call.Method.Parameters.Last().Name) : null;
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {
