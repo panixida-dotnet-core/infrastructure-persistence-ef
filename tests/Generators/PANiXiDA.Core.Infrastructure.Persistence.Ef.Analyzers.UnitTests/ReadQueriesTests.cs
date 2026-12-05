@@ -158,6 +158,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Explicit implementations and async iterator elements are verified")]
     [InlineData("await foreach (var item in " + Sorted + ".AsAsyncEnumerable()) yield return item;", "")]
+    [InlineData("await foreach (var item in " + Sorted + ".AsAsyncEnumerable().WithCancellation(default).ConfigureAwait(false)) yield return item;", "")]
+    [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable().ConfigureAwait(false)) yield return item;", "PANEF143")]
     [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable()) yield return item;", "PANEF143")]
     [InlineData("yield return new HeroReadModel();", "PANEF143,PANEF145")]
     public async Task AsyncSequence(string body, string expected)
@@ -447,6 +449,58 @@ public sealed class ReadQueriesTests
     public async Task QueryAnnotations(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) => {body};", expected);
+    }
+
+    [Fact(DisplayName = "Unwrapping a nullable struct preserves projection")]
+    public async Task NullableValueProperty()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel Read(bool choice)
+            {
+                HeroReadModel? mapped = {{Project}}.First();
+                return mapped.Value;
+            }
+            """, "", modelAsStruct: true);
+    }
+
+    [Theory(DisplayName = "Creating an unused iterator does not apply its captured writes")]
+    [InlineData("IEnumerable<int> Prepare() { query = " + Sorted + "; yield break; } _ = Prepare();")]
+    [InlineData("IEnumerable<int> Prepare() { query = " + Sorted + "; yield return 1; } Func<IEnumerable<int>> create = Prepare; _ = create();")]
+    [InlineData("async IAsyncEnumerable<int> Prepare() { await Task.Yield(); query = " + Sorted + "; yield break; } _ = Prepare();")]
+    public async Task DeferredIteratorEffects(string code)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Project}; {code} return query.ToArray(); }}", "PANEF143");
+    }
+
+    [Theory(DisplayName = "Enumerating a local iterator invalidates captured evidence it can change")]
+    [InlineData("_ = Prepare().ToList();")]
+    [InlineData("foreach (var item in Prepare().Take(1)) { if (item == 1) break; }")]
+    [InlineData("_ = Prepare().First();")]
+    public async Task ObservedIteratorEffects(string consume)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                IEnumerable<int> Prepare()
+                {
+                    query = {{Project}};
+                    yield return 1;
+                    query = {{Sorted}};
+                }
+
+                {{consume}}
+                return query.ToArray();
+            }
+            """, "PANEF143");
+    }
+
+    [Theory(DisplayName = "Read-only collection wrappers preserve evidence from their source")]
+    [InlineData("Array.AsReadOnly(" + Sorted + ".ToArray())")]
+    [InlineData(Sorted + ".ToList().AsReadOnly()")]
+    public async Task ReadOnlyCollectionWrapper(string expression)
+    {
+        await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) => {expression};", "");
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]

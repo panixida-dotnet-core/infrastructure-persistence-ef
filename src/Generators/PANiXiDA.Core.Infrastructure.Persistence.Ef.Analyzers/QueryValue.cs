@@ -23,6 +23,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
     };
 
+    private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
+    {
+        "All", "Any", "Contains", "Count", "CountAsync", "ElementAt", "ElementAtOrDefault", "First", "FirstAsync",
+        "FirstOrDefault", "FirstOrDefaultAsync", "Last", "LastOrDefault", "LongCount", "LongCountAsync",
+        "Single", "SingleAsync", "SingleOrDefault", "SingleOrDefaultAsync", "ToArray", "ToArrayAsync",
+        "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
+    };
+
+    private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
+
     private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
     {
         "AsNoTracking", "AsNoTrackingWithIdentityResolution", "AsTracking", "IgnoreAutoIncludes",
@@ -195,7 +205,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value;
         }
 
-        return IsEfQueryOption(method)
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
+            || IsIterationMember(method)
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
@@ -229,7 +240,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return s_sequenceOperators.Contains(name);
         }
 
-        return IsEfQueryOption(method)
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
             || (s_sequenceOperators.Contains(name) && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
             || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
     }
@@ -245,6 +256,43 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     module.Type("Microsoft.EntityFrameworkCore.RelationalQueryableExtensions")));
     }
 
+    internal IOperation? EnumerationSource(IInvocationOperation call)
+    {
+        var owner = call.TargetMethod.ContainingType;
+        var name = call.TargetMethod.Name;
+        if (name is "MoveNext" or "MoveNextAsync")
+        {
+            return IsEnumerator(owner) ? call.Instance : null;
+        }
+
+        return s_eagerSequenceOperators.Contains(name)
+            && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable"))
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.AsyncEnumerable"))
+                || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
+            ? Source(call) : null;
+    }
+
+    private bool IsEnumerator(INamedTypeSymbol type)
+    {
+        return PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IEnumerator"))
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IEnumerator`1"))
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerator`1"))
+            || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
+    }
+
+    private bool IsAsyncSequenceWrapper(IMethodSymbol method)
+    {
+        return method.Name is "WithCancellation" or "ConfigureAwait"
+            && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.TaskAsyncEnumerableExtensions"))
+                || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(ConfiguredAsyncEnumerable)));
+    }
+
+    private bool IsReadOnlyWrapper(IMethodSymbol method)
+    {
+        return method.Name == "AsReadOnly" && (method.ContainingType.SpecialType == SpecialType.System_Array
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.List`1")));
+    }
+
     private static IOperation? Source(IInvocationOperation call) =>
         call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value;
 
@@ -253,20 +301,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = property.ContainingType.OriginalDefinition;
         return property.IsIndexer && (owner.SpecialType is SpecialType.System_Collections_Generic_IList_T
             or SpecialType.System_Collections_Generic_IReadOnlyList_T
-            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1")));
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1")));
     }
 
     private bool IsValueProperty(IPropertySymbol property)
     {
         var owner = property.ContainingType;
         return IsIterationMember(property)
+            || (property.Name == "Value" && owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || (property.Name == "Result" && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task`1"))
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.ValueTask`1"))));
     }
 
-    private static bool IsIterationMember(ISymbol member)
+    private bool IsIterationMember(ISymbol member)
     {
         if (member.Name is not ("GetEnumerator" or "GetAsyncEnumerator" or "Current"))
         {
@@ -274,7 +324,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var type = member.ContainingType;
-        return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic";
+        return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic"
+            || PersistenceSymbols.IsDefinition(type, module.Type(ConfiguredAsyncEnumerable))
+            || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }
 
     private IOperation? PaginationSource(IInvocationOperation call)

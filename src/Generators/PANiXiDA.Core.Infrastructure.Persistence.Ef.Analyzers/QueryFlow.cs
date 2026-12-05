@@ -1,19 +1,20 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken,
-    HashSet<IMethodSymbol> activeFunctions, Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> anonymousOwners)
+    QueryFlow.Functions functions)
 {
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
     {
-        return new QueryFlow(graph, evaluator, cancellationToken, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default), []).AnalyzeRegion(graph.Root, new QueryState()).Returns
+        return new QueryFlow(graph, evaluator, cancellationToken, new Functions()).AnalyzeRegion(graph.Root, new QueryState()).Returns
             ?? QueryEvidence.Both;
     }
 
-    private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry)
+    private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry, QueryState? observed = null)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -37,14 +38,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             var handlers = GetHandlers(block, region).ToArray();
             var exceptional = handlers.Length > 0 ? input.Copy() : null;
-            if (Process(block, input, exceptional) is { } proof)
+            if (Process(block, input, exceptional, observed) is { } proof)
             {
                 yields[block.Ordinal] = proof;
             }
 
             foreach (var handler in handlers)
             {
-                var state = CompleteCleanup(handler.Cleanup, exceptional!) ?? new QueryState();
+                var state = CompleteCleanup(handler.Cleanup, exceptional!, observed) ?? new QueryState();
                 if (!exceptionalInputs.TryGetValue(handler.Ordinal, out var inputs))
                 {
                     inputs = new Dictionary<int, QueryState>();
@@ -92,7 +93,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Assign(output, branch, value);
             }
 
-            if (CompleteCleanup(branch.FinallyRegions, output) is not { } completedOutput)
+            if (CompleteCleanup(branch.FinallyRegions, output, observed) is not { } completedOutput)
             {
                 return;
             }
@@ -105,11 +106,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private QueryState? CompleteCleanup(IEnumerable<ControlFlowRegion> regions, QueryState state)
+    private QueryState? CompleteCleanup(IEnumerable<ControlFlowRegion> regions, QueryState state, QueryState? observed)
     {
         foreach (var cleanup in regions)
         {
-            if (AnalyzeRegion(cleanup, state).Completed is not { } completed)
+            if (AnalyzeRegion(cleanup, state, observed).Completed is not { } completed)
             {
                 return null;
             }
@@ -188,12 +189,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return input;
     }
 
-    private QueryEvidence? Process(BasicBlock block, QueryState state, QueryState? exceptional)
+    private QueryEvidence? Process(BasicBlock block, QueryState state, QueryState? exceptional, QueryState? observed)
     {
         QueryEvidence? result = null;
         foreach (var operation in block.Operations)
         {
-            ApplyEffects(operation, state, exceptional);
+            ApplyEffects(operation, state, exceptional, observed);
             if (operation is IReturnOperation { Kind: OperationKind.YieldReturn } yielded)
             {
                 result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded.ReturnedValue, state);
@@ -202,17 +203,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (block.BranchValue is { } value)
         {
-            ApplyEffects(value, state, exceptional);
+            ApplyEffects(value, state, exceptional, observed);
         }
 
         return result;
     }
 
-    private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional)
+    private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional, QueryState? observed)
     {
         if (operation is IFlowAnonymousFunctionOperation anonymous)
         {
-            anonymousOwners[anonymous] = graph;
+            functions.AnonymousOwners[anonymous] = graph;
             return;
         }
 
@@ -223,7 +224,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         foreach (var child in operation.ChildOperations)
         {
-            ApplyEffects(child, state, exceptional);
+            ApplyEffects(child, state, exceptional, observed);
         }
 
         switch (operation)
@@ -254,6 +255,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
+                if (evaluator.EnumerationSource(invocation) is { } source)
+                {
+                    ApplyDeferredEffects(source, state);
+                }
+
+                break;
+            case ISpreadOperation spread:
+                ApplyDeferredEffects(spread.Operand, state);
                 break;
             default:
                 var changed = operation switch
@@ -272,6 +281,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         exceptional?.Intersect(state);
+        observed?.Intersect(state);
     }
 
     private void Assign(QueryState state, object storage, IOperation value) =>
@@ -345,7 +355,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var origins = evaluator.Origins(receiver, state);
         var effects = origins.Select(origin => origin switch
         {
-            IFlowAnonymousFunctionOperation anonymous when anonymousOwners.TryGetValue(anonymous, out var owner) =>
+            IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
                 AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
                 AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state),
@@ -354,9 +364,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.ReplaceWith(Merge(effects));
     }
 
-    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state)
+    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state, bool enumerate = false)
     {
-        if (!activeFunctions.Add(method))
+        var declaration = function.OriginalOperation.Syntax;
+        var deferred = declaration.DescendantNodes(node => node == declaration
+            || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
+        if (deferred && !enumerate)
+        {
+            functions.RegisterIterator(call, function, method);
+            var captured = state.Copy();
+            foreach (var argument in call.Arguments)
+            {
+                if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
+                {
+                    Assign(captured, (call, method.Parameters[index]), argument.Value);
+                }
+            }
+
+            return captured;
+        }
+
+        if (!functions.Active.Add(method))
         {
             return null;
         }
@@ -368,12 +396,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
                 {
-                    Assign(entry, method.Parameters[index], argument.Value);
+                    var parameter = method.Parameters[index];
+                    if (enumerate)
+                    {
+                        entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
+                    }
+                    else
+                    {
+                        Assign(entry, parameter, argument.Value);
+                    }
                 }
             }
 
-            var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions, anonymousOwners)
-                .AnalyzeRegion(function.Root, entry).Completed;
+            var observed = enumerate ? state.Copy() : null;
+            var completion = new QueryFlow(function, evaluator, cancellationToken, functions)
+                .AnalyzeRegion(function.Root, entry, observed).Completed;
+            if (observed is not null)
+            {
+                return observed;
+            }
             if (method.IsAsync && call.Parent is not IAwaitOperation)
             {
                 var possible = state.Copy();
@@ -385,7 +426,24 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
         finally
         {
-            activeFunctions.Remove(method);
+            functions.Active.Remove(method);
+        }
+    }
+
+    private void ApplyDeferredEffects(IOperation source, QueryState state)
+    {
+        foreach (var call in evaluator.Origins(source, state).OfType<IInvocationOperation>())
+        {
+            if (!functions.Iterators.TryGetValue(call, out var targets))
+            {
+                continue;
+            }
+
+            foreach (var target in targets)
+            {
+                var effects = AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
+                state.Intersect(effects ?? new QueryState());
+            }
         }
     }
 
@@ -407,6 +465,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 case "Reverse" or "Sort":
                     Invalidate(state, collection, QueryEvidence.Sorted);
                     break;
+            }
+        }
+    }
+
+    internal sealed class Functions
+    {
+        internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
+        internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method)>> Iterators { get; } = [];
+
+        internal void RegisterIterator(IInvocationOperation call, ControlFlowGraph body, IMethodSymbol method)
+        {
+            if (!Iterators.TryGetValue(call, out var targets))
+            {
+                targets = [];
+                Iterators.Add(call, targets);
+            }
+
+            if (!targets.Any(target => SymbolEqualityComparer.Default.Equals(target.Method, method)))
+            {
+                targets.Add((body, method));
             }
         }
     }
