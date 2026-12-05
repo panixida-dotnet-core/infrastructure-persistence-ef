@@ -1,5 +1,8 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
@@ -14,54 +17,81 @@ internal enum QueryEvidence
 
 internal sealed class QueryState
 {
-    private readonly Dictionary<ILocalSymbol, QueryEvidence> _locals;
-    private readonly Dictionary<CaptureId, QueryEvidence> _captures;
+    private readonly Dictionary<object, QueryValueState> _values;
 
     internal QueryState()
     {
-        _locals = new Dictionary<ILocalSymbol, QueryEvidence>(SymbolEqualityComparer.Default);
-        _captures = new Dictionary<CaptureId, QueryEvidence>();
+        _values = [];
     }
 
     private QueryState(QueryState state)
     {
-        _locals = new Dictionary<ILocalSymbol, QueryEvidence>(state._locals, SymbolEqualityComparer.Default);
-        _captures = new Dictionary<CaptureId, QueryEvidence>(state._captures);
+        _values = new Dictionary<object, QueryValueState>(state._values);
     }
 
     internal QueryState Copy() => new(this);
-    internal QueryEvidence Get(ILocalSymbol local) => _locals.TryGetValue(local, out var evidence) ? evidence : QueryEvidence.None;
-    internal QueryEvidence Get(CaptureId capture) => _captures.TryGetValue(capture, out var evidence) ? evidence : QueryEvidence.None;
-    internal void Set(ILocalSymbol local, QueryEvidence value) => Set(_locals, local, value);
-    internal void Set(CaptureId capture, QueryEvidence value) => Set(_captures, capture, value);
+    internal QueryEvidence Get(ILocalSymbol local) => Read(local).Evidence;
+    internal QueryEvidence Get(CaptureId capture) => Read(capture).Evidence;
 
-    internal void Intersect(QueryState other)
+    internal void Assign(object target, IOperation value, QueryEvidence evidence)
     {
-        foreach (var local in _locals.Keys.ToArray())
-        {
-            Set(local, Get(local) & other.Get(local));
-        }
+        _values[target] = new QueryValueState(evidence, Origins(value));
+    }
 
-        foreach (var capture in _captures.Keys.ToArray())
+    internal void Forget(object target)
+    {
+        _values.Remove(target);
+    }
+
+    internal void InvalidateContents(IOperation target, QueryEvidence invalidated)
+    {
+        var origins = Origins(target);
+        foreach (var storage in _values.Keys.ToArray())
         {
-            Set(capture, Get(capture) & other.Get(capture));
+            var value = _values[storage];
+            if (value.Origins.Overlaps(origins))
+            {
+                _values[storage] = new QueryValueState(value.Evidence & ~invalidated, value.Origins);
+            }
         }
     }
 
-    internal bool SameAs(QueryState other) =>
-        _locals.Count == other._locals.Count && _captures.Count == other._captures.Count
-        && _locals.All(pair => other.Get(pair.Key) == pair.Value)
-        && _captures.All(pair => other.Get(pair.Key) == pair.Value);
-
-    private static void Set<TKey>(Dictionary<TKey, QueryEvidence> values, TKey key, QueryEvidence value) where TKey : notnull
+    internal void Intersect(QueryState other)
     {
-        if (value == QueryEvidence.None)
+        foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            values.Remove(key);
+            var first = Read(storage);
+            var second = other.Read(storage);
+            _values[storage] = new QueryValueState(first.Evidence & second.Evidence, first.Origins.Union(second.Origins));
         }
-        else
+    }
+
+    internal bool SameAs(QueryState other) => _values.Count == other._values.Count
+        && _values.All(pair => other._values.TryGetValue(pair.Key, out var value)
+            && value.Evidence == pair.Value.Evidence && value.Origins.SetEquals(pair.Value.Origins));
+
+    private QueryValueState Read(object storage) =>
+        _values.TryGetValue(storage, out var value) ? value : QueryValueState.Unknown;
+
+    private ImmutableHashSet<IOperation> Origins(IOperation operation)
+    {
+        while (operation is IConversionOperation { OperatorMethod: null } conversion)
         {
-            values[key] = value;
+            operation = conversion.Operand;
         }
+
+        return operation switch
+        {
+            ILocalReferenceOperation local => Read(local.Local).Origins,
+            IFlowCaptureReferenceOperation capture => Read(capture.Id).Origins,
+            _ => ImmutableHashSet.Create(operation)
+        };
+    }
+
+    private readonly struct QueryValueState(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    {
+        internal static QueryValueState Unknown { get; } = new(QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
+        internal QueryEvidence Evidence { get; } = evidence;
+        internal ImmutableHashSet<IOperation> Origins { get; } = origins;
     }
 }

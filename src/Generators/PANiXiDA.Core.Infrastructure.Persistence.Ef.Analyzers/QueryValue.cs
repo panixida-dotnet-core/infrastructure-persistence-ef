@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -61,6 +62,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
         var collection = creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection");
         if (collection is not null
+            && creation.Syntax is not BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 }
             && PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.List`1")))
         {
             return Evaluate(collection.Value, state);

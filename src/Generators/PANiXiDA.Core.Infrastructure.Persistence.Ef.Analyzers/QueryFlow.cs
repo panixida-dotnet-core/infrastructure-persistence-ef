@@ -4,61 +4,111 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
-internal static class QueryFlow
+internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
 {
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
     {
-        var outputs = new QueryState?[graph.Blocks.Length];
-        var returns = new QueryEvidence?[graph.Blocks.Length];
-        var pending = new Queue<BasicBlock>(graph.Blocks.Where(block => block.IsReachable));
+        return new QueryFlow(graph, evaluator, cancellationToken).AnalyzeRegion(graph.Root, new QueryState()).Returns
+            ?? QueryEvidence.None;
+    }
+
+    private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry)
+    {
+        var outputs = new Dictionary<int, QueryState>();
+        var edges = new Dictionary<ControlFlowBranch, QueryState>();
+        var returns = new Dictionary<int, QueryEvidence>();
+        var blocks = graph.Blocks.Skip(region.FirstBlockOrdinal).Take(region.LastBlockOrdinal - region.FirstBlockOrdinal + 1)
+            .Where(block => block.IsReachable && ExecutingRegion(block) == region);
+        var pending = new Queue<BasicBlock>(blocks);
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var block = pending.Dequeue();
-            if (GetInput(block, outputs) is not { } input)
+            var input = GetInput(block, edges, region, entry);
+            if (input is null)
             {
                 continue;
             }
 
-            returns[block.Ordinal] = Process(block, evaluator, input);
-            if (outputs[block.Ordinal]?.SameAs(input) == true)
+            if (Process(block, input) is { } proof)
+            {
+                returns[block.Ordinal] = proof;
+            }
+
+            if (outputs.TryGetValue(block.Ordinal, out var previous) && previous.SameAs(input))
             {
                 continue;
             }
 
             outputs[block.Ordinal] = input;
-            Enqueue(block.FallThroughSuccessor);
-            Enqueue(block.ConditionalSuccessor);
+            Propagate(block.FallThroughSuccessor, input);
+            Propagate(block.ConditionalSuccessor, input);
         }
 
-        var paths = returns.OfType<QueryEvidence>().ToArray();
-        return paths.Length == 0 ? QueryEvidence.None : paths.Aggregate(QueryEvidence.Both, (left, right) => left & right);
+        QueryEvidence? result = returns.Count > 0
+            ? returns.Values.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
+        var completed = Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
+            .Select(pair => pair.Value));
+        return (result, completed);
 
-        void Enqueue(ControlFlowBranch? branch)
+        void Propagate(ControlFlowBranch? branch, QueryState output)
         {
-            if (branch?.Destination is { IsReachable: true } next)
+            if (branch is null)
+            {
+                return;
+            }
+
+            foreach (var cleanup in branch.FinallyRegions)
+            {
+                var completion = AnalyzeRegion(cleanup, output).Completed;
+                if (completion is null)
+                {
+                    return;
+                }
+
+                output = completion;
+            }
+
+            edges[branch] = output;
+            if (branch.Destination is { IsReachable: true } next && ExecutingRegion(next) == region)
             {
                 pending.Enqueue(next);
             }
         }
     }
 
-    private static QueryState? GetInput(BasicBlock block, QueryState?[] outputs)
+    private ControlFlowRegion ExecutingRegion(BasicBlock block)
     {
+        var region = block.EnclosingRegion;
+        while (region.Kind != ControlFlowRegionKind.Finally && region.EnclosingRegion is { } parent)
+        {
+            region = parent;
+        }
+
+        return region;
+    }
+
+    private static QueryState? GetInput(BasicBlock block, Dictionary<ControlFlowBranch, QueryState> edges,
+        ControlFlowRegion region, QueryState entry)
+    {
+        if (block.Ordinal == region.FirstBlockOrdinal)
+        {
+            return entry.Copy();
+        }
+
         if (block.Predecessors.IsEmpty)
         {
             return new QueryState();
         }
 
-        QueryState? input = null;
-        foreach (var predecessor in block.Predecessors)
-        {
-            if (outputs[predecessor.Source.Ordinal] is not { } output)
-            {
-                continue;
-            }
+        return Merge(block.Predecessors.Where(edges.ContainsKey).Select(branch => edges[branch]));
+    }
 
-            var state = predecessor.FinallyRegions.IsEmpty ? output : new QueryState();
+    private static QueryState? Merge(IEnumerable<QueryState> states)
+    {
+        QueryState? input = null;
+        foreach (var state in states)
+        {
             if (input is null)
             {
                 input = state.Copy();
@@ -72,12 +122,12 @@ internal static class QueryFlow
         return input;
     }
 
-    private static QueryEvidence? Process(BasicBlock block, QueryValue evaluator, QueryState state)
+    private QueryEvidence? Process(BasicBlock block, QueryState state)
     {
         QueryEvidence? result = null;
         foreach (var operation in block.Operations)
         {
-            ApplyEffects(operation, evaluator, state);
+            ApplyEffects(operation, state);
             if (operation is IReturnOperation { Kind: OperationKind.YieldReturn } yielded)
             {
                 result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded.ReturnedValue, state);
@@ -86,7 +136,7 @@ internal static class QueryFlow
 
         if (block.BranchValue is { } value)
         {
-            ApplyEffects(value, evaluator, state);
+            ApplyEffects(value, state);
             if (block.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return
                 || block.ConditionalSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
             {
@@ -97,7 +147,7 @@ internal static class QueryFlow
         return result;
     }
 
-    private static void ApplyEffects(IOperation operation, QueryValue evaluator, QueryState state)
+    private void ApplyEffects(IOperation operation, QueryState state)
     {
         if (operation is IFlowAnonymousFunctionOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)
         {
@@ -106,16 +156,25 @@ internal static class QueryFlow
 
         foreach (var child in operation.ChildOperations)
         {
-            ApplyEffects(child, evaluator, state);
+            ApplyEffects(child, state);
         }
 
         switch (operation)
         {
             case IFlowCaptureOperation capture:
-                state.Set(capture.Id, evaluator.Evaluate(capture.Value, state));
+                state.Assign(capture.Id, capture.Value, evaluator.Evaluate(capture.Value, state));
                 break;
             case ISimpleAssignmentOperation { Target: ILocalReferenceOperation local } assignment:
-                state.Set(local.Local, evaluator.Evaluate(assignment.Value, state));
+                state.Assign(local.Local, assignment.Value, evaluator.Evaluate(assignment.Value, state));
+                break;
+            case ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation element }:
+                state.InvalidateContents(element.ArrayReference, QueryEvidence.Both);
+                break;
+            case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
+                state.InvalidateContents(collection, QueryEvidence.Both);
+                break;
+            case IInvocationOperation invocation:
+                ApplyCollectionMutation(invocation, state);
                 break;
             default:
                 var changed = operation switch
@@ -127,10 +186,32 @@ internal static class QueryFlow
                 };
                 if (changed is ILocalReferenceOperation changedLocal)
                 {
-                    state.Set(changedLocal.Local, QueryEvidence.None);
+                    state.Forget(changedLocal.Local);
                 }
 
                 break;
+        }
+    }
+
+    private static void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
+    {
+        var method = call.TargetMethod;
+        if (method.ContainingType.SpecialType == SpecialType.System_Array && method.Name is "Reverse" or "Sort"
+            && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0) is { } array)
+        {
+            state.InvalidateContents(array.Value, QueryEvidence.Sorted);
+        }
+        else if (call.Instance is { } collection && method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
+        {
+            switch (method.Name)
+            {
+                case "Add" or "AddRange" or "Insert" or "InsertRange":
+                    state.InvalidateContents(collection, QueryEvidence.Both);
+                    break;
+                case "Reverse" or "Sort":
+                    state.InvalidateContents(collection, QueryEvidence.Sorted);
+                    break;
+            }
         }
     }
 }

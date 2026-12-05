@@ -56,21 +56,55 @@ internal static class ILikeConventions
 
     private static bool HasNullGuard(IInvocationOperation call, IOperation match, CancellationToken cancellationToken)
     {
-        var model = call.SemanticModel;
-        return model is not null && call.Syntax.Ancestors()
-            .TakeWhile(node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
-            .OfType<BinaryExpressionSyntax>()
-            .Where(node => node.IsKind(SyntaxKind.LogicalAndExpression))
-            .Any(and => and.DescendantNodes(node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
-                .OfType<ExpressionSyntax>().Any(expression => model.GetOperation(expression, cancellationToken) switch
-                {
-                    IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } comparison =>
-                        IsNull(comparison.LeftOperand) && SameReference(match, comparison.RightOperand)
-                        || IsNull(comparison.RightOperand) && SameReference(match, comparison.LeftOperand),
-                    IIsPatternOperation { Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation constant } } pattern
-                        => IsNull(constant.Value) && SameReference(match, pattern.Value),
-                    _ => false
-                }));
+        if (call.SemanticModel is not { } model)
+        {
+            return false;
+        }
+
+        for (var expression = call.Syntax; ;)
+        {
+            if (expression.Parent is ParenthesizedExpressionSyntax parenthesized)
+            {
+                expression = parenthesized;
+                continue;
+            }
+
+            if (expression.Parent is not BinaryExpressionSyntax conjunction || !conjunction.IsKind(SyntaxKind.LogicalAndExpression))
+            {
+                return false;
+            }
+
+            if (conjunction.Right == expression && IsGuardingConjunct(conjunction.Left, model, match, cancellationToken))
+            {
+                return true;
+            }
+
+            expression = conjunction;
+        }
+    }
+
+    private static bool IsGuardingConjunct(ExpressionSyntax expression, SemanticModel model, IOperation match, CancellationToken cancellationToken)
+    {
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
+        if (expression is BinaryExpressionSyntax conjunction && conjunction.IsKind(SyntaxKind.LogicalAndExpression))
+        {
+            return IsGuardingConjunct(conjunction.Left, model, match, cancellationToken)
+                || IsGuardingConjunct(conjunction.Right, model, match, cancellationToken);
+        }
+
+        return model.GetOperation(expression, cancellationToken) switch
+        {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } comparison =>
+                IsNull(comparison.LeftOperand) && SameReference(match, comparison.RightOperand)
+                || IsNull(comparison.RightOperand) && SameReference(match, comparison.LeftOperand),
+            IIsPatternOperation { Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation constant } } pattern =>
+                IsNull(constant.Value) && SameReference(match, pattern.Value),
+            _ => false
+        };
     }
 
     private static bool IsNull(IOperation operation) => operation.ConstantValue is { HasValue: true, Value: null };

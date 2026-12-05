@@ -40,6 +40,99 @@ public sealed class LayoutTests
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
+    [Theory(DisplayName = "Read adapter names follow the sibling domain and closed repository contract")]
+    [InlineData("HeroesReadRepository", "Heroes", "IHeroesReadRepository", true, "")]
+    [InlineData("LegacyReadRepository", "Heroes", "IHeroesReadRepository", true, "PANEF074")]
+    [InlineData("HeroesReadRepository", "Characters", "IHeroesReadRepository", true, "PANEF076")]
+    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", true, "PANEF074")]
+    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", false, "")]
+    public async Task ReadRepository(string typeName, string feature, string contract, bool domain, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [($"Persistence/Features/{feature}/Read/{typeName}.cs", $$"""
+                using System.Threading;
+                using System.Threading.Tasks;
+                using PANiXiDA.Core.Application.Persistence;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
+                internal interface IHeroesReadRepository<T> : IReadRepository<T> where T : struct;
+                internal sealed class {{typeName}} : {{contract}}<int>
+                {
+                    public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                    public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                }
+                """)], ["layout"], references: domain ? [s_domain.Value] : []);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "DbContext class names and namespaces are checked against the project module")]
+    [InlineData("GameReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "")]
+    [InlineData("OldReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "PANEF088")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence", "Persistence.Core", "PANEF089")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence/Core", "Persistence.Setup", "PANEF089")]
+    public async Task Contexts(string typeName, string mode, string folder, string @namespace, string expected)
+    {
+        var interceptors = mode == "Write" ? ", System.Collections.Generic.IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor> interceptors" : "";
+        var arguments = mode == "Write" ? "options, interceptors" : "options";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [($"{folder}/{typeName}.cs", $$"""
+                using Microsoft.EntityFrameworkCore;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+                namespace Sample.Game.Infrastructure.{{@namespace}};
+                internal sealed class {{typeName}}(DbContextOptions<{{typeName}}> options{{interceptors}})
+                    : {{mode}}DbContext<{{typeName}}>({{arguments}});
+                """)], ["layout"]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Auditable and plain entity configurations have distinct diagnostics")]
+    [InlineData(true, "Outside", "PANEF084,PANEF086")]
+    [InlineData(false, "Outside", "PANEF085,PANEF087")]
+    [InlineData(true, "Persistence/Features/Heroes/Write", "PANEF086")]
+    public async Task ConfigurationPlacement(bool auditable, string folder, string expected)
+    {
+        var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
+        var method = auditable ? "protected override void ConfigureEntity" : "public void Configure";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([($"{folder}/Config.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Write;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal sealed class Config : {{contract}}
+            {
+                {{method}}(EntityTypeBuilder<Hero> builder) => builder.ToTable("heroes");
+            }
+            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Fact(DisplayName = "Read database model suffix and unresolved local references are diagnosed independently")]
+    public async Task ReadDatabaseModelNaming()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Model.cs", """
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class LegacyChild : AuditableReadDbModel<int>
+            {
+                public int HeroId { get; init; }
+            }
+            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+        Assert.Equal(["PANEF081", "PANEF082", "PANEF130"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Fact(DisplayName = "A non-module project and an opt-out module do not enforce persistence layout")]
+    public async Task OptInAndModuleScope()
+    {
+        const string source = """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            internal sealed class NotNamedForModule(DbContextOptions<NotNamedForModule> options)
+                : ReadDbContext<NotNamedForModule>(options);
+            """;
+        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], ["layout"], "Sample.Game.Worker"));
+        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], []));
+    }
+
     [Theory(DisplayName = "Migration placement checks generated source and snapshots")]
     [InlineData("Persistence/Core/Migrations", true, "")]
     [InlineData("Obsolete/Migrations", true, "PANEF090,PANEF090")]
