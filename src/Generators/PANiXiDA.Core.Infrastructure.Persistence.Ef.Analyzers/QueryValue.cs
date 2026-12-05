@@ -55,6 +55,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     };
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
+    private const string CollectionsMarshal = "System.Runtime.InteropServices.CollectionsMarshal";
 
     private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
     {
@@ -622,9 +623,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1"));
 
     private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
-        || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType,
-            module.Type("System.Runtime.InteropServices.CollectionsMarshal")))
+        || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal)))
         || (method.Name == "Slice" && IsStorageViewType(method.ContainingType));
+
+    internal bool SetsListCount(IMethodSymbol method) => method is { Name: "SetCount", IsStatic: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal));
+
+    internal bool IsListCount(IPropertySymbol property) => property.Name == "Count" && IsList(property.ContainingType);
 
     private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
         && IsStorageViewType(conversion.OperatorMethod?.ContainingType);

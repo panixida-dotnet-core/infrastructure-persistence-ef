@@ -596,6 +596,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.SetsListCount(call.Method) && call.Argument(0) is { } list && call.Argument(1) is { } requestedCount
+            && CountCanGrow(list, requestedCount.Value, state))
+        {
+            Invalidate(state, list, QueryEvidence.Both);
+        }
+
         if (evaluator.Selector(call) is { } selector && call.Source is { } selectedFrom)
         {
             var targets = evaluator.Origins(selector, state);
@@ -635,6 +641,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         ApplyCallbackEffects(call.Operation, state, count);
+    }
+
+    private bool CountCanGrow(IArgumentOperation list, IOperation value, QueryState state)
+    {
+        if (value.ConstantValue is { HasValue: true, Value: int count } && count <= 0)
+        {
+            return false;
+        }
+
+        var bound = value is IBinaryOperation { OperatorMethod: null, RightOperand.ConstantValue: { HasValue: true, Value: int amount } } arithmetic
+            && ((arithmetic.OperatorKind == BinaryOperatorKind.Subtract && amount >= 0)
+                || (arithmetic.OperatorKind == BinaryOperatorKind.Add && amount <= 0)) ? arithmetic.LeftOperand : value;
+        if (list.Value is not (ILocalReferenceOperation or IParameterReferenceOperation)
+            || bound is not IPropertyReferenceOperation { Instance: { } source } property || !evaluator.IsListCount(property.Property))
+        {
+            return true;
+        }
+
+        var targets = evaluator.Origins(list, state);
+        return targets.Count != 1 || !targets.SetEquals(evaluator.Origins(source, state));
     }
 
     private bool IsIdentityProjection(IOperation target) => target switch

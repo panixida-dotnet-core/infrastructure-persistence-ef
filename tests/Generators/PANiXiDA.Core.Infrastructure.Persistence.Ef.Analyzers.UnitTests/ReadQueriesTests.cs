@@ -391,6 +391,21 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); var alias = items; {statements} return alias; }}", expected);
     }
 
+    [Theory(DisplayName = "CollectionsMarshal.SetCount invalidates the list when its length can grow")]
+    [InlineData("CollectionsMarshal.SetCount(items, items.Count + 1);", "PANEF143,PANEF145")]
+    [InlineData("CollectionsMarshal.SetCount(count: items.Count + 1, list: alias);", "PANEF143,PANEF145")]
+    [InlineData("Action<List<HeroReadModel>, int> resize = CollectionsMarshal.SetCount; resize(alias, items.Count + 1);", "PANEF143,PANEF145")]
+    [InlineData("var prior = items.Count; items.RemoveAt(0); CollectionsMarshal.SetCount(items, prior);", "PANEF143,PANEF145")]
+    [InlineData("CollectionsMarshal.SetCount(items, items.Count - 1);", "")]
+    [InlineData("CollectionsMarshal.SetCount(items, alias.Count);", "")]
+    [InlineData("CollectionsMarshal.SetCount(items, 0);", "")]
+    [InlineData("var other = new List<HeroReadModel>(); CollectionsMarshal.SetCount(other, 1);", "")]
+    public async Task ListCountChanges(string statements, string expected)
+    {
+        await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); var alias = items; {statements} return alias; }}",
+            expected, modelAsStruct: true);
+    }
+
     [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
     [InlineData("ref var first = ref items[0]; first = new();", "PANEF143,PANEF145")]
     [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PANEF143,PANEF145")]
