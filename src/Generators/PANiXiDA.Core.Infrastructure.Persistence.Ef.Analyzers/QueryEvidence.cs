@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
@@ -34,9 +33,11 @@ internal sealed class QueryState
     internal QueryEvidence Get(CaptureId capture) => Read(capture).Evidence;
     internal QueryEvidence Get(ControlFlowBranch branch) => Read(branch).Evidence;
 
-    internal void Assign(object target, IOperation value, QueryEvidence evidence)
+    internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(storage).Origins;
+
+    internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
-        _values[target] = new QueryValueState(evidence, Origins(value));
+        _values[target] = new QueryValueState(evidence, origins);
     }
 
     internal void Forget(object target)
@@ -44,9 +45,8 @@ internal sealed class QueryState
         _values.Remove(target);
     }
 
-    internal void InvalidateContents(IOperation target, QueryEvidence invalidated)
+    internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated)
     {
-        var origins = Origins(target);
         foreach (var storage in _values.Keys.ToArray())
         {
             var value = _values[storage];
@@ -73,21 +73,6 @@ internal sealed class QueryState
 
     private QueryValueState Read(object storage) =>
         _values.TryGetValue(storage, out var value) ? value : QueryValueState.Unknown;
-
-    private ImmutableHashSet<IOperation> Origins(IOperation operation)
-    {
-        while (operation is IConversionOperation { OperatorMethod: null } conversion)
-        {
-            operation = conversion.Operand;
-        }
-
-        return operation switch
-        {
-            ILocalReferenceOperation local => Read(local.Local).Origins,
-            IFlowCaptureReferenceOperation capture => Read(capture.Id).Origins,
-            _ => ImmutableHashSet.Create(operation)
-        };
-    }
 
     private readonly struct QueryValueState(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {

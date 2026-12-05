@@ -173,6 +173,65 @@ public sealed class PersistenceCodeFixTests
         Assert.Equal(["PANEF075", "PANEF146", "PANEF147"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
+    [Theory(DisplayName = "Document and project Fix All apply changes only within their selected scope")]
+    [InlineData(FixAllScope.Document, false, false)]
+    [InlineData(FixAllScope.Project, true, false)]
+    [InlineData(FixAllScope.Solution, true, true)]
+    public async Task FixAllScopes(FixAllScope scope, bool secondInSameProject, bool otherProject)
+    {
+        using var workspace = new AdhocWorkspace();
+        var first = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var sameId = DocumentId.CreateNewId(first.Project.Id);
+        var sameProject = first.Project.Solution.AddDocument(sameId, "OtherAdapter.cs",
+            SourceText.From(ReadRepository.Replace("class Adapter", "class OtherAdapter", StringComparison.Ordinal)),
+            filePath: PersistenceWorkspace.Root + "OtherAdapter.cs");
+        var another = AddProject(sameProject, "Sample.Search.Infrastructure", "Search.cs", ILike);
+        var document = another.Project.Solution.GetDocument(first.Id)!;
+        var provider = new PersistenceConventionCodeFixProvider();
+        var registration = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var context = new FixAllContext(document, provider, scope, registration.EquivalenceKey,
+            provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
+        var fix = await provider.GetFixAllProvider().GetFixAsync(context);
+        Assert.NotNull(fix);
+
+        var solution = await ApplyAsync(fix);
+        var updatedFirst = await solution.GetDocument(first.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+        var updatedSecond = await solution.GetDocument(sameId)!.GetTextAsync(TestContext.Current.CancellationToken);
+        var updatedOther = await solution.GetDocument(another.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("sealed class Adapter", updatedFirst.ToString());
+        Assert.Equal(secondInSameProject, updatedSecond.ToString().Contains("sealed class OtherAdapter", StringComparison.Ordinal));
+        Assert.Equal(otherProject, updatedOther.ToString().Contains("matchExpression: value", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Fix All declines an unrecognized equivalence key")]
+    public async Task UnknownEquivalenceKey()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var provider = new PersistenceConventionCodeFixProvider();
+        var context = new FixAllContext(document, provider, FixAllScope.Solution, "OtherProvider",
+            provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
+        Assert.Null(await provider.GetFixAllProvider().GetFixAsync(context));
+    }
+
+    [Fact(DisplayName = "A linked source declaration is left for manual correction")]
+    public async Task LinkedRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var other = AddProject(document.Project.Solution, "Sample.Another.Infrastructure", "Adapter.cs", ReadRepository);
+        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
+    }
+
+    [Fact(DisplayName = "A correct type name in the wrong file remains a path diagnostic")]
+    public async Task FileOnlyViolation()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("class OldRepository", "class HeroesRepository", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "OldRepository.cs", source);
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
     [Fact(DisplayName = "A substring violation with named arguments and a SQL null guard has no safe fix")]
     public async Task LeavesSqlBehaviorToTheAuthor()
     {
@@ -196,7 +255,8 @@ public sealed class PersistenceCodeFixTests
 
     private static async Task<List<CodeAction>> GetActionsAsync(Document document, string id)
     {
-        var diagnostic = Assert.Single(await DiagnosticsAsync(document.Project), item => item.Id == id);
+        var tree = await document.GetSyntaxTreeAsync(TestContext.Current.CancellationToken);
+        var diagnostic = Assert.Single(await DiagnosticsAsync(document.Project), item => item.Id == id && item.Location.SourceTree == tree);
         var actions = new List<CodeAction>();
         var provider = new PersistenceConventionCodeFixProvider();
         await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), TestContext.Current.CancellationToken));

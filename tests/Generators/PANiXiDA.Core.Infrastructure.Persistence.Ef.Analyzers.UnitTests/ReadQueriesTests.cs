@@ -35,6 +35,8 @@ public sealed class ReadQueriesTests
     [InlineData("IEnumerable<HeroReadModel>", "Enumerable.Empty<HeroReadModel>()", "")]
     [InlineData("HeroReadModel?", "null", "")]
     [InlineData("HeroReadModel?", "Result.Success(" + Project + ".First()).Value", "")]
+    [InlineData("HeroReadModel?", "Result.Success(" + Project + ".First()).ValueOrDefault", "")]
+    [InlineData("HeroReadModel?", "Result.Success(new HeroReadModel()).ValueOrDefault", "PANEF145")]
     [InlineData("HeroReadModel[]", "Task.FromResult(" + Sorted + ".ToArray()).Result", "")]
     [InlineData("HeroReadModel[]", "new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).Result", "")]
     [InlineData("Task<HeroReadModel?>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", "")]
@@ -118,6 +120,42 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Fact(DisplayName = "Constrained mapper and sorter type parameters use the matching static contracts")]
+    public async Task StaticAbstractCalls()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel[] Read<TMapper, TSorter>(bool choice)
+                where TMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                where TSorter : IReadModelSorting<HeroReadModel>
+            {
+                var projected = TMapper.ProjectTo(Query);
+                return TSorter.ApplySorting(projected, SortingParameters.None).ToArray();
+            }
+            """, "");
+    }
+
+    [Fact(DisplayName = "An unrelated same-named repository helper cannot establish projection")]
+    public async Task UnrelatedRepositoryHelper()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel? Read(bool choice) => GetByIdAsync<HeroReadModel>(choice);
+            private static T? GetByIdAsync<T>(bool choice) where T : class => default;
+            """, "PANEF145");
+    }
+
+    [Fact(DisplayName = "Apparent flow across a user-defined conversion cannot establish projection")]
+    public async Task UserDefinedConversion()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel Read(bool choice) => new Wrapper();
+            """, "PANEF145", """
+            internal readonly record struct Wrapper
+            {
+                public static implicit operator HeroReadModel(Wrapper wrapper) => new();
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Explicit implementations and async iterator elements are verified")]
     [InlineData("await foreach (var item in " + Sorted + ".AsAsyncEnumerable()) yield return item;", "")]
     [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable()) yield return item;", "PANEF143")]
@@ -199,6 +237,76 @@ public sealed class ReadQueriesTests
     public async Task NullableValueModel(string result, string expression, string expected)
     {
         await AnalyzeAsync($"public {result} Read(bool choice) => {expression};", expected, modelAsStruct: true);
+    }
+
+    [Fact(DisplayName = "Sorting applies to a plain read repository but projection applies only to EF")]
+    public async Task SortingOfNonEfResults()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Plain.cs", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Application.Persistence;
+            using PANiXiDA.Core.Application.Querying;
+            namespace Sample.Game.Infrastructure;
+            internal sealed record HeroReadModel : IReadModel;
+            internal sealed class Plain : IReadRepository<int>
+            {
+                public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                public HeroReadModel One() => new();
+                public HeroReadModel[] Multiple() => [new HeroReadModel()];
+                public static HeroReadModel[] Static() => [new HeroReadModel()];
+            }
+            """)], ["query"]);
+        Assert.Equal(["PANEF143"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Empty iterators and paths that always throw do not return unverified models")]
+    [InlineData("public HeroReadModel[] Read(bool choice) => throw new Exception();")]
+    [InlineData("public IEnumerable<HeroReadModel> Read(bool choice) { yield break; }")]
+    [InlineData("public HeroReadModel[] Read(bool choice) { try { return [new HeroReadModel()]; } finally { throw new Exception(); } }")]
+    public async Task NoReturnedValues(string method)
+    {
+        await AnalyzeAsync(method, "");
+    }
+
+    [Theory(DisplayName = "Mutating a source affects its deferred and wrapped results, while copies keep their evidence")]
+    [InlineData("IEnumerable<HeroReadModel>", "list.AsEnumerable()", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "list.Where(item => choice).Take(1)", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "list.Where(item => choice).ToList()", "")]
+    [InlineData("Task<List<HeroReadModel>>", "Task.FromResult(list)", "PANEF143,PANEF145")]
+    [InlineData("Result<List<HeroReadModel>>", "Result.Success(list)", "PANEF143,PANEF145")]
+    [InlineData("PaginationResult<HeroReadModel>", "PaginationResult<HeroReadModel>.Create(list, 1, 1, 1)", "PANEF143,PANEF145")]
+    public async Task DeferredReturn(string resultType, string expression, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public {{resultType}} Read(bool choice)
+            {
+                var list = {{Sorted}}.ToList();
+                var result = {{expression}};
+                list.Add(new HeroReadModel());
+                return result;
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Deconstruction reassigns flow evidence simultaneously")]
+    [InlineData("(query, choice) = (" + Project + ", false);", "PANEF143")]
+    [InlineData("(query, choice) = (" + Sorted + ", false);", "")]
+    [InlineData("var unsorted = " + Project + "; (query, unsorted) = (unsorted, query);", "PANEF143")]
+    [InlineData("(query, choice) = Change();", "PANEF143,PANEF145")]
+    public async Task Deconstruction(string assignment, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                {{assignment}}
+                return query.ToArray();
+            }
+
+            private (IQueryable<HeroReadModel>, bool) Change() => ({{Project}}, false);
+            """, expected);
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]

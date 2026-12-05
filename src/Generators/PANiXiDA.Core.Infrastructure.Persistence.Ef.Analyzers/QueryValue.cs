@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -15,6 +17,28 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
         "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "FirstOrDefaultAsync", "SingleOrDefaultAsync",
         "FirstAsync", "SingleAsync", "First", "FirstOrDefault", "Single", "SingleOrDefault"
     };
+
+    private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
+    {
+        "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
+    };
+
+    internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state)
+    {
+        return operation switch
+        {
+            ILocalReferenceOperation local => state.GetOrigins(local.Local),
+            IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
+            IConversionOperation { OperatorMethod: null } conversion => Origins(conversion.Operand, state),
+            IAwaitOperation awaited => Origins(awaited.Operation, state),
+            IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
+                => Origins(source, state),
+            IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
+                => Origins(creation.Arguments[0].Value, state),
+            IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
+            _ => ImmutableHashSet.Create(operation)
+        };
+    }
 
     internal QueryEvidence Evaluate(IOperation? operation, QueryState state)
     {
@@ -67,7 +91,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
     private QueryEvidence Creation(IObjectCreationOperation creation, QueryState state)
     {
-        if (PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Threading.Tasks.ValueTask`1")))
+        if (IsValueTask(creation.Type))
         {
             return Evaluate(creation.Arguments.FirstOrDefault()?.Value, state);
         }
@@ -139,6 +163,26 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
         return QueryEvidence.None;
     }
+
+    private IOperation? AliasedSource(IInvocationOperation call)
+    {
+        var method = call.TargetMethod;
+        var owner = method.ContainingType;
+        if (ReadQueries.IsPage(owner, module) && method.Name == "Create")
+        {
+            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value;
+        }
+
+        return (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
+                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
+            || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
+            || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
+            || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
+            ? Source(call) : null;
+    }
+
+    private bool IsValueTask(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
 
     private bool IsPassThrough(IMethodSymbol method)
     {

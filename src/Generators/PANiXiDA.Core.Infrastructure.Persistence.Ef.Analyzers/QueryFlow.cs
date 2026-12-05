@@ -9,7 +9,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
     {
         return new QueryFlow(graph, evaluator, cancellationToken).AnalyzeRegion(graph.Root, new QueryState()).Returns
-            ?? QueryEvidence.None;
+            ?? QueryEvidence.Both;
     }
 
     private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry)
@@ -84,7 +84,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var value = branch.Source.BranchValue!;
                 output = output.Copy();
-                output.Assign(branch, value, evaluator.Evaluate(value, output));
+                Assign(output, branch, value);
             }
 
             if (CompleteCleanup(branch.FinallyRegions, output) is not { } completedOutput)
@@ -218,16 +218,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         switch (operation)
         {
             case IFlowCaptureOperation capture:
-                state.Assign(capture.Id, capture.Value, evaluator.Evaluate(capture.Value, state));
+                Assign(state, capture.Id, capture.Value);
                 break;
             case ISimpleAssignmentOperation { Target: ILocalReferenceOperation local } assignment:
-                state.Assign(local.Local, assignment.Value, evaluator.Evaluate(assignment.Value, state));
+                Assign(state, local.Local, assignment.Value);
+                break;
+            case IDeconstructionAssignmentOperation deconstruction:
+                ApplyDeconstruction(deconstruction, state);
                 break;
             case ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation element }:
-                state.InvalidateContents(element.ArrayReference, QueryEvidence.Both);
+                Invalidate(state, element.ArrayReference, QueryEvidence.Both);
                 break;
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
-                state.InvalidateContents(collection, QueryEvidence.Both);
+                Invalidate(state, collection, QueryEvidence.Both);
                 break;
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
@@ -251,23 +254,70 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         exceptional?.Intersect(state);
     }
 
-    private static void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
+    private void Assign(QueryState state, object storage, IOperation value) =>
+        state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void ApplyDeconstruction(IDeconstructionAssignmentOperation deconstruction, QueryState state)
+    {
+        var original = state.Copy();
+        Transfer(deconstruction.Target, deconstruction.Value);
+
+        void Transfer(IOperation target, IOperation? value)
+        {
+            switch (target)
+            {
+                case ITupleOperation tuple:
+                    while (value is IConversionOperation { OperatorMethod: null } conversion)
+                    {
+                        value = conversion.Operand;
+                    }
+
+                    var source = value as ITupleOperation;
+                    for (var index = 0; index < tuple.Elements.Length; index++)
+                    {
+                        Transfer(tuple.Elements[index], source is not null && index < source.Elements.Length ? source.Elements[index] : null);
+                    }
+
+                    break;
+                case IDeclarationExpressionOperation declaration:
+                    Transfer(declaration.Expression, value);
+                    break;
+                case ILocalReferenceOperation local when value is not null:
+                    state.Assign(local.Local, evaluator.Evaluate(value, original), evaluator.Origins(value, original));
+                    break;
+                case ILocalReferenceOperation local:
+                    state.Forget(local.Local);
+                    break;
+                case IArrayElementReferenceOperation element:
+                    Invalidate(state, element.ArrayReference, QueryEvidence.Both);
+                    break;
+                case IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection }:
+                    Invalidate(state, collection, QueryEvidence.Both);
+                    break;
+            }
+        }
+    }
+
+    private void Invalidate(QueryState state, IOperation target, QueryEvidence invalidated) =>
+        state.InvalidateContents(evaluator.Origins(target, state), invalidated);
+
+    private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
     {
         var method = call.TargetMethod;
         if (method.ContainingType.SpecialType == SpecialType.System_Array && method.Name is "Reverse" or "Sort"
             && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0) is { } array)
         {
-            state.InvalidateContents(array.Value, QueryEvidence.Sorted);
+            Invalidate(state, array.Value, QueryEvidence.Sorted);
         }
         else if (call.Instance is { } collection && method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
         {
             switch (method.Name)
             {
                 case "Add" or "AddRange" or "Insert" or "InsertRange":
-                    state.InvalidateContents(collection, QueryEvidence.Both);
+                    Invalidate(state, collection, QueryEvidence.Both);
                     break;
                 case "Reverse" or "Sort":
-                    state.InvalidateContents(collection, QueryEvidence.Sorted);
+                    Invalidate(state, collection, QueryEvidence.Sorted);
                     break;
             }
         }

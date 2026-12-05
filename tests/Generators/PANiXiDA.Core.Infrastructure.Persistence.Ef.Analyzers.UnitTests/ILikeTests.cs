@@ -4,6 +4,38 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed class ILikeTests
 {
+    [Theory(DisplayName = "Generated and disabled source files do not run the ILIKE convention")]
+    [InlineData("Generated/Search.cs", true)]
+    [InlineData("Persistence/Core/Migrations/Search.cs", true)]
+    [InlineData("Search.g.cs", true)]
+    [InlineData("Search.cs", false)]
+    public async Task GeneratedOrDisabled(string file, bool enabled)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(file, """
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string value) => EF.Functions.ILike(value, "literal");
+            }
+            """)], enabled ? ["ilike"] : [], "Sample.Game.Presentation");
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "An implicit receiver matches the same explicit instance member")]
+    public async Task ImplicitAndExplicitReceiver()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Search.cs", """
+            using Microsoft.EntityFrameworkCore;
+            internal sealed class Query
+            {
+                private string? Field;
+                public bool Search(string text) =>
+                    Field != null && EF.Functions.ILike(matchExpression: this.Field, pattern: $"%{text.Trim()}%");
+            }
+            """)], ["ilike"], "Sample.Game.Presentation");
+        Assert.Equal(["PANEF147"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     [Theory(DisplayName = "ILIKE checks the provider symbol, substring shape and the guarded expression")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\")", "PANEF146")]

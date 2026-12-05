@@ -289,6 +289,35 @@ public sealed class LayoutTests
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
+    [Fact(DisplayName = "A configured store name and a domain length are checked only inside an entity configuration")]
+    public async Task ConfigurationMethodScope()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal abstract class BaseConfiguration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder) => builder.ToTable("example");
+            }
+            internal static class Unrelated
+            {
+                internal static void Name(EntityTypeBuilder<Hero> builder) => builder.ToTable("outside");
+            }
+            internal sealed class Configuration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder)
+                {
+                    builder.ToTable(table => { });
+                    builder.Property<string>("Name").HasColumnName(null);
+                    builder.Property<string>("Name").HasMaxLength((int)HeroName.MaxLength);
+                }
+            }
+            """)], ["ef_mapping"], references: s_domain.Value);
+        Assert.Empty(diagnostics);
+    }
+
     [Theory(DisplayName = "An intra-module aggregate foreign key requires nullable and inverse navigations")]
     [InlineData("HeroReadDbModel?", "ICollection<ChildReadDbModel>", "")]
     [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PANEF130,PANEF130")]
