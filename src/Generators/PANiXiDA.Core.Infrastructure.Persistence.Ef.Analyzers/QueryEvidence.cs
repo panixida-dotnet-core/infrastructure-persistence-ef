@@ -242,11 +242,14 @@ internal sealed class QueryState
         }
     }
 
-    internal void AddCopiedElements(IOperation collection, ImmutableHashSet<IOperation> sources)
+    internal void AddCopiedElements(IEnumerable<IOperation> collections, ImmutableHashSet<IOperation> sources)
     {
         if (!sources.IsEmpty)
         {
-            RecordCopiedElements(collection, ElementSources(collection).Union(sources));
+            foreach (var collection in collections)
+            {
+                RecordCopiedElements(collection, ElementSources(collection).Union(sources));
+            }
         }
     }
 

@@ -339,14 +339,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
                 state.BindStorage(storage, Storage(assignment.Value));
                 break;
-            case ISimpleAssignmentOperation assignment when Storage(assignment.Target) is { } storage:
-                state.AssignStorage(storage, evaluator.Evaluate(assignment.Value, state), evaluator.Origins(assignment.Value, state));
+            case ISimpleAssignmentOperation assignment:
+                AssignTarget(assignment.Target, assignment.Value, state, state);
                 break;
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
-                break;
-            case ISimpleAssignmentOperation assignment:
-                InvalidateUntrackedWrite(assignment.Target, state);
                 break;
             case ICompoundAssignmentOperation
             { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
@@ -621,16 +618,38 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 case IDeclarationExpressionOperation declaration:
                     Transfer(declaration.Expression, value);
                     break;
-                case { } when Storage(target) is { } storage && value is not null:
-                    state.AssignStorage(storage, evaluator.Evaluate(value, original), evaluator.Origins(value, original));
-                    break;
-                case { } when Storage(target) is { } storage:
-                    state.ForgetStorage(storage);
-                    break;
                 default:
-                    InvalidateUntrackedWrite(target, state);
+                    AssignTarget(target, value, state, original);
                     break;
             }
+        }
+    }
+
+    private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
+    {
+        var storage = Storage(target);
+        if (value is not null && evaluator.HasReferenceElements)
+        {
+            var collections = IndexerReceiver(target) is { } receiver
+                ? evaluator.InputOrigins(receiver, input)
+                : input.StorageTargets(storage).OfType<IOperation>().SelectMany(input.GetOrigins).ToImmutableHashSet();
+            if (!collections.IsEmpty)
+            {
+                state.AddCopiedElements(collections, evaluator.ElementCollectionOrigins(value, input));
+            }
+        }
+
+        if (storage is null)
+        {
+            InvalidateUntrackedWrite(target, state);
+        }
+        else if (value is null)
+        {
+            state.ForgetStorage(storage);
+        }
+        else
+        {
+            state.AssignStorage(storage, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
         }
     }
 
@@ -1022,10 +1041,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         };
         if (!sources.IsEmpty)
         {
-            foreach (var collection in evaluator.InputOrigins(receiver, state))
-            {
-                state.AddCopiedElements(collection, sources);
-            }
+            state.AddCopiedElements(evaluator.InputOrigins(receiver, state), sources);
         }
     }
 

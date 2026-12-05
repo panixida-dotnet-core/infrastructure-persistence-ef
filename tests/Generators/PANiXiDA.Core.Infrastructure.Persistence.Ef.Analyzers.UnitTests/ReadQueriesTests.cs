@@ -539,6 +539,23 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Assigning a reference element shares it between the original and destination storage")]
+    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("IList<HeroReadModel> copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HeroReadModel[1]; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref copy[0]; destination = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HeroReadModel[1]; copy.AsSpan()[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref MemoryMarshal.GetArrayDataReference(copy); destination = items[0]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HeroReadModel[2]; (copy[0], copy[1]) = (items[0], items[1]); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[^1] = items[0]; copy[^1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0] = new();", "")]
+    [InlineData("var copy = new HeroReadModel[1]; copy[0] = new(); copy[0].SortKey++;", "")]
+    public async Task CollectionAssignmentOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Identity converters share elements and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
