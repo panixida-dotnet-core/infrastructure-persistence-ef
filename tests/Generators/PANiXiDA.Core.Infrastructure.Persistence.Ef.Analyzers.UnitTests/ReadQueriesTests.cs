@@ -793,6 +793,32 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Repeat retains the reference origins of the repeated element")]
+    [InlineData("var copy = Enumerable.Repeat(items[0], 1).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("Enumerable.Repeat(count: 2, element: items[0]).First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = await AsyncEnumerable.Repeat(items[0], 1).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = Enumerable.Repeat(items[0], 1).AsQueryable().Where(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("Enumerable.Repeat(new HeroReadModel(), 1).First().SortKey++;", "")]
+    [InlineData("Enumerable.Repeat(items[0], 0).Concat(new[] { new HeroReadModel() }).First().SortKey++;", "")]
+    [InlineData("Enumerable.Repeat(new HeroReadModel(), 1).DefaultIfEmpty(items[0]).First().SortKey++;", "")]
+    public async Task RepeatedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        const string helper = "private static bool Change(HeroReadModel item) { item.SortKey = -item.SortKey; return true; }";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }} {helper}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Repeat preserves mapping of the repeated values and accepts an empty result")]
+    [InlineData("HeroReadModel", "Enumerable.Repeat(" + Project + ".First(), 1).First()", "")]
+    [InlineData("HeroReadModel", "Enumerable.Repeat(new HeroReadModel(), 1).First()", "PANEF145")]
+    [InlineData("HeroReadModel[]", "Enumerable.Repeat(new HeroReadModel(), 0).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "Enumerable.Repeat(" + Project + ".First(), 1).ToArray()", "PANEF143")]
+    public async Task RepeatedElementMapping(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read() => {expression};", expected);
+    }
+
     [Theory(DisplayName = "Append and Prepend preserve the owner of an added reference element")]
     [InlineData("var copy = Array.Empty<HeroReadModel>().Append(items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = Array.Empty<HeroReadModel>().Prepend(element: items[0]).ToList(); copy[0].SortKey++;", "PANEF143")]

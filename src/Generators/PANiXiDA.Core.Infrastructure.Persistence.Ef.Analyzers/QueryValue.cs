@@ -304,6 +304,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
+        if (IsRepeat(method))
+        {
+            var origins = RepeatCount(call) is not <= 0 && call.Argument("element") is { } element ? ElementCollectionOrigins(element, state) : [];
+            return origins.Add(call.Operation);
+        }
+
         if (IsDeferredGrouping(method) || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
@@ -399,6 +405,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var method = call.Method;
         var type = method.ContainingType;
         var name = method.Name;
+        if (IsRepeat(method))
+        {
+            return RepeatCount(call) is <= 0 ? QueryEvidence.Both : Evaluate(call.Argument("element"), state) & QueryEvidence.Mapped;
+        }
+
         if (PaginationSource(call) is { } pageQuery)
         {
             var effective = call.UsesBaseReceiver ? basePagination : pagination;
@@ -913,6 +924,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsAsyncLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
 
+    private bool IsRepeat(IMethodSymbol method) => method is { Name: "Repeat", IsStatic: true, Parameters.Length: 2 }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+
+    private static int? RepeatCount(InvocationTarget call) => call.Argument("count")?.Value.ConstantValue is { HasValue: true, Value: int count }
+        ? count : null;
+
     private bool IsEfAsyncAction(IMethodSymbol method) => method.Name == "ForEachAsync"
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
 
@@ -1035,6 +1052,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType: { } owner } }
                 when owner.SpecialType == SpecialType.System_Array
                     || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
+            IInvocationOperation repeat when IsRepeat(repeat.TargetMethod) => RepeatCount(new InvocationTarget(repeat)),
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
                 when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
                 => list.Initializer?.Expressions.Count ?? 0,
@@ -1193,7 +1211,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (IsMaterializedCollection(origin.Type))
+            if (IsMaterializedCollection(origin.Type) || (origin is IInvocationOperation repeat && IsRepeat(repeat.TargetMethod)))
             {
                 materialized = true;
                 continue;
