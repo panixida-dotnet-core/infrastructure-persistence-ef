@@ -433,6 +433,22 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Shallow copies share projected elements and keep independent storage")]
+    [InlineData("var copy = items.ToArray(); copy[0].SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("var copy = items.ToArray(); items[0].SortKey = int.MaxValue; items = copy;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(items); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = (HeroReadModel[])items.Clone(); var second = copy.ToList(); second[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items[1..]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("HeroReadModel[] copy = [.. items]; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToArray(); copy[0] = new();", "")]
+    [InlineData("var copy = items.ToArray(); items[0] = new(); items = copy;", "")]
+    [InlineData("var other = " + Sorted + ".ToArray(); var copy = other.ToArray(); copy[0].SortKey++;", "")]
+    public async Task ShallowCollectionCopies(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "Replacing an array element preserves mapping of a previously read reference")]
     public async Task CapturedElementMapping()
     {

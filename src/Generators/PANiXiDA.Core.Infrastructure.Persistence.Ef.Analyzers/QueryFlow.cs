@@ -321,6 +321,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IArgumentOperation argument:
                 evaluator.CaptureEvaluation(argument, state);
                 break;
+            case IArrayElementReferenceOperation slice when evaluator.IsArraySlice(slice):
+                RecordCopiedElements(slice, [slice.ArrayReference], state);
+                break;
             case IArrayElementReferenceOperation element:
                 StoreElement(element, element.ArrayReference, state);
                 break;
@@ -329,6 +332,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
+                break;
+            case IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } slice when evaluator.IsListSlice(method):
+                RecordCopiedElements(slice, [slice.Instance], state);
                 break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
                 state.BindStorage(storage, Storage(assignment.Value));
@@ -365,6 +371,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 if (evaluator.CollectionConstructorSource(creation) is { } collectionSource)
                 {
                     ApplyDeferredEffects(collectionSource, state);
+                    RecordCopiedElements(creation, [collectionSource], state);
                 }
 
                 break;
@@ -378,6 +385,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyDeferredEffects(spread.Operand, state);
                 break;
             case IArrayCreationOperation or ICollectionExpressionOperation:
+                if (operation is ICollectionExpressionOperation collectionExpression)
+                {
+                    RecordCopiedElements(collectionExpression, collectionExpression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand), state);
+                }
+
                 var members = TaskMembers(operation, state);
                 if (!members.IsEmpty)
                 {
@@ -605,7 +617,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var origins = receiver.Type?.IsValueType == true
                 ? state.StorageTargets(Storage(receiver)).SelectMany(state.GetOrigins).ToImmutableHashSet()
                 : evaluator.ElementCollectionOrigins(receiver, state);
-            state.InvalidateContents(origins, QueryEvidence.Sorted);
+            state.InvalidateElementOrdering(origins);
             return;
         }
     }
@@ -616,6 +628,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         IPropertyReferenceOperation { Property.IsIndexer: false } property => property.Instance,
         _ => null
     };
+
+    private void RecordCopiedElements(IOperation copy, IEnumerable<IOperation> sources, QueryState state)
+    {
+        if (evaluator.HasReferenceElements)
+        {
+            var origins = sources.SelectMany(source => evaluator.InputOrigins(source, state))
+                .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
+            state.RecordCopiedElements(copy, origins);
+        }
+    }
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
@@ -763,6 +785,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var source in evaluator.EnumerationSources(call))
         {
             ApplyDeferredEffects(source, state);
+        }
+
+        if (evaluator.CopiedCollectionSource(call) is { } copiedFrom)
+        {
+            RecordCopiedElements(call.Operation, [copiedFrom], state);
         }
 
         if (evaluator.RunsCallbackAsTask(call.Method))

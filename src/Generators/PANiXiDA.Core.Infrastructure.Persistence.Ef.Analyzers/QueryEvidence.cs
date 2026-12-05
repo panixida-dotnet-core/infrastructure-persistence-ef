@@ -21,6 +21,7 @@ internal sealed class QueryState
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
     private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
     private readonly HashSet<IOperation> _pendingAsyncCallbacks;
+    private readonly Dictionary<IOperation, ImmutableHashSet<IOperation>> _copiedElements;
     private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
     private readonly HashSet<IOperation> _forwardedTasks;
     private ControlFlowGraph? _scope;
@@ -31,6 +32,7 @@ internal sealed class QueryState
         _references = [];
         _pendingTasks = [];
         _pendingAsyncCallbacks = [];
+        _copiedElements = [];
         _taskGroups = [];
         _forwardedTasks = [];
     }
@@ -41,6 +43,7 @@ internal sealed class QueryState
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
         _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
         _pendingAsyncCallbacks = new HashSet<IOperation>(state._pendingAsyncCallbacks);
+        _copiedElements = new Dictionary<IOperation, ImmutableHashSet<IOperation>>(state._copiedElements);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
         _forwardedTasks = new HashSet<IOperation>(state._forwardedTasks);
         _scope = state._scope;
@@ -126,6 +129,7 @@ internal sealed class QueryState
         _references.Clear();
         _pendingTasks.Clear();
         _pendingAsyncCallbacks.Clear();
+        _copiedElements.Clear();
         _taskGroups.Clear();
         _forwardedTasks.Clear();
         if (state is not null)
@@ -146,6 +150,7 @@ internal sealed class QueryState
             }
 
             _pendingAsyncCallbacks.UnionWith(state._pendingAsyncCallbacks);
+            MergeCopiedElements(state);
             foreach (var pair in state._taskGroups)
             {
                 _taskGroups.Add(pair.Key, pair.Value);
@@ -172,6 +177,7 @@ internal sealed class QueryState
         {
             _pendingTasks.Remove(operation);
             _pendingAsyncCallbacks.Remove(operation);
+            _copiedElements.Remove(operation);
             _taskGroups.Remove(operation);
             _forwardedTasks.Remove(operation);
         }
@@ -210,6 +216,42 @@ internal sealed class QueryState
 
     internal bool TakeAsyncCallbacks(IOperation task) => _pendingAsyncCallbacks.Remove(task);
 
+    internal bool HasCopiedElements(IOperation collection) => _copiedElements.ContainsKey(collection);
+
+    internal void RecordCopiedElements(IOperation collection, IEnumerable<IOperation> sources)
+    {
+        var elements = sources.SelectMany(ElementSources).ToImmutableHashSet();
+        if (elements.IsEmpty)
+        {
+            _copiedElements.Remove(collection);
+        }
+        else
+        {
+            _copiedElements[collection] = elements.Add(collection);
+        }
+    }
+
+    internal void InvalidateElementOrdering(ImmutableHashSet<IOperation> collections)
+    {
+        if (!collections.IsEmpty)
+        {
+            var sharedElements = collections.SelectMany(ElementSources).ToImmutableHashSet();
+            var affected = _copiedElements.Where(pair => pair.Value.Overlaps(sharedElements)).Select(pair => pair.Key);
+            InvalidateContents(sharedElements.Union(affected), QueryEvidence.Sorted);
+        }
+    }
+
+    private ImmutableHashSet<IOperation> ElementSources(IOperation collection) =>
+        _copiedElements.TryGetValue(collection, out var sources) ? sources : ImmutableHashSet.Create(collection);
+
+    private void MergeCopiedElements(QueryState other)
+    {
+        foreach (var pair in other._copiedElements)
+        {
+            _copiedElements[pair.Key] = ElementSources(pair.Key).Union(pair.Value);
+        }
+    }
+
     internal void RecordForwardedTask(IOperation call) => _forwardedTasks.Add(call);
 
     internal bool ForwardsTask(IOperation call) => _forwardedTasks.Contains(call);
@@ -244,6 +286,7 @@ internal sealed class QueryState
             }
 
             _pendingAsyncCallbacks.IntersectWith(completion._pendingAsyncCallbacks);
+            MergeCopiedElements(completion);
             foreach (var group in _taskGroups.Keys.Where(group => !completion._taskGroups.ContainsKey(group)).ToArray())
             {
                 _taskGroups.Remove(group);
@@ -299,6 +342,7 @@ internal sealed class QueryState
         }
 
         _pendingAsyncCallbacks.UnionWith(other._pendingAsyncCallbacks);
+        MergeCopiedElements(other);
         foreach (var group in _taskGroups.Keys.ToArray())
         {
             if (!other._taskGroups.TryGetValue(group, out var members) || !SameTaskGroup(_taskGroups[group], members))
@@ -327,6 +371,8 @@ internal sealed class QueryState
         && _pendingTasks.Count == other._pendingTasks.Count
         && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes))
         && _pendingAsyncCallbacks.SetEquals(other._pendingAsyncCallbacks)
+        && _copiedElements.Count == other._copiedElements.Count
+        && _copiedElements.All(pair => other._copiedElements.TryGetValue(pair.Key, out var sources) && sources.SetEquals(pair.Value))
         && _taskGroups.Count == other._taskGroups.Count
         && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members))
         && _forwardedTasks.SetEquals(other._forwardedTasks);

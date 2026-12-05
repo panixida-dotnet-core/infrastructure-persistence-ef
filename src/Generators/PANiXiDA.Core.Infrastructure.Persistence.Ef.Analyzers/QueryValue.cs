@@ -137,8 +137,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
             IInvocationOperation call => Invocation(new InvocationTarget(call), state),
             IObjectCreationOperation creation => Creation(creation, state),
-            IArrayElementReferenceOperation element when element.Indices.Length == 1
-                && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range")) => Evaluate(element.ArrayReference, state),
+            IArrayElementReferenceOperation element when IsArraySlice(element) => Evaluate(element.ArrayReference, state),
             IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
             IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
                 => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
@@ -457,6 +456,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsSortingModel(ITypeSymbol? type) => PersistenceSymbols.Equal(type, sortModel ?? model);
 
+    internal bool HasReferenceElements => (sortModel ?? model).IsReferenceType;
+
+    internal bool IsArraySlice(IArrayElementReferenceOperation element) => element.Indices.Length == 1
+        && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range"));
+
     internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state)
     {
         return Origins(element, state).Select(origin => origin switch
@@ -483,7 +487,27 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
             module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));
 
-    private bool IsListSlice(IMethodSymbol method) => method.Name is "GetRange" or "Slice" && IsList(method.ContainingType);
+    internal bool IsListSlice(IMethodSymbol method) => method.Name is "GetRange" or "Slice" && IsList(method.ContainingType);
+
+    internal IOperation? CopiedCollectionSource(InvocationTarget call)
+    {
+        var method = call.Method;
+        var owner = method.ContainingType;
+        var materializes = method.Name is "ToArray" or "ToArrayAsync" or "ToList" or "ToListAsync" or "ToHashSet" or "ToHashSetAsync"
+            && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)));
+        return materializes || IsCollectionCopy(method) ? call.Source : null;
+    }
+
+    internal bool IsMaterializedCollection(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { TypeArguments.Length: 1 } named && IsAwaitable(named))
+        {
+            type = named.TypeArguments[0];
+        }
+
+        return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
+            || IsSet(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
+    }
 
     private static bool IsArrayElementRead(IMethodSymbol method) =>
         method is { Name: "GetValue", ContainingType.SpecialType: SpecialType.System_Array };
