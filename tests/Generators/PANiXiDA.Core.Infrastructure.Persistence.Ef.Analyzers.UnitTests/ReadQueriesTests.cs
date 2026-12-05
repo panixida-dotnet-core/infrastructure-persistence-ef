@@ -793,6 +793,44 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Append and Prepend preserve the owner of an added reference element")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().Append(items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().Prepend(element: items[0]).ToList(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().Append(items[0]).First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().AsQueryable().Append(items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = await Array.Empty<HeroReadModel>().ToAsyncEnumerable().Prepend(items[0]).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().Append(new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    public async Task AppendedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "GroupBy output selectors obtain reference origins from group keys and elements")]
+    [InlineData("var copy = items.GroupBy(item => 0, (key, group) => group.First()).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.GroupBy(item => item, _ => 0, (key, group) => key).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.GroupBy(item => item, (key, group) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.GroupBy(item => item, (key, group) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = items.GroupBy(item => item, _ => new HeroReadModel(), (key, group) => group.First()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = await items.ToAsyncEnumerable().GroupBy(item => 0, (key, group) => group.First()).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    public async Task GroupResultOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "GroupBy output selectors determine the mapping evidence of the returned value")]
+    [InlineData("new[] { 0 }.GroupBy(item => item, (key, group) => " + Project + ".First()).First()", "")]
+    [InlineData("items.GroupBy(item => 0, (key, group) => group.First()).First()", "")]
+    [InlineData("items.GroupBy(item => item, _ => 0, (key, group) => key).First()", "")]
+    [InlineData("items.GroupBy(item => 0, _ => new HeroReadModel(), (key, group) => group.First()).First()", "PANEF145")]
+    public async Task GroupResultMapping(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); return {expression}; }}", expected);
+    }
+
     [Theory(DisplayName = "Zip and join result selectors determine the exposed references")]
     [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = new[] { 0 }.Zip(items, (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]

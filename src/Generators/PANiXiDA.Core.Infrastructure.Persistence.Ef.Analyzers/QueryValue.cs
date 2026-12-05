@@ -340,7 +340,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
             if (AdditionalInput(call) is { } other)
             {
-                var inputs = InputOrigins(source, state).Union(Origins(other, state));
+                var otherOrigins = method.Name is "Append" or "Prepend" ? ElementCollectionOrigins(other, state) : InputOrigins(other, state);
+                var inputs = InputOrigins(source, state).Union(otherOrigins);
                 return IsDeferredCallbackApi(method) ? inputs.Add(call.Operation) : inputs;
             }
 
@@ -939,9 +940,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     };
 
     internal bool IsDeferredGrouping(IMethodSymbol method) => method.Name == "GroupBy"
-        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
-        && method.OriginalDefinition.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence
-        && IsGrouping(sequence.TypeArguments[0]);
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
     internal bool IsDeferredProjection(IMethodSymbol method) => IsLinq(method.ContainingType)
         && (method.Name is "Select" or "SelectMany" || (method.Name is "Zip" or "Join" or "GroupJoin"
@@ -1104,12 +1103,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [new CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation))];
         }
 
-        if (callbackParameter.Name == "resultSelector" && IsFlatteningProjection(call.Method))
+        if (callbackParameter.Name == "resultSelector" && (IsFlatteningProjection(call.Method) || IsDeferredGrouping(call.Method)))
         {
-            var outer = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
-                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
             var selection = (call.Operation, argument);
             var inner = new CallbackArgument(state.Get(selection) & QueryEvidence.Mapped, state.GetOrigins(selection));
+            if (IsDeferredGrouping(call.Method))
+            {
+                var keys = new KeyedCollectionKeys(call.Operation);
+                return [new CallbackArgument(state.Get(keys) & QueryEvidence.Mapped, state.GetOrigins(keys)), inner];
+            }
+
+            var outer = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
+                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
             return [outer, inner];
         }
 

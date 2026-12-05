@@ -1141,12 +1141,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var flattensElements = evaluator.IsFlatteningProjection(call.Method);
-        var resultSelector = aggregates || flattensElements ? call.Argument("resultSelector") : null;
+        var groupsElements = evaluator.IsDeferredGrouping(call.Method);
+        var resultSelector = aggregates || flattensElements || groupsElements ? call.Argument("resultSelector") : null;
+        var projectsGroups = groupsElements && resultSelector is not null;
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector && evaluator.IsCallbackParameter(call.Parameter(argument)));
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
         var projectsElements = evaluator.IsDeferredProjection(call.Method);
         var projectionSelector = projectsElements && !flattensElements ? call.Argument("resultSelector") : null;
-        var groupsElements = evaluator.IsDeferredGrouping(call.Method);
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
         var keySelector = createsKeyedCollection ? call.Argument("keySelector") : null;
@@ -1169,14 +1170,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
         else if (createsKeyedCollection)
         {
-            state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
+            var groupOrigins = projectsGroups && call.Source is { } groupSource ? evaluator.InputOrigins(groupSource, state) : [];
+            state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, groupOrigins);
         }
 
         var returnsResult = convertsCollection || (projectsElements && projectionSelector is null)
             || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates,
             valueSelector ?? projectionSelector, keySelector);
-        if (flattensElements && resultSelector is not null && count != 0)
+        if ((flattensElements || projectsGroups) && resultSelector is not null && count != 0)
         {
             var selection = (call.Operation, resultSelector);
             state.Assign(selection, state.Get(call.Operation), state.GetOrigins(call.Operation));
@@ -1190,7 +1192,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(keyStorage, state.Get(keyStorage), evaluator.ElementCollectionOrigins(state.GetOrigins(keyStorage), state));
         }
 
-        if (usesCallbackValues)
+        if (usesCallbackValues || projectsGroups)
         {
             if (evaluator.HasReferenceElements)
             {
