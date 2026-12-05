@@ -116,7 +116,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IObjectCreationOperation creation when creation.Arguments.Length == 1 && (IsValueTask(creation.Type) || IsNullable(creation.Type))
                 => Origins(creation.Arguments[0], state),
             IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
-            IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
+            IInvocationOperation call when IsAnalyzedCall(call) => state.ForwardsTask(call) ? state.GetOrigins(call) : state.GetOrigins(call).Add(call),
             IInvocationOperation call => InvocationOrigins(new InvocationTarget(call), state),
             _ => ImmutableHashSet.Create(operation)
         };
@@ -708,6 +708,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"));
 
     internal bool RecoversBackingArray(IMethodSymbol method) => method is { Name: "TryGetArray", IsStatic: true } && IsMemoryMarshal(method);
+
+    internal bool WritesStorage(IMethodSymbol method) =>
+        method.IsStatic && method.Name is "Write" or "TryWrite" && IsMemoryMarshal(method);
 
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
 

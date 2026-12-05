@@ -21,6 +21,7 @@ internal sealed class QueryState
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
     private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
     private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
+    private readonly HashSet<IOperation> _forwardedTasks;
     private ControlFlowGraph? _scope;
 
     internal QueryState()
@@ -29,6 +30,7 @@ internal sealed class QueryState
         _references = [];
         _pendingTasks = [];
         _taskGroups = [];
+        _forwardedTasks = [];
     }
 
     private QueryState(QueryState state)
@@ -37,6 +39,7 @@ internal sealed class QueryState
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
         _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
+        _forwardedTasks = new HashSet<IOperation>(state._forwardedTasks);
         _scope = state._scope;
     }
 
@@ -120,6 +123,7 @@ internal sealed class QueryState
         _references.Clear();
         _pendingTasks.Clear();
         _taskGroups.Clear();
+        _forwardedTasks.Clear();
         if (state is not null)
         {
             foreach (var pair in state._values)
@@ -141,6 +145,8 @@ internal sealed class QueryState
             {
                 _taskGroups.Add(pair.Key, pair.Value);
             }
+
+            _forwardedTasks.UnionWith(state._forwardedTasks);
         }
     }
 
@@ -161,6 +167,7 @@ internal sealed class QueryState
         {
             _pendingTasks.Remove(operation);
             _taskGroups.Remove(operation);
+            _forwardedTasks.Remove(operation);
         }
     }
 
@@ -192,6 +199,10 @@ internal sealed class QueryState
     }
 
     internal void RecordTaskGroup(IOperation task, ImmutableArray<ImmutableHashSet<IOperation>> members) => _taskGroups[task] = members;
+
+    internal void RecordForwardedTask(IOperation call) => _forwardedTasks.Add(call);
+
+    internal bool ForwardsTask(IOperation call) => _forwardedTasks.Contains(call);
 
     internal ImmutableArray<ImmutableHashSet<IOperation>> GetTaskGroup(IOperation task) =>
         _taskGroups.TryGetValue(task, out var members) ? members : [];
@@ -283,6 +294,8 @@ internal sealed class QueryState
                 _taskGroups.Remove(group);
             }
         }
+
+        _forwardedTasks.IntersectWith(other._forwardedTasks);
     }
 
     private QueryValueState MergeMethodReceiver(object storage, QueryState other)
@@ -302,7 +315,8 @@ internal sealed class QueryState
         && _pendingTasks.Count == other._pendingTasks.Count
         && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes))
         && _taskGroups.Count == other._taskGroups.Count
-        && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members));
+        && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members))
+        && _forwardedTasks.SetEquals(other._forwardedTasks);
 
     private static bool SameTaskGroup(ImmutableArray<ImmutableHashSet<IOperation>> first, ImmutableArray<ImmutableHashSet<IOperation>> second) =>
         first.Length == second.Length && first.Zip(second, (left, right) => left.SetEquals(right)).All(equal => equal);

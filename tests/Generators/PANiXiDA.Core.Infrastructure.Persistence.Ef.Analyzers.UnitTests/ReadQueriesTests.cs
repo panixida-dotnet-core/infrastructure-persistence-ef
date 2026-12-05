@@ -425,6 +425,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
     [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
     [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
+    [InlineData("var value = new HeroReadModel(); MemoryMarshal.Write(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PANEF143,PANEF145")]
+    [InlineData("var value = new HeroReadModel(); _ = MemoryMarshal.TryWrite(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PANEF143,PANEF145")]
+    [InlineData("var value = new HeroReadModel(); MemoryMarshal.Write(MemoryMarshal.AsBytes(new HeroReadModel[1].AsSpan()), in value); return items;", "")]
     [InlineData("return MemoryMarshal.Cast<HeroReadModel, HeroReadModel>(items.AsSpan()).ToArray();", "")]
     public async Task ReinterpretedSpans(string statements, string expected)
     {
@@ -1162,6 +1165,31 @@ public sealed class ReadQueriesTests
                 }
 
                 {{body}}
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Forwarding a task preserves its actual completion effects")]
+    [InlineData("Task Forward() => Sort(); await Forward();", "")]
+    [InlineData("Task Forward() => Sort(); await Forward().ConfigureAwait(false);", "")]
+    [InlineData("Task Forward() => Sort(); var pending = Forward(); await Task.WhenAll(pending);", "")]
+    [InlineData("Func<Task> forward = () => Sort(); await forward();", "")]
+    [InlineData("Task Forward() => choice ? Sort() : Task.CompletedTask; await Forward();", "PANEF143")]
+    [InlineData("Task Forward() => Sort(); _ = Forward(); await Task.Yield();", "PANEF143")]
+    public async Task ForwardedTasks(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Project}};
+                async Task Sort()
+                {
+                    await Task.Yield();
+                    query = {{Sorted}};
+                }
+
+                {{consume}}
+                return query.ToArray();
             }
             """, expected);
     }

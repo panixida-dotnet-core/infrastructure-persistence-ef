@@ -802,6 +802,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (bindArguments && completion is not null)
             {
                 completion.Assign(call, result.Returns ?? QueryEvidence.None, result.Origins);
+                if (!method.IsAsync && evaluator.IsTaskExpression(call) && result.Origins.Any(evaluator.IsTaskExpression))
+                {
+                    completion.RecordForwardedTask(call);
+                }
+
                 if (returnsReference)
                 {
                     completion.BindStorageTargets(call, result.Storage);
@@ -913,7 +918,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var copies = evaluator.CopiesToCollection(method);
         var changesSpanOrder = evaluator.ChangesSpanOrder(method);
         var shuffles = evaluator.ShufflesCollection(method);
-        if (!copies && !changesSpanOrder && !shuffles && method.ContainingType.SpecialType != SpecialType.System_Array)
+        var writes = evaluator.WritesStorage(method);
+        if (!copies && !changesSpanOrder && !shuffles && !writes && method.ContainingType.SpecialType != SpecialType.System_Array)
         {
             return;
         }
@@ -924,6 +930,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var invalidated = method.Name switch
             {
                 "CopyTo" or "TryCopyTo" when copies && evaluator.IsCopyDestination(method, parameter) => QueryEvidence.Both,
+                "Write" or "TryWrite" when writes && parameter is { Ordinal: 0 } && evaluator.IsWritableSpan(parameter.Type) => QueryEvidence.Both,
                 "Shuffle" when shuffles && (parameter?.Type is IArrayTypeSymbol || evaluator.IsWritableSpan(parameter?.Type)) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when changesSpanOrder && evaluator.IsWritableSpan(parameter?.Type) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,
