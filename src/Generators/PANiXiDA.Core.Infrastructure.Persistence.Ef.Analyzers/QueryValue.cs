@@ -734,7 +734,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal static int? EagerCallbackCount(InvocationTarget call)
     {
-        if (call.Method.Name is not ("ForEach" or "RemoveWhere"))
+        if (call.Method.Name is not ("ForEach" or "RemoveWhere")
+            && (!IsAggregate(call.Method) || call.Method.Parameters.Count(parameter => parameter.Type.TypeKind == TypeKind.Delegate) != 1))
         {
             return null;
         }
@@ -750,17 +751,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             source = conversion.Operand;
         }
 
-        return source switch
+        var count = source switch
         {
             IArrayCreationOperation { DimensionSizes.Length: 1 } array
-                when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int count } => count,
+                when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
                 when creation.Arguments.All(argument => argument.Parameter?.Name != "collection") => list.Initializer?.Expressions.Count ?? 0,
             IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list }
                 when list.ArgumentList is null or { Arguments.Count: 0 } => list.Initializer?.Expressions.Count ?? 0,
             _ => null
         };
+        return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
+            ? Math.Max(0, length - 1) : count;
     }
+
+    private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
 
     internal bool IsEagerCallbackApi(IMethodSymbol method)
     {
@@ -782,7 +787,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
-        if (call.Parameter(argument)?.OriginalDefinition.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } signature })
+        if (call.Parameter(argument)?.OriginalDefinition is not
+            { Type: INamedTypeSymbol { DelegateInvokeMethod: { } signature } } callbackParameter)
         {
             return [];
         }
@@ -807,9 +813,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         CallbackArgument Bind(IParameterSymbol parameter)
         {
-            if (parameter.Ordinal == 0 && method.Name is "Aggregate" or "AggregateAsync")
+            var isAccumulator = parameter.Ordinal == 0 && IsAggregate(method) && callbackParameter.Name == "func";
+            if (isAccumulator && call.Argument("seed") is { } seed)
             {
-                return new CallbackArgument(QueryEvidence.None, []);
+                return new CallbackArgument(QueryEvidence.None, Origins(seed, state), Evaluate(seed, state) & QueryEvidence.Mapped);
             }
 
             var matches = inputs.Where(input => input.Source is not null && (PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
@@ -818,7 +825,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 .DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right);
             var origins = matches.SelectMany(input => PersistenceSymbols.Equal(input.Type, parameter.Type)
                 ? InputOrigins(input.Source!, state) : ImmutableHashSet.Create(input.Source!)).ToImmutableHashSet();
-            return new CallbackArgument(evidence, origins);
+            return isAccumulator ? new CallbackArgument(QueryEvidence.None, origins, evidence) : new CallbackArgument(evidence, origins);
         }
     }
 
@@ -1068,10 +1075,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 type.FindImplementationForInterfaceMember(member), method))));
     }
 
-    internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryEvidence? initialEvidence = null)
     {
         internal QueryEvidence Evidence { get; } = evidence;
         internal ImmutableHashSet<IOperation> Origins { get; } = origins;
+        internal QueryEvidence InitialEvidence { get; } = initialEvidence ?? evidence;
     }
 
     internal readonly struct InvocationTarget(IInvocationOperation operation, IMethodReferenceOperation? reference = null, bool reducedExtension = false)

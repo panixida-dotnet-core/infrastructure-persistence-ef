@@ -910,10 +910,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return false;
         }
 
-        var possible = count > 0 ? Invoke(state) ?? state.Copy() : state.Copy();
+        var possible = Invoke(state, initial: true) ?? state.Copy();
+        if (count is null or 0)
+        {
+            possible.Intersect(state);
+        }
+
         if (count != 1)
         {
-            while (Invoke(possible) is { } next)
+            while (Invoke(possible, initial: false) is { } next)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 next.Intersect(possible);
@@ -929,8 +934,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.ReplaceWith(possible);
         return true;
 
-        QueryState? Invoke(QueryState input) => Merge(targets.Select(target =>
-            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback) ?? input));
+        QueryState? Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
+            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback.ForInvocation(initial)) ?? input));
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
@@ -978,7 +983,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     if (!callback.Arguments.IsDefault && parameter.Ordinal < callback.Arguments.Length)
                     {
                         var argument = callback.Arguments[parameter.Ordinal];
-                        entry.Assign(parameter, argument.Evidence, argument.Origins);
+                        entry.Assign(parameter, callback.IsInitialInvocation ? argument.InitialEvidence : argument.Evidence, argument.Origins);
                     }
                     else
                     {
@@ -1188,11 +1193,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult)
+    private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
+        bool isInitialInvocation = false)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
         internal bool ReturnsResult { get; } = returnsResult;
+        internal bool IsInitialInvocation { get; } = isInitialInvocation;
+
+        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial);
     }
 
     internal sealed class Functions

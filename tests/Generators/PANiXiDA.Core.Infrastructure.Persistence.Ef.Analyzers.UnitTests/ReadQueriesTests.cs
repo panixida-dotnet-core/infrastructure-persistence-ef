@@ -437,6 +437,9 @@ public sealed class ReadQueriesTests
     [InlineData("var list = items.ToList(); list.ForEach(item => item.SortKey = -item.SortKey); items = list.ToArray();", "PANEF143")]
     [InlineData("Array.ForEach(items, item => { var alias = item; alias.SortKey++; });", "PANEF143")]
     [InlineData("_ = items.Any(item => { item.SortKey++; return true; });", "PANEF143")]
+    [InlineData("_ = items.Aggregate((accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PANEF143")]
+    [InlineData("_ = items.Aggregate(new HeroReadModel(), (accumulator, item) => { accumulator.SortKey++; return accumulator; });", "")]
+    [InlineData("_ = items.Aggregate(seed: items[0], func: (accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PANEF143")]
     [InlineData("var list = items.ToList(); list.ForEach(item => { var copy = item with { SortKey = 0 }; copy.SortKey++; }); items = list.ToArray();", "")]
     [InlineData("var element = items[0] with { SortKey = 0 }; element.SortKey++;", "")]
     [InlineData("new HeroReadModel().SortKey = int.MaxValue;", "")]
@@ -1164,6 +1167,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = outer; return inner; }).ToArray();", "PANEF145")]
     [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = accumulator; return item; });", "PANEF145")]
     [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = item; return item; });", "")]
+    [InlineData("_ = new[] { " + Project + ".First(), " + Project + ".First() }.Aggregate((accumulator, item) => { result = accumulator; return accumulator; });", "")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate((accumulator, item) => { result = accumulator; return new HeroReadModel(); });", "PANEF145")]
+    [InlineData("_ = new int[0].Aggregate(0, (accumulator, item) => accumulator, total => { result = new HeroReadModel(); return total; });", "PANEF145")]
     public async Task LinqCallbackElements(string consume, string expected)
     {
         await AnalyzeAsync($$"""
