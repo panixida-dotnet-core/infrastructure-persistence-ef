@@ -907,9 +907,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.Selector(call) is { } selector && call.Source is { } selectedFrom)
         {
             var targets = evaluator.CallableOrigins(selector, state);
-            var evidence = targets.Count > 0 && targets.All(IsIdentityProjection)
+            var identities = targets.Count(IsIdentityProjection);
+            var evidence = identities > 0 && identities == targets.Count
                 ? evaluator.InputEvidence(selectedFrom, state) : QueryEvidence.None;
-            state.Assign(call.Operation, evidence, evaluator.InputOrigins(selectedFrom, state).Add(call.Operation));
+            var origins = ImmutableHashSet.Create<IOperation>(call.Operation);
+            if (evaluator.IsCollectionConversion(call.Method))
+            {
+                if (identities > 0)
+                {
+                    RecordCopiedElements(call.Operation, [selectedFrom], state);
+                }
+            }
+            else
+            {
+                origins = origins.Union(evaluator.InputOrigins(selectedFrom, state));
+            }
+
+            state.Assign(call.Operation, evidence, origins);
         }
 
         if (evaluator.TaskCompletionSource(call) is { } task)

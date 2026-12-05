@@ -270,7 +270,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || HasDeferredSecondarySources(method)
-                || IsDeferredCallbackApi(method) || Selector(call) is not null)
+                || IsDeferredCallbackApi(method) || (Selector(call) is not null && !IsCollectionConversion(method)))
             {
                 return InputOrigins(source, state).Add(call.Operation);
             }
@@ -686,8 +686,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsAsyncSequenceTerminal(IMethodSymbol method) =>
         (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method)) && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
 
-    internal IArgumentOperation? Selector(InvocationTarget call) =>
-        call.Method.Name == "Select" && IsLinq(call.Method.ContainingType) ? call.Argument("selector") : null;
+    internal IArgumentOperation? Selector(InvocationTarget call) => call.Method.Name switch
+    {
+        "Select" when IsLinq(call.Method.ContainingType) => call.Argument("selector"),
+        "ConvertAll" when IsCollectionConversion(call.Method) => call.Argument("converter"),
+        _ => null
+    };
+
+    internal bool IsCollectionConversion(IMethodSymbol method) => method.Name == "ConvertAll"
+        && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 

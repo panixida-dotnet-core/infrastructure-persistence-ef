@@ -486,6 +486,24 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Identity converters share elements and keep collection storage independent")]
+    [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
+    [InlineData("var copy = items.ConvertAll(item => item); copy[0] = new(); return items;", "")]
+    [InlineData("var copy = items.ConvertAll(item => item); items[0] = new(); return copy;", "")]
+    [InlineData("var copy = items.ConvertAll(item => item with { SortKey = 0 }); copy[0].SortKey++; return items;", "")]
+    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => item); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("return Array.ConvertAll(items.ToArray(), item => item);", "")]
+    [InlineData("HeroReadModel Identity(HeroReadModel item) => item; return items.ConvertAll(Identity);", "")]
+    [InlineData("Func<Converter<HeroReadModel, HeroReadModel>, List<HeroReadModel>> convert = items.ConvertAll; var copy = convert(item => item); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("Converter<HeroReadModel, HeroReadModel> converter = choice ? item => item : item => new(); var copy = items.ConvertAll(converter); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("return items.ConvertAll(item => new HeroReadModel());", "PANEF143,PANEF145")]
+    public async Task CollectionConversionAliases(string statements, string expected)
+    {
+        await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); {statements} }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "Replacing an array element preserves mapping of a previously read reference")]
     public async Task CapturedElementMapping()
     {
