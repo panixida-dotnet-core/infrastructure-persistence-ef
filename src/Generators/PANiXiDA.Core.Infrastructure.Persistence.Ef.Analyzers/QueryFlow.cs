@@ -671,8 +671,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         if (evaluator.HasReferenceElements)
         {
-            var origins = sources.SelectMany(source => evaluator.InputOrigins(source, state))
-                .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
+            var origins = MaterializedOrigins(sources, state);
             if (elements is not null)
             {
                 origins = origins.Concat(elements.SelectMany(element => evaluator.ElementCollectionOrigins(element, state)));
@@ -684,6 +683,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private static IEnumerable<IOperation> ArrayElements(IArrayInitializerOperation initializer) =>
         initializer.ElementValues.SelectMany(element => element is IArrayInitializerOperation nested ? ArrayElements(nested) : [element]);
+
+    private IEnumerable<IOperation> MaterializedOrigins(IEnumerable<IOperation> sources, QueryState state) =>
+        sources.SelectMany(source => evaluator.InputOrigins(source, state))
+            .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
@@ -901,17 +904,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
-        if (evaluator.HasReferenceElements && call.Operation is { IsImplicit: true, Arguments.Length: 1 }
-            && call.Method.Name == "Add" && evaluator.IsMaterializedCollection(call.Method.ContainingType)
-            && call.Receiver is { } initialized && call.Argument(0) is { } item)
-        {
-            var sources = evaluator.ElementCollectionOrigins(item, state);
-            foreach (var collection in evaluator.InputOrigins(initialized, state))
-            {
-                state.AddCopiedElements(collection, sources);
-            }
-        }
-
         if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
             && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
         {
@@ -975,6 +967,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyDeferredEffects(source, state);
         }
 
+        RecordAddedElements(call, state);
+
         if (evaluator.CopiedCollectionSource(call) is { } copiedFrom)
         {
             RecordCopiedElements(call.Operation, [copiedFrom], state);
@@ -1005,10 +999,33 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var count = QueryValue.EagerCallbackCount(call);
+        var count = evaluator.EagerCallbackCount(call);
         if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
+        }
+    }
+
+    private void RecordAddedElements(QueryValue.InvocationTarget call, QueryState state)
+    {
+        if (!evaluator.HasReferenceElements || call.Receiver is not { } receiver)
+        {
+            return;
+        }
+
+        var (element, sequence) = evaluator.AddedElements(call);
+        var sources = (element, sequence) switch
+        {
+            ({ } item, _) => evaluator.ElementCollectionOrigins(item, state),
+            (_, { } items) => MaterializedOrigins([items], state).ToImmutableHashSet(),
+            _ => ImmutableHashSet<IOperation>.Empty
+        };
+        if (!sources.IsEmpty)
+        {
+            foreach (var collection in evaluator.InputOrigins(receiver, state))
+            {
+                state.AddCopiedElements(collection, sources);
+            }
         }
     }
 

@@ -522,6 +522,23 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Collection additions share reference elements with their source")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Add(items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("ICollection<HeroReadModel> copy = new List<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); Action<HeroReadModel> add = copy.Add; add(items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Insert(item: items[0], index: 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.AddRange(items); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.InsertRange(collection: new[] { items[0] }, index: 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.UnionWith(items); copy.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Add(items[0]); copy[0] = new();", "")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Add(new()); copy[0].SortKey++;", "")]
+    public async Task CollectionAdditionOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Identity converters share elements and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
@@ -1316,6 +1333,32 @@ public sealed class ReadQueriesTests
     public async Task AggregateResultSelectors(string method, string expected)
     {
         await AnalyzeAsync(method, expected);
+    }
+
+    [Theory(DisplayName = "Aggregate skips callbacks only for a source known to be empty")]
+    [InlineData("new ArraySegment<int>(new[] { 0 })", "PANEF143")]
+    [InlineData("new ArraySegment<int>(new[] { 0, 1 }, 1, 1)", "PANEF143")]
+    [InlineData("new PopulatedSequence()", "PANEF143")]
+    [InlineData("new List<int>(32)", "")]
+    [InlineData("new List<int> { 0 }", "PANEF143")]
+    [InlineData("Array.Empty<int>()", "")]
+    [InlineData("Enumerable.Empty<int>()", "")]
+    public async Task ConstructorAggregateCounts(string source, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{Sorted}};
+                _ = {{source}}.Aggregate(0, (sum, item) => { query = {{Project}}; return sum + item; });
+                return query.ToArray();
+            }
+            """, expected, """
+            internal sealed class PopulatedSequence : IEnumerable<int>
+            {
+                public IEnumerator<int> GetEnumerator() { yield return 0; }
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            """);
     }
 
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]

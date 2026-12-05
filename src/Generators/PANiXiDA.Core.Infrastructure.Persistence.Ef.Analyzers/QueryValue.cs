@@ -555,6 +555,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return materializes || IsCollectionCopy(method) ? call.Source : null;
     }
 
+    internal (IArgumentOperation? Element, IArgumentOperation? Sequence) AddedElements(InvocationTarget call)
+    {
+        var method = call.Method;
+        var owner = method.ContainingType;
+        return method.Name switch
+        {
+            "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
+            "Insert" when IsList(owner) || IsNonGenericList(owner)
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1")) => (call.Argument(1), null),
+            "AddRange" or "InsertRange" when IsList(owner) => (null, call.Argument("collection")),
+            "UnionWith" or "SymmetricExceptWith" when IsSet(owner) => (null, call.Argument("other")),
+            _ => default
+        };
+    }
+
     internal bool IsMaterializedCollection(ITypeSymbol? type)
     {
         if (type is INamedTypeSymbol { TypeArguments.Length: 1 } named && IsAwaitable(named))
@@ -757,7 +773,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    internal static int? EagerCallbackCount(InvocationTarget call)
+    internal int? EagerCallbackCount(InvocationTarget call)
     {
         if (call.Method.Name is not ("ForEach" or "RemoveWhere") && !IsAggregate(call.Method))
         {
@@ -779,10 +795,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArrayCreationOperation { DimensionSizes.Length: 1 } array
                 when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
+            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType: { } owner } }
+                when owner.SpecialType == SpecialType.System_Array
+                    || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
-                when creation.Arguments.All(argument => argument.Parameter?.Name != "collection") => list.Initializer?.Expressions.Count ?? 0,
-            IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list }
-                when list.ArgumentList is null or { Arguments.Count: 0 } => list.Initializer?.Expressions.Count ?? 0,
+                when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
+                => list.Initializer?.Expressions.Count ?? 0,
+            IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list } capture
+                when (IsList(capture.Type) || IsSet(capture.Type)) && list.ArgumentList is null or { Arguments.Count: 0 }
+                => list.Initializer?.Expressions.Count ?? 0,
             _ => null
         };
         return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
