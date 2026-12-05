@@ -22,6 +22,7 @@ internal sealed class QueryState
     private readonly Dictionary<IOperation, TaskCompletion> _pendingTasks;
     private readonly HashSet<IOperation> _pendingAsyncCallbacks;
     private readonly Dictionary<IOperation, ImmutableHashSet<IOperation>> _copiedElements;
+    private readonly Dictionary<IOperation, DelegateCombination> _delegateCombinations;
     private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
     private readonly HashSet<IOperation> _forwardedTasks;
     private ControlFlowGraph? _scope;
@@ -33,6 +34,7 @@ internal sealed class QueryState
         _pendingTasks = [];
         _pendingAsyncCallbacks = [];
         _copiedElements = [];
+        _delegateCombinations = [];
         _taskGroups = [];
         _forwardedTasks = [];
     }
@@ -44,6 +46,7 @@ internal sealed class QueryState
         _pendingTasks = new Dictionary<IOperation, TaskCompletion>(state._pendingTasks);
         _pendingAsyncCallbacks = new HashSet<IOperation>(state._pendingAsyncCallbacks);
         _copiedElements = new Dictionary<IOperation, ImmutableHashSet<IOperation>>(state._copiedElements);
+        _delegateCombinations = new Dictionary<IOperation, DelegateCombination>(state._delegateCombinations);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
         _forwardedTasks = new HashSet<IOperation>(state._forwardedTasks);
         _scope = state._scope;
@@ -130,6 +133,7 @@ internal sealed class QueryState
         _pendingTasks.Clear();
         _pendingAsyncCallbacks.Clear();
         _copiedElements.Clear();
+        _delegateCombinations.Clear();
         _taskGroups.Clear();
         _forwardedTasks.Clear();
         if (state is not null)
@@ -151,6 +155,7 @@ internal sealed class QueryState
 
             _pendingAsyncCallbacks.UnionWith(state._pendingAsyncCallbacks);
             MergeCopiedElements(state);
+            MergeDelegateCombinations(state);
             foreach (var pair in state._taskGroups)
             {
                 _taskGroups.Add(pair.Key, pair.Value);
@@ -178,6 +183,7 @@ internal sealed class QueryState
             _pendingTasks.Remove(operation);
             _pendingAsyncCallbacks.Remove(operation);
             _copiedElements.Remove(operation);
+            _delegateCombinations.Remove(operation);
             _taskGroups.Remove(operation);
             _forwardedTasks.Remove(operation);
         }
@@ -257,6 +263,20 @@ internal sealed class QueryState
         }
     }
 
+    internal void RecordDelegateCombination(IOperation operation, ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second) =>
+        _delegateCombinations[operation] = new DelegateCombination(first, second);
+
+    internal DelegateCombination? GetDelegateCombination(IOperation operation) =>
+        _delegateCombinations.TryGetValue(operation, out var combination) ? combination : null;
+
+    private void MergeDelegateCombinations(QueryState other)
+    {
+        foreach (var pair in other._delegateCombinations)
+        {
+            _delegateCombinations[pair.Key] = _delegateCombinations.TryGetValue(pair.Key, out var existing) ? existing.Merge(pair.Value) : pair.Value;
+        }
+    }
+
     internal void RecordForwardedTask(IOperation call) => _forwardedTasks.Add(call);
 
     internal bool ForwardsTask(IOperation call) => _forwardedTasks.Contains(call);
@@ -292,6 +312,7 @@ internal sealed class QueryState
 
             _pendingAsyncCallbacks.IntersectWith(completion._pendingAsyncCallbacks);
             MergeCopiedElements(completion);
+            MergeDelegateCombinations(completion);
             foreach (var group in _taskGroups.Keys.Where(group => !completion._taskGroups.ContainsKey(group)).ToArray())
             {
                 _taskGroups.Remove(group);
@@ -348,6 +369,7 @@ internal sealed class QueryState
 
         _pendingAsyncCallbacks.UnionWith(other._pendingAsyncCallbacks);
         MergeCopiedElements(other);
+        MergeDelegateCombinations(other);
         foreach (var group in _taskGroups.Keys.ToArray())
         {
             if (!other._taskGroups.TryGetValue(group, out var members) || !SameTaskGroup(_taskGroups[group], members))
@@ -378,6 +400,8 @@ internal sealed class QueryState
         && _pendingAsyncCallbacks.SetEquals(other._pendingAsyncCallbacks)
         && _copiedElements.Count == other._copiedElements.Count
         && _copiedElements.All(pair => other._copiedElements.TryGetValue(pair.Key, out var sources) && sources.SetEquals(pair.Value))
+        && _delegateCombinations.Count == other._delegateCombinations.Count
+        && _delegateCombinations.All(pair => other._delegateCombinations.TryGetValue(pair.Key, out var combination) && combination.SameAs(pair.Value))
         && _taskGroups.Count == other._taskGroups.Count
         && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members))
         && _forwardedTasks.SetEquals(other._forwardedTasks);
@@ -434,6 +458,16 @@ internal sealed class QueryState
         internal QueryValueState Merge(QueryValueState other) => new(Evidence & other.Evidence, Origins.Union(other.Origins));
 
         internal bool SameAs(QueryValueState other) => Evidence == other.Evidence && Origins.SetEquals(other.Origins);
+    }
+
+    internal readonly struct DelegateCombination(ImmutableHashSet<IOperation> first, ImmutableHashSet<IOperation> second)
+    {
+        internal ImmutableHashSet<IOperation> First { get; } = first;
+        internal ImmutableHashSet<IOperation> Second { get; } = second;
+
+        internal DelegateCombination Merge(DelegateCombination other) => new(First.Union(other.First), Second.Union(other.Second));
+
+        internal bool SameAs(DelegateCombination other) => First.SetEquals(other.First) && Second.SetEquals(other.Second);
     }
 
     private readonly struct TaskCompletion(ImmutableDictionary<object, CompletionChange> successful, ImmutableDictionary<object, CompletionChange> suppressing)

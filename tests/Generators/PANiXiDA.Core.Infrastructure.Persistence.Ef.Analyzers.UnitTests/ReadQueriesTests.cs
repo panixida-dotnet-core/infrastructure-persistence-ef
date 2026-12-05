@@ -1030,6 +1030,33 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read({parameter}) {{ {body} }}", expected, extra);
     }
 
+    [Theory(DisplayName = "Combined delegates apply the invocation list in order")]
+    [InlineData("Action change = () => { }; change += () => { query = " + Project + "; }; change();", "PANEF143")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = unsort + sort; change();", "")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = sort + unsort; change();", "PANEF143")]
+    [InlineData("Action? change = null; change += () => { query = " + Project + "; }; change!();", "PANEF143")]
+    [InlineData("Action change = () => { }; var alias = (change += () => { query = " + Project + "; }); alias();", "PANEF143")]
+    public async Task CombinedDelegateEffects(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {body} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "A combined delegate returns the result of its last target")]
+    [InlineData("first + last", "")]
+    [InlineData("last + first", "PANEF145")]
+    public async Task CombinedDelegateResult(string combination, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel Read(bool choice)
+            {
+                Func<HeroReadModel> first = () => new();
+                Func<HeroReadModel> last = () => {{Project}}.First();
+                var select = {{combination}};
+                return select();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Set predicates can change the query before it is returned")]
     [InlineData("new HashSet<int> { 1 }.RemoveWhere(filter);", "PANEF143")]
     [InlineData("new SortedSet<int> { 1 }.RemoveWhere(match: filter);", "PANEF143")]
@@ -1538,6 +1565,8 @@ public sealed class ReadQueriesTests
     [InlineData("await new ValueTask(Sort());", "")]
     [InlineData("ValueTask Forward() => new ValueTask(Sort()); await Forward();", "")]
     [InlineData("var pending = new ValueTask(Sort()); await pending.ConfigureAwait(false);", "")]
+    [InlineData("await Sort().WaitAsync(default(System.Threading.CancellationToken));", "")]
+    [InlineData("var pending = Sort().WaitAsync(TimeSpan.FromSeconds(1)); await pending.ConfigureAwait(false);", "")]
     [InlineData("_ = new ValueTask(Sort()); await Task.Yield();", "PANEF143")]
     [InlineData("Task Forward() => choice ? Sort() : Task.CompletedTask; await Forward();", "PANEF143")]
     [InlineData("Task Forward() => Sort(); _ = Forward(); await Task.Yield();", "PANEF143")]
@@ -1557,6 +1586,14 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "WaitAsync retains task result evidence on successful completion")]
+    [InlineData(Project + ".First()", "")]
+    [InlineData("new HeroReadModel()", "PANEF145")]
+    public async Task WaitAsyncResult(string expression, string expected)
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel> Read(System.Threading.CancellationToken token) => await Task.FromResult({expression}).WaitAsync(token);", expected);
     }
 
     [Theory(DisplayName = "Suppressing task exceptions retains the faulted execution path")]

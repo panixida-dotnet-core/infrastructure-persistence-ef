@@ -436,7 +436,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || IsAwaiterAccess(method) || IsReinterpretedStorage(method)
             || IsIterationMember(method)
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
-                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
+                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "WaitAsync"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
             || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
@@ -466,7 +466,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (IsAwaitable(type))
         {
-            return name is "FromResult" or "ConfigureAwait" or "AsTask";
+            return name is "FromResult" or "ConfigureAwait" or "AsTask" or "WaitAsync";
         }
 
         if (IsLinq(type))

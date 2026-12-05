@@ -348,6 +348,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation assignment:
                 InvalidateUntrackedWrite(assignment.Target, state);
                 break;
+            case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
+                when Storage(combined.Target) is { } destination:
+                RecordDelegateCombination(combined, combined.Target, combined.Value, state);
+                state.AssignStorage(destination, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(combined));
+                break;
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined:
+                RecordDelegateCombination(combined, combined.LeftOperand, combined.RightOperand, state);
+                break;
             case IMethodReferenceOperation reference:
                 CaptureMethodReceiver(reference, state, exceptional, observed);
                 break;
@@ -422,6 +430,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void RecordDelegateCombination(IOperation combined, IOperation first, IOperation second, QueryState state) =>
+        state.RecordDelegateCombination(combined, evaluator.CallableOrigins(first, state), evaluator.CallableOrigins(second, state));
 
     private void CaptureMethodReceiver(IMethodReferenceOperation reference, QueryState state, QueryState? exceptional, QueryState? observed)
     {
@@ -693,6 +704,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryState UnknownDelegateEffects(IInvocationOperation call, QueryState state)
     {
         var result = state.Copy();
+        result.Forget(call);
         ForgetReferenceArguments(call.Arguments, result);
         foreach (var argument in call.Arguments)
         {
@@ -712,8 +724,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments,
         Callback callback = default)
     {
+        if (state.GetDelegateCombination(target) is { } combination)
+        {
+            if (!functions.ActiveCombinations.Add(target))
+            {
+                return UnknownDelegateEffects(call, state);
+            }
+
+            try
+            {
+                return Invoke(combination.Second, Invoke(combination.First, state));
+            }
+            finally
+            {
+                functions.ActiveCombinations.Remove(target);
+            }
+        }
+
         return target switch
         {
+            { ConstantValue: { HasValue: true, Value: null } } => state.Copy(),
             IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
                 AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state,
                     bindArguments: bindArguments, callback: callback),
@@ -722,6 +752,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments),
             _ => null
         };
+
+        QueryState Invoke(IEnumerable<IOperation> targets, QueryState input) => Merge(targets.Select(candidate =>
+            AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? UnknownDelegateEffects(call, input)))
+            ?? UnknownDelegateEffects(call, input);
     }
 
     private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments)
@@ -1242,6 +1276,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     internal sealed class Functions
     {
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
+        internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method)>> Iterators { get; } = [];
         internal Dictionary<IInvocationOperation, HashSet<IMethodReferenceOperation>> DeferredMethods { get; } = [];
