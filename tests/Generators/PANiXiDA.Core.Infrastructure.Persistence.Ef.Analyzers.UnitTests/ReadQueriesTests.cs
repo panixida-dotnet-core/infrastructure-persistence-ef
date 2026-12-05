@@ -1009,6 +1009,22 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Identity Select projections preserve element and ordering evidence")]
+    [InlineData("HeroReadModel", "return " + Project + ".Select(item => item).First();", "")]
+    [InlineData("HeroReadModel", "return (from item in " + Project + " select item).First();", "")]
+    [InlineData("HeroReadModel[]", "return (from item in " + Sorted + " where item != null select (HeroReadModel)item).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select((item, index) => choice ? item : item).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { var alias = item; if (choice) return alias; return item; }).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; static HeroReadModel Keep(HeroReadModel value) => value; return query.AsEnumerable().Select(Keep).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => choice ? item : new HeroReadModel()).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { item = new HeroReadModel(); return item; }).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.Select(item => new HeroReadModel()).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "return " + Project + ".Select(item => item).ToArray();", "PANEF143")]
+    public async Task IdentityProjection(string type, string body, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {body} }}", expected);
+    }
+
     [Theory(DisplayName = "EF query tags preserve proof for projection and ordering")]
     [InlineData(Sorted + ".TagWith(\"Read heroes\").ToArray()", "")]
     [InlineData(Sorted + ".TagWithCallSite().ToArray()", "")]

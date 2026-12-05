@@ -83,6 +83,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
                 => Origins(conversion.Operand, state),
             IAwaitOperation awaited => Origins(awaited.Operation, state),
+            ITranslatedQueryOperation query => Origins(query.Operation, state),
             IDelegateCreationOperation creation => Origins(creation.Target, state),
             IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
                 => Origins(source, state),
@@ -106,6 +107,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArgumentOperation argument => Evaluate(argument.Value, state),
             IAwaitOperation awaited => Evaluate(awaited.Operation, state),
+            ITranslatedQueryOperation query => Evaluate(query.Operation, state),
             IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
                 => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
@@ -218,7 +220,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 return InputOrigins(source, state).Union(Origins(other, state));
             }
 
-            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || IsSetFilter(method) || IsDeferredCallbackApi(method))
+            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || IsSetFilter(method)
+                || IsDeferredCallbackApi(method) || Selector(call) is not null)
             {
                 return InputOrigins(source, state).Add(call.Operation);
             }
@@ -286,6 +289,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (ReferencedCollection(call) is { } referenced)
         {
             return InputEvidence(referenced, state) & QueryEvidence.Mapped;
+        }
+
+        if (Selector(call) is not null)
+        {
+            return state.Get(call.Operation);
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
@@ -470,6 +478,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
+
+    internal IArgumentOperation? Selector(InvocationTarget call) =>
+        call.Method.Name == "Select" && IsLinq(call.Method.ContainingType) ? call.Argument("selector") : null;
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 

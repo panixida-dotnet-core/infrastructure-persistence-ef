@@ -467,12 +467,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true)
     {
+        var function = LocalFunctionGraph(method);
+        return function is null ? null : AnalyzeFunction(function, method, call, state, bindArguments: bindArguments);
+    }
+
+    private ControlFlowGraph? LocalFunctionGraph(IMethodSymbol method)
+    {
         for (ControlFlowGraph? scope = graph; scope is not null; scope = scope.Parent)
         {
             if (scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
             {
-                var function = scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
-                return AnalyzeFunction(function, method, call, state, bindArguments: bindArguments);
+                return scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
             }
         }
 
@@ -556,6 +561,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.Selector(call) is { } selector && call.Source is { } selectedFrom)
+        {
+            var targets = evaluator.Origins(selector, state);
+            var evidence = targets.Count > 0 && targets.All(IsIdentityProjection)
+                ? evaluator.InputEvidence(selectedFrom, state) : QueryEvidence.None;
+            state.Assign(call.Operation, evidence, evaluator.InputOrigins(selectedFrom, state).Add(call.Operation));
+        }
+
         if (evaluator.TaskCompletionSource(call) is { } task)
         {
             CompleteTasks(task, state);
@@ -579,6 +592,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         ApplyCallbackEffects(call.Operation, state, count);
     }
+
+    private bool IsIdentityProjection(IOperation target) => target switch
+    {
+        IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
+            IdentitySelector.ReturnsElement(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol),
+        IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local
+            when LocalFunctionGraph(local.Method.OriginalDefinition) is { } function => IdentitySelector.ReturnsElement(function, local.Method.OriginalDefinition),
+        _ => false
+    };
 
     private void ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
     {
