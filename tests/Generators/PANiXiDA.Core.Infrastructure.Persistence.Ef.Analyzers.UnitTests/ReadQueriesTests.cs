@@ -977,6 +977,29 @@ public sealed class ReadQueriesTests
             """, "PANEF143");
     }
 
+    [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
+    [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PANEF143")]
+    [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("_ = await sequence.AllAsync(async (item, token) => { await Task.Yield(); query = candidate; return true; });", "PANEF143")]
+    [InlineData("Func<Func<int, bool>, System.Threading.CancellationToken, ValueTask<int>> count = sequence.CountAsync; _ = await count(item => { query = candidate; return true; }, default);", "PANEF143")]
+    [InlineData("var pending = sequence.CountAsync(item => { query = candidate; return true; }).AsTask(); _ = pending.Result;", "PANEF143")]
+    [InlineData("_ = await sequence.CountAsync(item => item == 0);", "")]
+    [InlineData("candidate = query; var pending = sequence.CountAsync(item => { query = candidate; return true; }); candidate = " + Project + "; _ = await pending;", "PANEF143")]
+    [InlineData("var pending = sequence.CountAsync(item => { query = candidate; return true; }).AsTask(); _ = await pending; query = " + Sorted + "; _ = await pending;", "")]
+    public async Task AsyncTerminalCallbacks(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var candidate = {{Project}};
+                var sequence = new[] { 0 }.ToAsyncEnumerable();
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
     [InlineData("_ = items.ToArray();", "PANEF143")]

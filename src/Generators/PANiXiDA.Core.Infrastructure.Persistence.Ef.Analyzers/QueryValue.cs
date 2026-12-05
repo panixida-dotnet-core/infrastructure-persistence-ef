@@ -540,7 +540,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
-        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
+        || IsAsyncLinq(type);
+
+    private bool IsAsyncLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
+
+    internal bool IsAsyncLinqTerminal(IMethodSymbol method) =>
+        IsAsyncLinq(method.ContainingType) && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
 
     internal IArgumentOperation? Selector(InvocationTarget call) =>
         call.Method.Name == "Select" && IsLinq(call.Method.ContainingType) ? call.Argument("selector") : null;
@@ -586,6 +591,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
             "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
             _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
+            _ when IsAsyncLinqTerminal(call.Method) => call.Source,
             _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
                 && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
             _ => null
@@ -641,8 +647,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
-        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"))
-            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.AsyncEnumerable")));
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {

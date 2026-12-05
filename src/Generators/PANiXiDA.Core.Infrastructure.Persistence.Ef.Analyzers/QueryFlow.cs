@@ -447,6 +447,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.ApplyConcurrentCompletions(completed);
         }
 
+        if (task is IInvocationOperation call && state.TakeAsyncCallbacks(task))
+        {
+            ApplyCallbackEffects(call, state, count: null);
+        }
+
         state.CompleteTask(task);
     }
 
@@ -667,7 +672,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyDeferredEffects(source, state);
         }
 
-        if (!evaluator.IsEagerCallbackApi(call.Method))
+        var asyncTerminal = evaluator.IsAsyncLinqTerminal(call.Method);
+        if (!asyncTerminal && !evaluator.IsEagerCallbackApi(call.Method))
         {
             return;
         }
@@ -678,7 +684,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        ApplyCallbackEffects(call.Operation, state, count);
+        if (ApplyCallbackEffects(call.Operation, state, count) && asyncTerminal)
+        {
+            state.RecordAsyncCallbacks(call.Operation);
+        }
     }
 
     private bool CountCanGrow(IArgumentOperation list, IOperation value, QueryState state)
@@ -710,13 +719,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => false
     };
 
-    private void ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
+    private bool ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
     {
         var targets = call.Arguments.Where(argument => argument.Parameter?.Type.TypeKind == TypeKind.Delegate)
             .SelectMany(argument => evaluator.CallableOrigins(argument, state)).ToArray();
         if (targets.Length == 0)
         {
-            return;
+            return false;
         }
 
         var possible = count > 0 ? Invoke(state) ?? state.Copy() : state.Copy();
@@ -736,6 +745,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         state.ReplaceWith(possible);
+        return true;
 
         QueryState? Invoke(QueryState input) => Merge(targets.Select(target =>
             AnalyzeDelegateTarget(target, call, input, bindArguments: false) ?? input));

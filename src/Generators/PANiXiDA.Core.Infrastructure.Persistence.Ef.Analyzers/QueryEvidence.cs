@@ -20,6 +20,7 @@ internal sealed class QueryState
     private readonly Dictionary<object, QueryValueState> _values;
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
     private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
+    private readonly HashSet<IOperation> _pendingAsyncCallbacks;
     private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
     private readonly HashSet<IOperation> _forwardedTasks;
     private ControlFlowGraph? _scope;
@@ -29,6 +30,7 @@ internal sealed class QueryState
         _values = [];
         _references = [];
         _pendingTasks = [];
+        _pendingAsyncCallbacks = [];
         _taskGroups = [];
         _forwardedTasks = [];
     }
@@ -38,6 +40,7 @@ internal sealed class QueryState
         _values = new Dictionary<object, QueryValueState>(state._values);
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
         _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
+        _pendingAsyncCallbacks = new HashSet<IOperation>(state._pendingAsyncCallbacks);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
         _forwardedTasks = new HashSet<IOperation>(state._forwardedTasks);
         _scope = state._scope;
@@ -122,6 +125,7 @@ internal sealed class QueryState
         _values.Clear();
         _references.Clear();
         _pendingTasks.Clear();
+        _pendingAsyncCallbacks.Clear();
         _taskGroups.Clear();
         _forwardedTasks.Clear();
         if (state is not null)
@@ -141,6 +145,7 @@ internal sealed class QueryState
                 _pendingTasks.Add(pair.Key, pair.Value);
             }
 
+            _pendingAsyncCallbacks.UnionWith(state._pendingAsyncCallbacks);
             foreach (var pair in state._taskGroups)
             {
                 _taskGroups.Add(pair.Key, pair.Value);
@@ -166,6 +171,7 @@ internal sealed class QueryState
         if (target is IOperation operation)
         {
             _pendingTasks.Remove(operation);
+            _pendingAsyncCallbacks.Remove(operation);
             _taskGroups.Remove(operation);
             _forwardedTasks.Remove(operation);
         }
@@ -200,6 +206,10 @@ internal sealed class QueryState
 
     internal void RecordTaskGroup(IOperation task, ImmutableArray<ImmutableHashSet<IOperation>> members) => _taskGroups[task] = members;
 
+    internal void RecordAsyncCallbacks(IOperation task) => _pendingAsyncCallbacks.Add(task);
+
+    internal bool TakeAsyncCallbacks(IOperation task) => _pendingAsyncCallbacks.Remove(task);
+
     internal void RecordForwardedTask(IOperation call) => _forwardedTasks.Add(call);
 
     internal bool ForwardsTask(IOperation call) => _forwardedTasks.Contains(call);
@@ -233,6 +243,7 @@ internal sealed class QueryState
                 _pendingTasks.Remove(task);
             }
 
+            _pendingAsyncCallbacks.IntersectWith(completion._pendingAsyncCallbacks);
             foreach (var group in _taskGroups.Keys.Where(group => !completion._taskGroups.ContainsKey(group)).ToArray())
             {
                 _taskGroups.Remove(group);
@@ -287,6 +298,7 @@ internal sealed class QueryState
             }
         }
 
+        _pendingAsyncCallbacks.UnionWith(other._pendingAsyncCallbacks);
         foreach (var group in _taskGroups.Keys.ToArray())
         {
             if (!other._taskGroups.TryGetValue(group, out var members) || !SameTaskGroup(_taskGroups[group], members))
@@ -314,6 +326,7 @@ internal sealed class QueryState
         && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value))
         && _pendingTasks.Count == other._pendingTasks.Count
         && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes))
+        && _pendingAsyncCallbacks.SetEquals(other._pendingAsyncCallbacks)
         && _taskGroups.Count == other._taskGroups.Count
         && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members))
         && _forwardedTasks.SetEquals(other._forwardedTasks);
