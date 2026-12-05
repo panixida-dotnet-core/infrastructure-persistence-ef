@@ -91,6 +91,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
             IInvocationOperation call when call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType)
                 && Source(call) is { } source => Origins(source, state).Add(call),
+            IInvocationOperation call when AdditionalInput(call) is { } other && Source(call) is { } source
+                => Origins(source, state).Union(Origins(other, state)),
             IInvocationOperation call when IsDeferredCallbackApi(call.TargetMethod) && Source(call) is { } source
                 => Origins(source, state).Add(call),
             IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
@@ -219,6 +221,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (name == "ApplySorting" && MatchesSorter(type, method))
         {
             return QueryEvidence.Sorted | Evaluate(Source(call), state);
+        }
+
+        if (AdditionalInput(call) is { } other)
+        {
+            return Evaluate(Source(call), state) & Evaluate(other, state) & QueryEvidence.Mapped;
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
@@ -452,6 +459,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
 
     private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
+        || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType,
+            module.Type("System.Runtime.InteropServices.CollectionsMarshal")))
         || (method.Name == "Slice" && IsStorageViewType(method.ContainingType));
 
     private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
@@ -478,6 +487,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static IOperation? Source(IInvocationOperation call) =>
         call.Instance ?? (IOperation?)call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0);
+
+    private IArgumentOperation? AdditionalInput(IInvocationOperation call)
+    {
+        var ordinal = call.Instance is null ? 1 : 0;
+        return call.TargetMethod.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.TargetMethod.ContainingType)
+            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal) : null;
+    }
 
     private bool IsCollectionIndexer(IPropertySymbol property)
     {

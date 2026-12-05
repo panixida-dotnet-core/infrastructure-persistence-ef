@@ -104,6 +104,25 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "LINQ combinations require projection from every input and their own ordering")]
+    [InlineData("HeroReadModel", Project + ".Concat(" + Project + ").First()", "")]
+    [InlineData("HeroReadModel", Project + ".Concat(new[] { new HeroReadModel() }).First()", "PANEF145")]
+    [InlineData("HeroReadModel[]", Sorted + ".Concat(" + Sorted + ").ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".Concat(" + Project + "), SortingParameters.None).ToArray()", "")]
+    [InlineData("HeroReadModel", Project + ".Union(" + Project + ").First()", "")]
+    [InlineData("HeroReadModel", Project + ".Append(" + Project + ".First()).First()", "")]
+    [InlineData("HeroReadModel", Project + ".Prepend(new HeroReadModel()).First()", "PANEF145")]
+    public async Task LinqCombination(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
+    [Fact(DisplayName = "Mutating either input invalidates a deferred concatenation's projection evidence")]
+    public async Task ConcatenationAliases()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var other = {Project}.ToList(); var all = {Project}.Concat(other); other.Add(new()); return all.First(); }}", "PANEF145");
+    }
+
     [Fact(DisplayName = "Adding an unprojected item to a hash set invalidates mapping")]
     public async Task HashSetMutation()
     {
@@ -307,6 +326,15 @@ public sealed class ReadQueriesTests
     public async Task SpanViews(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
+    }
+
+    [Theory(DisplayName = "CollectionsMarshal span writes invalidate the backing list")]
+    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("var view = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items).Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(new List<HeroReadModel> { new() })[0] = new HeroReadModel();", "")]
+    public async Task ListSpanViews(string statements, string expected)
+    {
+        await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); var alias = items; {statements} return alias; }}", expected);
     }
 
     [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
