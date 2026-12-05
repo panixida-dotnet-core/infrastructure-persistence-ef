@@ -18,18 +18,21 @@ internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
+    private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
     private ControlFlowGraph? _scope;
 
     internal QueryState()
     {
         _values = [];
         _references = [];
+        _pendingTasks = [];
     }
 
     private QueryState(QueryState state)
     {
         _values = new Dictionary<object, QueryValueState>(state._values);
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
+        _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
         _scope = state._scope;
     }
 
@@ -97,6 +100,7 @@ internal sealed class QueryState
     {
         _values.Clear();
         _references.Clear();
+        _pendingTasks.Clear();
         if (state is not null)
         {
             foreach (var pair in state._values)
@@ -107,6 +111,11 @@ internal sealed class QueryState
             foreach (var pair in state._references)
             {
                 _references.Add(pair.Key, pair.Value);
+            }
+
+            foreach (var pair in state._pendingTasks)
+            {
+                _pendingTasks.Add(pair.Key, pair.Value);
             }
         }
     }
@@ -122,6 +131,36 @@ internal sealed class QueryState
             var key = Key(target);
             _values.Remove(key);
             _references.Remove(key);
+        }
+
+        if (target is IOperation operation)
+        {
+            _pendingTasks.Remove(operation);
+        }
+    }
+
+    internal void RecordCompletion(IOperation task, QueryState started, QueryState completed)
+    {
+        var changes = started._values.Where(pair => !pair.Value.SameAs(completed.Read(pair.Key)))
+            .ToImmutableDictionary(pair => pair.Key, pair => new CompletionChange(Read(pair.Key), completed.Read(pair.Key)));
+        if (changes.Count > 0)
+        {
+            _pendingTasks[task] = changes;
+        }
+    }
+
+    internal void CompleteTask(IOperation task)
+    {
+        if (!_pendingTasks.TryGetValue(task, out var changes))
+        {
+            return;
+        }
+
+        _pendingTasks.Remove(task);
+        foreach (var pair in changes)
+        {
+            var current = Read(pair.Key);
+            _values[pair.Key] = current.SameAs(pair.Value.Pending) ? pair.Value.Completed : current.Merge(pair.Value.Completed);
         }
     }
 
@@ -148,13 +187,26 @@ internal sealed class QueryState
         {
             _references[pair.Key] = _references.TryGetValue(pair.Key, out var previous) ? previous.Union(pair.Value) : pair.Value;
         }
+
+        foreach (var task in _pendingTasks.Keys.ToArray())
+        {
+            if (!other._pendingTasks.TryGetValue(task, out var changes) || !SameChanges(_pendingTasks[task], changes))
+            {
+                _pendingTasks.Remove(task);
+            }
+        }
     }
 
     internal bool SameAs(QueryState other) => _values.Count == other._values.Count
-        && _values.All(pair => other._values.TryGetValue(pair.Key, out var value)
-            && value.Evidence == pair.Value.Evidence && value.Origins.SetEquals(pair.Value.Origins))
+        && _values.All(pair => other._values.TryGetValue(pair.Key, out var value) && value.SameAs(pair.Value))
         && _references.Count == other._references.Count
-        && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value));
+        && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value))
+        && _pendingTasks.Count == other._pendingTasks.Count
+        && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes));
+
+    private static bool SameChanges(ImmutableDictionary<object, CompletionChange> first, ImmutableDictionary<object, CompletionChange> second) =>
+        first == second || (first.Count == second.Count && first.All(pair => second.TryGetValue(pair.Key, out var change)
+            && change.Pending.SameAs(pair.Value.Pending) && change.Completed.SameAs(pair.Value.Completed)));
 
     private object Key(object storage) => storage is CaptureId capture ? (_scope, capture) : storage;
 
@@ -196,5 +248,13 @@ internal sealed class QueryState
         internal ImmutableHashSet<IOperation> Origins { get; } = origins;
 
         internal QueryValueState Merge(QueryValueState other) => new(Evidence & other.Evidence, Origins.Union(other.Origins));
+
+        internal bool SameAs(QueryValueState other) => Evidence == other.Evidence && Origins.SetEquals(other.Origins);
+    }
+
+    private readonly struct CompletionChange(QueryValueState pending, QueryValueState completed)
+    {
+        internal QueryValueState Pending { get; } = pending;
+        internal QueryValueState Completed { get; } = completed;
     }
 }

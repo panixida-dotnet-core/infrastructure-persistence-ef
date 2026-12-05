@@ -311,6 +311,20 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected, modelAsStruct: modelAsStruct);
     }
 
+    [Theory(DisplayName = "Element selectors validate implicit value-type defaults")]
+    [InlineData("HeroReadModel", "FirstOrDefault()", "PANEF145")]
+    [InlineData("HeroReadModel", "SingleOrDefault()", "PANEF145")]
+    [InlineData("HeroReadModel", "LastOrDefault()", "PANEF145")]
+    [InlineData("HeroReadModel", "ElementAtOrDefault(0)", "PANEF145")]
+    [InlineData("Task<HeroReadModel>", "FirstOrDefaultAsync()", "PANEF145")]
+    [InlineData("Task<HeroReadModel>", "LastOrDefaultAsync()", "PANEF145")]
+    [InlineData("HeroReadModel", "FirstOrDefault(" + Project + ".First())", "")]
+    [InlineData("HeroReadModel", "First()", "")]
+    public async Task StructFallback(string type, string selector, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {Project}.{selector};", expected, modelAsStruct: true);
+    }
+
     [Theory(DisplayName = "Nullable value-type read models still require mapping")]
     [InlineData("HeroReadModel?", "new HeroReadModel()", "PANEF145")]
     [InlineData("Task<HeroReadModel?>", "Task.FromResult<HeroReadModel?>(new HeroReadModel())", "PANEF145")]
@@ -707,6 +721,12 @@ public sealed class ReadQueriesTests
     [InlineData("Task", "_ = Reset().ConfigureAwait(false);", "PANEF143")]
     [InlineData("ValueTask", "await Reset().ConfigureAwait(false);", "")]
     [InlineData("ValueTask", "await Reset().AsTask().ConfigureAwait(false);", "")]
+    [InlineData("Task", "var pending = Reset(); await pending;", "")]
+    [InlineData("Task", "var pending = Reset(); var alias = pending; await alias.ConfigureAwait(false);", "")]
+    [InlineData("ValueTask", "var pending = Reset().AsTask(); await pending.ConfigureAwait(false);", "")]
+    [InlineData("Task", "var pending = Reset(); query = " + Project + "; await pending;", "PANEF143")]
+    [InlineData("Task", "var pending = Reset(); await pending; query = " + Project + "; await pending;", "PANEF143")]
+    [InlineData("Task", "var pending = Reset(); await (choice ? pending : Task.CompletedTask);", "PANEF143")]
     public async Task AsyncFunctionEffects(string returnType, string call, string expected)
     {
         await AnalyzeAsync($$"""

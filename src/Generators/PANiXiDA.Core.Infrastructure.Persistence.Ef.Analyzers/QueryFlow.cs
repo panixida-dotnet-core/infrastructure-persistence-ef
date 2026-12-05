@@ -309,6 +309,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
 
                 break;
+            case IAwaitOperation awaited:
+                CompleteTasks(awaited.Operation, state);
+                break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
                 break;
@@ -333,6 +336,24 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void CompleteTasks(IOperation operation, QueryState state)
+    {
+        var tasks = evaluator.AwaitableOrigins(operation, state).ToArray();
+        if (tasks.Length == 1)
+        {
+            state.CompleteTask(tasks[0]);
+        }
+        else if (tasks.Length > 1)
+        {
+            state.ReplaceWith(Merge(tasks.Select(task =>
+            {
+                var path = state.Copy();
+                path.CompleteTask(task);
+                return path;
+            })));
+        }
+    }
 
     private static object? Storage(IOperation? operation) => operation switch
     {
@@ -591,6 +612,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var possible = state.Copy();
                 possible.Intersect(completion ?? new QueryState());
+                if (completion is not null)
+                {
+                    possible.RecordCompletion(call, state, completion);
+                }
                 completion = possible;
             }
 

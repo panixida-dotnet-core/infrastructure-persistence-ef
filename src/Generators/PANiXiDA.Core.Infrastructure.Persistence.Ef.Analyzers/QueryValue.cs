@@ -87,6 +87,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
                 => Origins(creation.Arguments[0], state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
+            IInvocationOperation call when call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType)
+                && Source(call) is { } source => Origins(source, state).Add(call),
             IInvocationOperation call when IsDeferredCallbackApi(call.TargetMethod) && Source(call) is { } source
                 => Origins(source, state).Add(call),
             IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
@@ -220,7 +222,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
-            if (name == "DefaultIfEmpty" && fallback is null && method.TypeArguments.Length == 1
+            if ((name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
+                && fallback is null && method.TypeArguments.Length == 1
                 && method.TypeArguments[0] is { IsValueType: true } element
                 && element.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
             {
@@ -308,6 +311,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    internal IEnumerable<IOperation> AwaitableOrigins(IOperation operation, QueryState state) =>
+        Origins(operation, state).Where(origin => origin.Type is INamedTypeSymbol type && IsAwaitable(type));
 
     internal bool IsAwaited(IInvocationOperation call)
     {
