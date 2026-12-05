@@ -539,6 +539,40 @@ public sealed class ReadQueriesTests
             """, "PANEF143,PANEF145");
     }
 
+    [Theory(DisplayName = "Returned method-group invocations follow the bound mapper, sorter and sequence operators")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query).ToArray();", "PANEF143")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, bool, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query, false).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; _ = project(Query); return [new()];", "PANEF143,PANEF145")]
+    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(" + Project + ", SortingParameters.None).ToArray();", "")]
+    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(Array.Empty<HeroReadModel>().AsQueryable(), SortingParameters.None).ToArray();", "")]
+    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(new[] { new HeroReadModel() }.AsQueryable(), SortingParameters.None).ToArray();", "PANEF145")]
+    [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; return materialize(" + Sorted + ");", "")]
+    [InlineData("var query = " + Sorted + "; Func<HeroReadModel[]> materialize = query.ToArray; return materialize();", "")]
+    [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel, IEnumerable<HeroReadModel>> fallback = Enumerable.DefaultIfEmpty; return fallback(" + Sorted + ", new());", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<HeroReadModel[]> materialize = list.ToArray; list.Add(new()); return materialize();", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<HeroReadModel[]> materialize = list.ToArray; list = [new()]; return materialize();", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IReadOnlyList<HeroReadModel>> view = list.AsReadOnly; var alias = view(); list.Add(new()); return alias;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); var other = list.ToList(); Func<HeroReadModel[]> materialize = choice ? list.ToArray : other.ToArray; return materialize();", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); var other = new List<HeroReadModel> { new() }; Func<HeroReadModel[]> materialize = choice ? list.ToArray : other.ToArray; return materialize();", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, Func<HeroReadModel, bool>, IEnumerable<HeroReadModel>> filter = Enumerable.Where; var sequence = filter(list, item => { list.Add(new()); return true; }); _ = sequence.ToArray(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; _ = materialize(list.Where(item => { list.Add(new()); return true; })); return list;", "PANEF143,PANEF145")]
+    public async Task DelegateQueryResult(string statements, string expected)
+    {
+        await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ {statements} }}", expected);
+    }
+
+    [Fact(DisplayName = "A matching mapper method group can produce the scalar returned model")]
+    public async Task DelegateProjectionResult()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel Read(bool choice)
+            {
+                Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo;
+                return project(Query).First();
+            }
+            """, "");
+    }
+
     [Theory(DisplayName = "A collection mutation through a method group follows the bound receiver or argument")]
     [InlineData("Action<HeroReadModel> add = list.Add; add(new());", "PANEF143,PANEF145", false)]
     [InlineData("Action reverse = list.Reverse; reverse();", "PANEF143", false)]

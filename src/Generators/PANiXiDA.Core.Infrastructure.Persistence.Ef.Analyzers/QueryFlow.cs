@@ -283,8 +283,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
-            case IMethodReferenceOperation { Instance: { } target } reference when CollectionMutation(reference.Method) != QueryEvidence.None:
-                Assign(state, reference, target);
+            case IMethodReferenceOperation reference:
+                CaptureMethodReceiver(reference, state, exceptional, observed);
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
                 state.Forget(localCall);
@@ -297,12 +297,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
                 ForgetReferenceArguments(invocation.Arguments, state);
-                if (evaluator.EnumerationSource(invocation) is { } source)
-                {
-                    ApplyDeferredEffects(source, state);
-                }
-
-                ApplyCollectionCallbacks(invocation, state);
+                ApplyInvocationEffects(new QueryValue.InvocationTarget(invocation), state);
                 break;
             case IObjectCreationOperation creation:
                 ForgetReferenceArguments(creation.Arguments, state);
@@ -339,6 +334,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void CaptureMethodReceiver(IMethodReferenceOperation reference, QueryState state, QueryState? exceptional, QueryState? observed)
+    {
+        if (reference.Instance is { } receiver)
+        {
+            Assign(state, reference, receiver);
+        }
+        else if (reference.Method.IsExtensionMethod)
+        {
+            if (!functions.ReducedReceivers.TryGetValue(reference, out var bound))
+            {
+                bound = evaluator.ReducedMethodReceiver(reference, cancellationToken);
+                functions.ReducedReceivers.Add(reference, bound);
+            }
+
+            if (bound is not null)
+            {
+                ApplyEffects(bound, state, exceptional, observed);
+                Assign(state, reference, bound);
+            }
+        }
+    }
 
     private void StoreElement(IOperation element, IOperation collection, QueryState state) =>
         state.StoreElement(element, evaluator.Evaluate(element, state), evaluator.Origins(collection, state));
@@ -484,14 +501,35 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             ApplyArrayMutation(reference.Method, call, effects);
             ForgetReferenceArguments(call.Arguments, effects);
+            var invocation = BindMethodGroup(call, reference);
+            ApplyInvocationEffects(invocation, effects);
+            evaluator.StoreMethodGroupValue(invocation, effects);
+            if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.SetComparisonSource(invocation) is not null)
+            {
+                if (!functions.DeferredMethods.TryGetValue(call, out var references))
+                {
+                    references = [];
+                    functions.DeferredMethods.Add(call, references);
+                }
+
+                references.Add(reference);
+            }
         }
 
         return effects;
     }
 
-    private void ApplyCollectionCallbacks(IInvocationOperation call, QueryState state)
+    private QueryValue.InvocationTarget BindMethodGroup(IInvocationOperation call, IMethodReferenceOperation reference) =>
+        new(call, reference, functions.ReducedReceivers.TryGetValue(reference, out var receiver) && receiver is not null);
+
+    private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
-        if (!evaluator.IsEagerCallbackApi(call.TargetMethod))
+        if (evaluator.EnumerationSource(call) is { } source)
+        {
+            ApplyDeferredEffects(source, state);
+        }
+
+        if (!evaluator.IsEagerCallbackApi(call.Method))
         {
             return;
         }
@@ -502,7 +540,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        ApplyCallbackEffects(call, state, count);
+        ApplyCallbackEffects(call.Operation, state, count);
     }
 
     private void ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
@@ -645,7 +683,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyDeferredEffects(IOperation source, QueryState state)
     {
-        var pending = new Queue<IInvocationOperation>(evaluator.Origins(source, state).OfType<IInvocationOperation>());
+        var pending = new Queue<IInvocationOperation>(evaluator.InputOrigins(source, state).OfType<IInvocationOperation>());
         var visited = new HashSet<IInvocationOperation>();
         while (pending.Count > 0)
         {
@@ -655,6 +693,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 continue;
             }
 
+            Visit(new QueryValue.InvocationTarget(call));
+            if (functions.DeferredMethods.TryGetValue(call, out var references))
+            {
+                foreach (var reference in references)
+                {
+                    Visit(BindMethodGroup(call, reference));
+                }
+            }
+
+            ApplyIteratorEvidence(call, state, applyEffects: true);
+        }
+
+        void Visit(QueryValue.InvocationTarget call)
+        {
             if (evaluator.SetComparisonSource(call) is { } comparison)
             {
                 foreach (var input in evaluator.Origins(comparison, state).OfType<IInvocationOperation>())
@@ -663,12 +715,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            if (evaluator.IsDeferredCallbackApi(call.TargetMethod))
+            if (evaluator.IsDeferredCallbackApi(call.Method))
             {
-                ApplyCallbackEffects(call, state, count: null);
+                ApplyCallbackEffects(call.Operation, state, count: null);
             }
-
-            ApplyIteratorEvidence(call, state, applyEffects: true);
         }
     }
 
@@ -756,6 +806,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method)>> Iterators { get; } = [];
+        internal Dictionary<IInvocationOperation, HashSet<IMethodReferenceOperation>> DeferredMethods { get; } = [];
+        internal Dictionary<IMethodReferenceOperation, IOperation?> ReducedReceivers { get; } = [];
 
         internal void RegisterIterator(IInvocationOperation call, ControlFlowGraph body, IMethodSymbol method)
         {

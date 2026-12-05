@@ -197,7 +197,9 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            _values[storage] = Read(storage).Merge(other.Read(storage));
+            _values[storage] = storage is IMethodReferenceOperation
+                ? MergeMethodReceiver(storage, other)
+                : Read(storage).Merge(other.Read(storage));
         }
 
         foreach (var pair in other._references)
@@ -212,6 +214,16 @@ internal sealed class QueryState
                 _pendingTasks.Remove(task);
             }
         }
+    }
+
+    private QueryValueState MergeMethodReceiver(object storage, QueryState other)
+    {
+        if (!_values.TryGetValue(storage, out var receiver))
+        {
+            return other.Read(storage);
+        }
+
+        return other._values.TryGetValue(storage, out var alternative) ? receiver.Merge(alternative) : receiver;
     }
 
     internal bool SameAs(QueryState other) => _values.Count == other._values.Count

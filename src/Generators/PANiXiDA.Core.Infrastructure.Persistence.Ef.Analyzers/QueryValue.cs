@@ -90,13 +90,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Origins(creation.Arguments[0], state),
             IObjectCreationOperation creation when BackingArray(creation) is { } array => Origins(array, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
-            IInvocationOperation call when call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType)
-                && Source(call) is { } source => Origins(source, state).Add(call),
-            IInvocationOperation call when AdditionalInput(call) is { } other && Source(call) is { } source
-                => Origins(source, state).Union(Origins(other, state)),
-            IInvocationOperation call when (IsSetFilter(call.TargetMethod) || IsDeferredCallbackApi(call.TargetMethod)) && Source(call) is { } source
-                => Origins(source, state).Add(call),
-            IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
+            IInvocationOperation call => InvocationOrigins(new InvocationTarget(call), state),
             _ => ImmutableHashSet.Create(operation)
         };
     }
@@ -117,7 +111,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
-            IInvocationOperation call => Invocation(call, state),
+            IInvocationOperation call => Invocation(new InvocationTarget(call), state),
             IObjectCreationOperation creation => Creation(creation, state),
             IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
             IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
@@ -191,15 +185,54 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
 
-    private QueryEvidence Invocation(IInvocationOperation call, QueryState state)
+    internal void StoreMethodGroupValue(InvocationTarget call, QueryState state) =>
+        state.Assign(call.Operation, Invocation(call, state), InvocationOrigins(call, state));
+
+    internal IOperation? ReducedMethodReceiver(IMethodReferenceOperation reference, CancellationToken cancellationToken)
     {
-        var method = call.TargetMethod;
+        if (!reference.Method.IsExtensionMethod || reference.Syntax is not MemberAccessExpressionSyntax member)
+        {
+            return null;
+        }
+
+        var semantic = module.Compilation.GetSemanticModel(member.SyntaxTree);
+        return semantic.GetSymbolInfo(member, cancellationToken).Symbol is IMethodSymbol { ReducedFrom: not null }
+            ? semantic.GetOperation(member.Expression, cancellationToken) : null;
+    }
+
+    private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
+    {
+        var method = call.Method;
+        if (call.Source is { } source)
+        {
+            if (AdditionalInput(call) is { } other)
+            {
+                return InputOrigins(source, state).Union(Origins(other, state));
+            }
+
+            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || IsSetFilter(method) || IsDeferredCallbackApi(method))
+            {
+                return InputOrigins(source, state).Add(call.Operation);
+            }
+        }
+
+        return AliasedSource(call) is { } alias ? InputOrigins(alias, state) : ImmutableHashSet.Create<IOperation>(call.Operation);
+    }
+
+    internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
+        input is IMethodReferenceOperation reference ? state.GetOrigins(reference) : Origins(input, state);
+
+    private QueryEvidence InputEvidence(IOperation? input, QueryState state) =>
+        input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
+
+    private QueryEvidence Invocation(InvocationTarget call, QueryState state)
+    {
+        var method = call.Method;
         var type = method.ContainingType;
         var name = method.Name;
         if (PaginationSource(call) is { } pageQuery)
         {
-            var effective = call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } }
-                ? basePagination : pagination;
+            var effective = call.UsesBaseReceiver ? basePagination : pagination;
             return Evaluate(pageQuery, state) & effective;
         }
 
@@ -221,28 +254,28 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (name == "ApplySorting" && MatchesSorter(type, method))
         {
-            return QueryEvidence.Sorted | Evaluate(Source(call), state);
+            return QueryEvidence.Sorted | InputEvidence(call.Source, state);
         }
 
         if (AdditionalInput(call) is { } other)
         {
-            return Evaluate(Source(call), state) & Evaluate(other, state) & QueryEvidence.Mapped;
+            return InputEvidence(call.Source, state) & Evaluate(other, state) & QueryEvidence.Mapped;
         }
 
         if (IsSetFilter(method))
         {
-            return Evaluate(Source(call), state) & QueryEvidence.Mapped;
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
         {
-            var source = Evaluate(Source(call), state);
+            var source = InputEvidence(call.Source, state);
             if (IsElementOperator(method) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
             {
                 source &= QueryEvidence.Mapped;
             }
 
-            var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
+            var fallback = call.Argument("defaultValue");
             if ((name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
                 && fallback is null && method.TypeArguments.Length == 1
                 && method.TypeArguments[0] is { IsValueType: true } element
@@ -256,14 +289,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (ReadQueries.IsPage(type, module) && name == "Create")
         {
-            return Evaluate(call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items"), state);
+            return Evaluate(call.Argument("items"), state);
         }
 
         if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.Result)))
         {
             return name switch
             {
-                "Success" => Evaluate(Source(call), state),
+                "Success" => InputEvidence(call.Source, state),
                 "Failure" => QueryEvidence.Both,
                 _ => QueryEvidence.None
             };
@@ -279,18 +312,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return QueryEvidence.None;
     }
 
-    private IOperation? AliasedSource(IInvocationOperation call)
+    private IOperation? AliasedSource(InvocationTarget call)
     {
         if (PaginationSource(call) is { } pageQuery)
         {
             return pageQuery;
         }
 
-        var method = call.TargetMethod;
+        var method = call.Method;
         var owner = method.ContainingType;
         if (ReadQueries.IsPage(owner, module) && method.Name == "Create")
         {
-            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items");
+            return call.Argument("items");
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
@@ -300,7 +333,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
             || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
-            ? Source(call) : null;
+            ? call.Source : null;
     }
 
     private bool IsValueTask(ITypeSymbol? type) =>
@@ -379,28 +412,28 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     module.Type("Microsoft.EntityFrameworkCore.RelationalQueryableExtensions")));
     }
 
-    internal IOperation? EnumerationSource(IInvocationOperation call)
+    internal IOperation? EnumerationSource(InvocationTarget call)
     {
-        var owner = call.TargetMethod.ContainingType;
-        var name = call.TargetMethod.Name;
+        var owner = call.Method.ContainingType;
+        var name = call.Method.Name;
         if (name is "MoveNext" or "MoveNextAsync")
         {
-            return IsEnumerator(owner) ? call.Instance : null;
+            return IsEnumerator(owner) ? call.Receiver : null;
         }
 
         return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
             && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
-            ? Source(call) : null;
+            ? call.Source : null;
     }
 
-    internal static int? ForEachCount(IInvocationOperation call)
+    internal static int? ForEachCount(InvocationTarget call)
     {
-        if (call.TargetMethod.Name != "ForEach")
+        if (call.Method.Name != "ForEach")
         {
             return null;
         }
 
-        var source = Source(call);
+        var source = call.Source;
         if (source is IArgumentOperation argument)
         {
             source = argument.Value;
@@ -491,25 +524,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
 
-    private static IOperation? Source(IInvocationOperation call) =>
-        call.Instance ?? (IOperation?)call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0);
-
-    private IArgumentOperation? AdditionalInput(IInvocationOperation call)
+    private IArgumentOperation? AdditionalInput(InvocationTarget call)
     {
-        return call.TargetMethod.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.TargetMethod.ContainingType)
-            ? SecondInput(call) : null;
+        return call.Method.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.Method.ContainingType)
+            ? call.SecondInput : null;
     }
 
-    internal IArgumentOperation? SetComparisonSource(IInvocationOperation call) => IsSetFilter(call.TargetMethod) ? SecondInput(call) : null;
+    internal IArgumentOperation? SetComparisonSource(InvocationTarget call) => IsSetFilter(call.Method) ? call.SecondInput : null;
 
     private bool IsSetFilter(IMethodSymbol method) => method.Name is "Except" or "ExceptBy" or "Intersect" or "IntersectBy"
         && IsLinq(method.ContainingType);
-
-    private static IArgumentOperation? SecondInput(IInvocationOperation call)
-    {
-        var ordinal = call.Instance is null ? 1 : 0;
-        return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);
-    }
 
     private bool IsCollectionIndexer(IPropertySymbol property)
     {
@@ -547,11 +571,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }
 
-    private IOperation? PaginationSource(IInvocationOperation call)
-    {
-        return IsPaginationMethod(call.TargetMethod, repository)
-            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0) : null;
-    }
+    private IOperation? PaginationSource(InvocationTarget call) =>
+        IsPaginationMethod(call.Method, repository) ? call.Argument(0) : null;
 
     internal static bool IsPaginationMethod(IMethodSymbol method, INamedTypeSymbol? repository)
     {
@@ -620,5 +641,28 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return contracts.Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
             || contract.GetMembers(method.Name).Any(member => PersistenceSymbols.Equal(
                 type.FindImplementationForInterfaceMember(member), method))));
+    }
+
+    internal readonly struct InvocationTarget(IInvocationOperation operation, IMethodReferenceOperation? reference = null, bool reducedExtension = false)
+    {
+        internal IInvocationOperation Operation { get; } = operation;
+
+        internal IMethodSymbol Method => reference?.Method ?? Operation.TargetMethod;
+
+        internal IOperation? Receiver => reference is null ? Operation.Instance : reference.Instance is not null || reducedExtension ? reference : null;
+
+        internal IOperation? Source => Receiver ?? Argument(0);
+
+        internal IArgumentOperation? SecondInput => Argument(Receiver is null ? 1 : 0);
+
+        internal bool UsesBaseReceiver => (reference?.Syntax ?? Operation.Syntax) is
+            MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax }
+            or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } };
+
+        internal IArgumentOperation? Argument(int ordinal) =>
+            Operation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);
+
+        internal IArgumentOperation? Argument(string name) => Method.Parameters.FirstOrDefault(parameter => parameter.Name == name) is { } parameter
+            ? Argument(parameter.Ordinal - (reducedExtension ? 1 : 0)) : null;
     }
 }
