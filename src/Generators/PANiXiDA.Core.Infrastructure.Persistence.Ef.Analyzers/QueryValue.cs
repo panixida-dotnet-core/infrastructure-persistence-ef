@@ -257,7 +257,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
         }
 
-        if (ReturnsAggregateAccumulator(method))
+        if (IsSupportedAggregate(method))
         {
             var result = state.GetOrigins(call.Operation);
             return IsTaskExpression(call.Operation) ? result.Add(call.Operation) : result;
@@ -368,7 +368,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
 
-        if ((method.IsGenericMethod && RunsCallbackAsTask(method)) || ReturnsAggregateAccumulator(method))
+        if ((method.IsGenericMethod && RunsCallbackAsTask(method)) || IsSupportedAggregate(method))
         {
             return state.Get(call.Operation);
         }
@@ -759,8 +759,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal static int? EagerCallbackCount(InvocationTarget call)
     {
-        if (call.Method.Name is not ("ForEach" or "RemoveWhere")
-            && (!IsAggregate(call.Method) || call.Method.Parameters.Count(parameter => parameter.Type.TypeKind == TypeKind.Delegate) != 1))
+        if (call.Method.Name is not ("ForEach" or "RemoveWhere") && !IsAggregate(call.Method))
         {
             return null;
         }
@@ -792,15 +791,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
 
-    internal bool ReturnsAggregateAccumulator(IMethodSymbol method) => IsAggregate(method)
-        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
-        && method.Parameters.All(parameter => parameter.Name != "resultSelector");
+    internal bool IsSupportedAggregate(IMethodSymbol method) => IsAggregate(method)
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
     internal void StoreAggregateSeed(InvocationTarget call, QueryState state)
     {
         if (call.Argument("seed") is { } seed)
         {
-            state.Assign(call.Operation, Evaluate(seed, state) & QueryEvidence.Mapped, Origins(seed, state));
+            state.Assign(call.Operation, Evaluate(seed, state), Origins(seed, state));
         }
         else if (call.Source is { } source)
         {
@@ -834,6 +832,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [];
         }
 
+        if (callbackParameter.Name == "resultSelector" && IsSupportedAggregate(call.Method))
+        {
+            return [new CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation))];
+        }
+
         if (IsCollectionCallbackApi(call.Method) || IsEfAsyncAction(call.Method))
         {
             var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
@@ -857,7 +860,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var isAccumulator = parameter.Ordinal == 0 && IsAggregate(method) && callbackParameter.Name == "func";
             if (isAccumulator && call.Argument("seed") is { } seed)
             {
-                return new CallbackArgument(QueryEvidence.None, Origins(seed, state), Evaluate(seed, state) & QueryEvidence.Mapped);
+                return new CallbackArgument(QueryEvidence.None, Origins(seed, state), Evaluate(seed, state));
             }
 
             var matches = inputs.Where(input => input.Source is not null && (PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)

@@ -1293,6 +1293,22 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync(method, expected);
     }
 
+    [Theory(DisplayName = "Aggregate returns the result selector output after the accumulator callbacks")]
+    [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(0, (sum, item) => sum + item, total => " + Project + ".First());", "")]
+    [InlineData("public HeroReadModel Read() => new int[0].Aggregate(0, (sum, item) => sum + item, total => " + Project + ".First());", "")]
+    [InlineData("public HeroReadModel Read() => new int[0].Aggregate(" + Project + ".First(), (model, item) => new HeroReadModel(), model => model);", "")]
+    [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(new HeroReadModel(), (model, item) => " + Project + ".First(), model => model);", "")]
+    [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, model => new HeroReadModel());", "PANEF145")]
+    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel> project) => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, project);", "PANEF145")]
+    [InlineData("public HeroReadModel Read(bool choice) { var model = new HeroReadModel(); return new[] { 1 }.Aggregate(0, (sum, item) => { model = " + Project + ".First(); return sum; }, total => model); }", "")]
+    [InlineData("public HeroReadModel Read(bool choice) => new[] { 1 }.Aggregate(0, (sum, item) => sum + item, total => choice ? " + Project + ".First() : new HeroReadModel());", "PANEF145")]
+    [InlineData("public HeroReadModel[] Read() => new int[0].Aggregate(" + Sorted + ".ToArray(), (models, item) => new[] { new HeroReadModel() }, models => models);", "")]
+    [InlineData("public async Task<HeroReadModel> Read() => await new[] { 1 }.ToAsyncEnumerable().AggregateAsync(0, (sum, item) => sum + item, total => " + Project + ".First());", "")]
+    public async Task AggregateResultSelectors(string method, string expected)
+    {
+        await AnalyzeAsync(method, expected);
+    }
+
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
     [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PANEF143")]
     [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PANEF143")]

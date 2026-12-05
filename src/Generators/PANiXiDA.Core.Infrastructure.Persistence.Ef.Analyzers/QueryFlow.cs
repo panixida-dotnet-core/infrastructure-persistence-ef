@@ -982,27 +982,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var count = QueryValue.EagerCallbackCount(call);
-        var aggregates = evaluator.ReturnsAggregateAccumulator(call.Method);
-        if (aggregates)
+        if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
         {
-            evaluator.StoreAggregateSeed(call, state);
-        }
-
-        if (count is 0)
-        {
-            return;
-        }
-
-        if (ApplyCallbackEffects(call, state, count))
-        {
-            if (asyncTerminal)
-            {
-                state.RecordAsyncCallbacks(call.Operation);
-            }
-        }
-        else if (aggregates)
-        {
-            state.Assign(call.Operation, QueryEvidence.None, state.GetOrigins(call.Operation));
+            state.RecordAsyncCallbacks(call.Operation);
         }
     }
 
@@ -1037,12 +1019,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
     {
-        var aggregates = evaluator.ReturnsAggregateAccumulator(call.Method);
-        var targets = call.Operation.Arguments.Where(argument => call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate)
-            .SelectMany(argument =>
+        var aggregates = evaluator.IsSupportedAggregate(call.Method);
+        if (aggregates)
+        {
+            evaluator.StoreAggregateSeed(call, state);
+        }
+
+        var resultSelector = aggregates ? call.Argument("resultSelector") : null;
+        var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
+            && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
+        var returnsResult = call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method);
+        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates);
+        return resultSelector is null ? invoked : ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false);
+    }
+
+    private bool ApplyCallbacks(QueryValue.InvocationTarget call, QueryState state, IEnumerable<IArgumentOperation> callbacks,
+        int? count, bool returnsResult, bool aggregates)
+    {
+        var targets = callbacks.SelectMany(argument =>
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
-                    call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method), aggregates: aggregates);
+                    returnsResult, aggregates: aggregates);
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)
@@ -1051,7 +1048,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var possible = Invoke(state, initial: true) ?? state.Copy();
-        if (count is null or 0)
+        if (count is null)
         {
             possible.Intersect(state);
         }
