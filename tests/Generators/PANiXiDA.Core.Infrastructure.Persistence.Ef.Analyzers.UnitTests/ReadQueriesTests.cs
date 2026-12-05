@@ -429,6 +429,9 @@ public sealed class ReadQueriesTests
     [InlineData("items[0].SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("var element = items[0]; element.SortKey++;", "PANEF143")]
     [InlineData("var element = items.First(); element.SortKey += 1;", "PANEF143")]
+    [InlineData("var element = items.AsQueryable().First(); element.SortKey += 1;", "PANEF143")]
+    [InlineData("var element = items.AsQueryable().SingleOrDefault(); element!.SortKey++;", "PANEF143")]
+    [InlineData("var query = " + Sorted + "; var element = query.First(); element.SortKey++; items = query.ToArray();", "")]
     [InlineData("var alias = items.AsSpan(); alias[0].SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("var list = items.ToList(); list[0].SortKey = int.MaxValue; items = list.ToArray();", "PANEF143")]
     [InlineData("var list = items.ToList(); list.ForEach(item => item.SortKey = -item.SortKey); items = list.ToArray();", "PANEF143")]
@@ -996,6 +999,8 @@ public sealed class ReadQueriesTests
     [InlineData("ISet<int> set = new HashSet<int>(); set.UnionWith(sequence);", "PANEF143")]
     [InlineData("_ = new SortedSet<int>(sequence);", "PANEF143")]
     [InlineData("_ = new List<int>(sequence);", "PANEF143")]
+    [InlineData("_ = new Queue<int>(sequence);", "PANEF143")]
+    [InlineData("_ = new Stack<int>(sequence);", "PANEF143")]
     [InlineData("_ = sequence;", "")]
     [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Sorted + "; return true; }));", "")]
     public async Task DeferredCollectionInputs(string consume, string expected)
@@ -1009,6 +1014,17 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "An unknown delegate leaves unrelated returned values intact")]
+    [InlineData("Action notify", "var result = " + Project + ".First(); notify(); return result;", "", "")]
+    [InlineData("Action<List<HeroReadModel>> notify", "var result = " + Project + ".First(); notify(new()); return result;", "", "")]
+    [InlineData("Func<HeroReadModel> notify", "return notify();", "", "PANEF145")]
+    [InlineData("ReplaceModel notify", "var result = " + Project + ".First(); notify(ref result); return result;",
+        "internal delegate void ReplaceModel(ref HeroReadModel item);", "PANEF145")]
+    public async Task UnknownDelegateCalls(string parameter, string body, string extra, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read({parameter}) {{ {body} }}", expected, extra);
     }
 
     [Theory(DisplayName = "Set predicates can change the query before it is returned")]

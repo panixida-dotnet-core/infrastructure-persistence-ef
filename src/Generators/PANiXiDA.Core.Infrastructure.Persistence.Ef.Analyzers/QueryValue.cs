@@ -216,9 +216,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list ? QueryEvidence.Both : QueryEvidence.Mapped);
     }
 
-    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) => IsList(creation.Type) || IsSet(creation.Type)
-        ? creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter is { Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T }) : null;
+    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) =>
+        IsList(creation.Type) || IsSet(creation.Type)
+            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Queue`1"))
+            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Stack`1"))
+            ? creation.Arguments.FirstOrDefault(argument =>
+                argument.Parameter is { Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T }) : null;
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
@@ -475,7 +478,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
     private bool IsCollectionElementOperator(IMethodSymbol method) =>
-        (IsElementOperator(method) && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")))
+        (IsElementOperator(method) && IsLinq(method.ContainingType))
         || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method);
 
     internal bool IsSortingModel(ITypeSymbol? type) => PersistenceSymbols.Equal(type, sortModel ?? model);
@@ -487,22 +490,34 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state)
     {
-        return Origins(element, state).Select(origin => origin switch
+        return Origins(element, state).SelectMany(origin =>
         {
-            IArrayElementReferenceOperation array => array.ArrayReference,
-            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
-            IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
-                => indexer.Instance,
-            IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsSetLookup(call.TargetMethod)
-                => new InvocationTarget(call).Source,
-            IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
-            IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
-            IOperation source when IsCollectionType(source.Type) => source,
-            _ => null
-        }).OfType<IOperation>().SelectMany(collection => InputOrigins(collection, state)).ToImmutableHashSet();
+            var collection = origin switch
+            {
+                IArrayElementReferenceOperation array => array.ArrayReference,
+                IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
+                IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
+                    => indexer.Instance,
+                IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsSetLookup(call.TargetMethod)
+                    => new InvocationTarget(call).Source,
+                IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
+                IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
+                IOperation source when IsCollectionType(source.Type) => source,
+                _ => null
+            };
+            if (collection is null)
+            {
+                return [];
+            }
+
+            var sources = InputOrigins(collection, state);
+            return origin is IInvocationOperation invocation
+                && PersistenceSymbols.IsDefinition(invocation.TargetMethod.ContainingType, module.Type("System.Linq.Queryable"))
+                ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources;
+        }).ToImmutableHashSet();
     }
 
-    private bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
+    internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)

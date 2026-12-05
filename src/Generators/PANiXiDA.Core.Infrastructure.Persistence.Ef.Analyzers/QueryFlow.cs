@@ -686,8 +686,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var targets = evaluator.CallableOrigins(receiver, state);
-        var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? new QueryState());
-        state.ReplaceWith(Merge(effects));
+        var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? UnknownDelegateEffects(call, state));
+        state.ReplaceWith(Merge(effects) ?? UnknownDelegateEffects(call, state));
+    }
+
+    private QueryState UnknownDelegateEffects(IInvocationOperation call, QueryState state)
+    {
+        var result = state.Copy();
+        ForgetReferenceArguments(call.Arguments, result);
+        foreach (var argument in call.Arguments)
+        {
+            if (evaluator.IsCollectionType(argument.Value.Type))
+            {
+                Invalidate(result, argument, QueryEvidence.Both);
+            }
+            else if (argument.Value.Type?.IsReferenceType == true && evaluator.IsSortingModel(argument.Value.Type))
+            {
+                result.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(argument.Value, result));
+            }
+        }
+
+        return result;
     }
 
     private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments,
