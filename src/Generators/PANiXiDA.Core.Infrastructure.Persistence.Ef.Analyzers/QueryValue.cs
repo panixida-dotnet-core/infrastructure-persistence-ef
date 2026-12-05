@@ -272,6 +272,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IDictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2"));
 
+    private bool IsLookup(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.ILookup`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Lookup`2"));
+
     internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
 
     internal void StoreMethodGroupValue(InvocationTarget call, QueryState state) =>
@@ -398,7 +401,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(referenced, state) & QueryEvidence.Mapped;
         }
 
-        if (Selector(call) is not null || IsDictionaryMaterialization(method))
+        if (Selector(call) is not null || IsKeyedMaterialization(method))
         {
             return state.Get(call.Operation);
         }
@@ -477,6 +480,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
             || IsAwaiterAccess(method) || IsReinterpretedStorage(method)
             || IsIterationMember(method)
+            || (IsCollectionElementOperator(method) && PersistenceSymbols.IsDefinition(method.ReturnType, module.Type("System.Linq.IGrouping`2")))
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "WaitAsync"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
@@ -625,7 +629,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         var materializes = method.Name is "ToArray" or "ToArrayAsync" or "ToList" or "ToListAsync" or "ToHashSet" or "ToHashSetAsync"
             && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)));
-        return materializes || IsCollectionCopy(method) || (IsDictionaryMaterialization(method) && call.Argument("elementSelector") is null)
+        return materializes || IsCollectionCopy(method) || (IsKeyedMaterialization(method) && call.Argument("elementSelector") is null)
             ? call.Source : null;
     }
 
@@ -655,7 +659,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
-            || IsSet(type) || IsDictionary(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
+            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
     }
 
     private static bool IsArrayElementRead(IMethodSymbol method) =>
@@ -781,7 +785,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
 
     internal bool IsAsyncSequenceTerminal(IMethodSymbol method) =>
-        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method) || IsDictionaryMaterialization(method))
+        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method) || IsKeyedMaterialization(method))
         && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
 
     internal IArgumentOperation? Selector(InvocationTarget call) => call.Method.Name switch
@@ -794,11 +798,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsCollectionConversion(IMethodSymbol method) => method.Name == "ConvertAll"
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
-    internal bool IsDictionaryMaterialization(IMethodSymbol method) => method.Name switch
+    internal bool IsKeyedMaterialization(IMethodSymbol method) => method.Name switch
     {
-        "ToDictionary" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")),
+        "ToDictionary" or "ToLookup" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")),
         "ToDictionaryAsync" => IsAsyncLinq(method.ContainingType)
             || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions)),
+        "ToLookupAsync" => IsAsyncLinq(method.ContainingType),
         _ => false
     };
 
@@ -952,7 +957,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         var method = call.Method.OriginalDefinition;
         if (!PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) && !IsAsyncLinq(method.ContainingType)
-            && !IsDictionaryMaterialization(method))
+            && !IsKeyedMaterialization(method))
         {
             return [];
         }
@@ -1133,6 +1138,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (property.Name == "Value" && IsNullable(owner))
             || (property.Name == "Value" && PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.KeyValuePair`2")))
             || (property.Name == "Values" && IsDictionary(owner))
+            || (property.IsIndexer && IsLookup(owner))
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || IsTaskResult(property);

@@ -1093,8 +1093,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
             && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
-        var createsDictionary = evaluator.IsDictionaryMaterialization(call.Method);
-        var valueSelector = createsDictionary ? call.Argument("elementSelector") : null;
+        var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method);
+        var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
         var usesCallbackValues = convertsCollection || valueSelector is not null;
         var conversionSorting = QueryEvidence.None;
         if (convertsCollection)
@@ -1106,7 +1106,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             state.Assign(call.Operation, QueryEvidence.Mapped, []);
         }
-        else if (createsDictionary)
+        else if (createsKeyedCollection)
         {
             state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
         }

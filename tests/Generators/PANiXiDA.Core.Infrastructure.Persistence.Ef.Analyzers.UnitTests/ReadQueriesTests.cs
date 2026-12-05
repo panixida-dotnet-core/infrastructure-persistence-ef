@@ -679,6 +679,31 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Lookup groups preserve the materialized references of their elements")]
+    [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(keySelector: item => 0, elementSelector: item => item); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(item => 0, item => choice ? item : new HeroReadModel()); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(item => 0, item => new HeroReadModel()); lookup[0].First().SortKey++;", "")]
+    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0, item => item); lookup[0].First().SortKey++;", "PANEF143")]
+    public async Task LookupElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Retrieving a lookup element preserves its mapping evidence")]
+    [InlineData(Project + ".ToLookup(item => 0)[0].First()")]
+    [InlineData(Project + ".ToLookup(item => 0).First().First()")]
+    [InlineData("(await " + Project + ".AsAsyncEnumerable().ToLookupAsync(item => 0))[0].First()")]
+    public async Task LookupElementMapping(string expression)
+    {
+        var signature = expression.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel>" : "HeroReadModel";
+        await AnalyzeAsync($"public {signature} Read() => {expression};", "");
+    }
+
     [Theory(DisplayName = "Converters share returned references and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
