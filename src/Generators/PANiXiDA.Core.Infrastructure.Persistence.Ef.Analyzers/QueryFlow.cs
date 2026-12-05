@@ -244,6 +244,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
             IPropertyReferenceOperation { Arguments.Length: > 0 } property => property.Instance,
+            IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
             _ => null
         };
@@ -271,6 +272,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } instance } indexer when IsRefIndexer(indexer.Property):
                 StoreElement(indexer, instance, state);
                 break;
+            case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefIndexer(property):
+                StoreElement(indexer, indexer.Instance, state);
+                break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
                 state.BindStorage(storage, Storage(assignment.Value));
                 break;
@@ -280,7 +284,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
                 break;
-            case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
+            case ISimpleAssignmentOperation assignment when IndexerReceiver(assignment.Target) is { } collection:
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
             case IMethodReferenceOperation reference:
@@ -385,6 +389,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         IFlowCaptureReferenceOperation capture => capture.Id,
         IArrayElementReferenceOperation element => element,
         IPropertyReferenceOperation property when IsRefIndexer(property.Property) => property,
+        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefIndexer(property) => indexer,
         IInvocationOperation call when call.TargetMethod.ReturnsByRef || call.TargetMethod.ReturnsByRefReadonly => call,
         IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
         IConversionOperation { OperatorMethod: null } conversion => Storage(conversion.Operand),
@@ -392,6 +397,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     };
 
     private static bool IsRefIndexer(IPropertySymbol property) => property.IsIndexer && (property.ReturnsByRef || property.ReturnsByRefReadonly);
+
+    private static IOperation? IndexerReceiver(IOperation operation) => operation switch
+    {
+        IPropertyReferenceOperation { Property.IsIndexer: true } property => property.Instance,
+        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol { IsIndexer: true } } indexer => indexer.Instance,
+        _ => null
+    };
 
     private static object? WrittenArgument(IArgumentOperation argument) =>
         argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out ? Storage(argument.Value) : null;
@@ -438,7 +450,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 case { } when Storage(target) is { } storage:
                     state.ForgetStorage(storage);
                     break;
-                case IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection }:
+                case { } when IndexerReceiver(target) is { } collection:
                     Invalidate(state, collection, QueryEvidence.Both);
                     break;
             }

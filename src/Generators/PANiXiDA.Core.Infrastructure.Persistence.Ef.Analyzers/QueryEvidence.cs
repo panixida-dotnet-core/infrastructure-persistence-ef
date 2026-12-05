@@ -96,7 +96,7 @@ internal sealed class QueryState
             {
                 var before = Read(location);
                 var assigned = locations.Count == 1 ? value : before.Merge(value);
-                if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation)
+                if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation or IImplicitIndexerReferenceOperation)
                 {
                     InvalidateContents(before.Origins, QueryEvidence.Both);
                     assigned = new QueryValueState(assigned.Evidence & QueryEvidence.Mapped, before.Origins);

@@ -842,12 +842,33 @@ public sealed class ReadQueriesTests
     [InlineData("var items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("var items = " + Project + ".ToList(); return (HeroReadModel)((System.Collections.IList)items)[0]!;", "")]
     [InlineData("var items = " + Project + ".ToArray(); return items.AsSpan()[0];", "")]
+    [InlineData("var items = " + Project + ".ToArray(); return (HeroReadModel)items.GetValue(0)!;", "")]
+    [InlineData("var items = " + Project + ".ToList(); return items[^1];", "")]
     [InlineData("var items = " + Project + ".ToArray(); ref var first = ref items[0]; return first;", "")]
     [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
     [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PANEF145")]
     public async Task IndexedResults(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ {body} }}", expected);
+    }
+
+    [Theory(DisplayName = "Copied ranges preserve order and mapping independently of the source collection")]
+    [InlineData("var list = " + Sorted + ".ToList(); return list.GetRange(index: 0, count: 1);", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); var copy = list.GetRange(0, 1); list.Add(new()); return copy;", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); var copy = list.GetRange(0, 1); copy.Add(new()); return list;", "")]
+    [InlineData("var list = " + Project + ".ToList(); return list.GetRange(0, 1);", "PANEF143")]
+    [InlineData("var list = new List<HeroReadModel> { new() }; return list.GetRange(0, 1);", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); return list.Slice(0, 1);", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); var copy = list[1..]; list.Add(new()); return copy;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var copy = array[1..]; array.SetValue(new HeroReadModel(), 0); return copy;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); return System.Runtime.CompilerServices.RuntimeHelpers.GetSubArray(array, 1..);", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var copy = (HeroReadModel[])array.Clone(); array.SetValue(new HeroReadModel(), 0); return copy;", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); list[^1] = new(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var slice = array.AsSpan()[1..]; slice[0] = new(); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); ref var last = ref array.AsSpan()[^1]; last = new(); return array;", "PANEF143,PANEF145")]
+    public async Task CollectionCopiesAndSlices(string body, string expected)
+    {
+        await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {body} }}", expected);
     }
 
     [Theory(DisplayName = "Array and list searches preserve source evidence and account for their implicit defaults")]

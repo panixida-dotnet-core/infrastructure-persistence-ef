@@ -86,6 +86,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IDelegateCreationOperation creation => Origins(creation.Target, state),
             IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
                 => Origins(source, state),
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsStorageView(method)
+                => Origins(indexer.Instance, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
                 => Origins(creation.Arguments[0], state),
             IObjectCreationOperation creation when BackingArray(creation) is { } array => Origins(array, state),
@@ -113,9 +115,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
             IInvocationOperation call => Invocation(new InvocationTarget(call), state),
             IObjectCreationOperation creation => Creation(creation, state),
+            IArrayElementReferenceOperation element when element.Indices.Length == 1
+                && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range")) => Evaluate(element.ArrayReference, state),
             IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
             IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
                 => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
+                => Evaluate(indexer.Instance, state) & QueryEvidence.Mapped,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsListSlice(method) || IsStorageView(method)
+                => Evaluate(indexer.Instance, state),
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
             IArrayCreationOperation array => ArrayCreation(array, state),
@@ -271,7 +279,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             var source = InputEvidence(call.Source, state);
             var searchesForElement = name is "Find" or "FindLast" && IsCollectionSearch(method);
-            if (searchesForElement || IsElementOperator(method) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
+            if (searchesForElement || IsArrayElementRead(method) || IsElementOperator(method)
+                || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
             {
                 source &= QueryEvidence.Mapped;
             }
@@ -356,14 +365,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
-            || IsCollectionSearch(method)
+            || IsCollectionSearch(method) || IsArrayElementRead(method) || IsCollectionCopy(method)
             || ((s_sequenceOperators.Contains(name) || IsElementOperator(method))
-                && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
-            || (name == "ToArray" && (IsList(type) || IsArraySegment(type)));
+                && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)));
     }
 
     private bool IsCollectionSearch(IMethodSymbol method) => method.Name is "Find" or "FindLast" or "FindAll"
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
+
+    private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
+        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsArraySegment(method.ContainingType)))
+        || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
+        || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
+            module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));
+
+    private bool IsListSlice(IMethodSymbol method) => method.Name is "GetRange" or "Slice" && IsList(method.ContainingType);
+
+    private static bool IsArrayElementRead(IMethodSymbol method) =>
+        method is { Name: "GetValue", ContainingType.SpecialType: SpecialType.System_Array };
 
     private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
 
