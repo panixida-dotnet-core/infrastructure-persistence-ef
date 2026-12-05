@@ -351,6 +351,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
+            || IsAwaiterAccess(method)
             || IsIterationMember(method)
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
@@ -367,6 +368,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var type = method.ContainingType;
         var name = method.Name;
+        if (IsAwaiterAccess(method))
+        {
+            return true;
+        }
+
         if (IsAwaitable(type))
         {
             return name is "FromResult" or "ConfigureAwait" or "AsTask";
@@ -405,7 +411,39 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
 
     internal IEnumerable<IOperation> AwaitableOrigins(IOperation operation, QueryState state) =>
-        Origins(operation, state).Where(origin => origin.Type is INamedTypeSymbol type && IsAwaitable(type));
+        InputOrigins(operation, state).Where(origin => origin.Type is INamedTypeSymbol type && IsAwaitable(type));
+
+    internal bool IsTaskResult(IPropertySymbol property)
+    {
+        var owner = property.ContainingType;
+        return property.Name == "Result" && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task`1"))
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.ValueTask`1")));
+    }
+
+    internal IOperation? TaskCompletionSource(InvocationTarget call)
+    {
+        var method = call.Method;
+        return ((method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType))
+            || (method is { Name: "Wait", ReturnsVoid: true }
+                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))))
+            ? call.Receiver : null;
+    }
+
+    private bool IsAwaiterAccess(IMethodSymbol method) =>
+        (method.Name == "GetAwaiter" && (IsAwaitable(method.ContainingType) || IsConfiguredAwaitable(method.ContainingType)))
+        || (method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType));
+
+    private bool IsTaskAwaiter(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ValueTaskAwaiter"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ValueTaskAwaiter`1"))
+        || (type.Name is "ConfiguredTaskAwaiter" or "ConfiguredValueTaskAwaiter" && IsConfiguredAwaitable(type.ContainingType));
+
+    private bool IsConfiguredAwaitable(INamedTypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredTaskAwaitable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1"));
 
     internal bool IsAwaited(IInvocationOperation call)
     {
@@ -608,8 +646,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (property.Name == "Value" && owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
-            || (property.Name == "Result" && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task`1"))
-                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.ValueTask`1"))));
+            || IsTaskResult(property);
     }
 
     private bool IsIterationMember(ISymbol member)

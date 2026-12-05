@@ -316,6 +316,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IAwaitOperation awaited:
                 CompleteTasks(awaited.Operation, state);
                 break;
+            case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
+                CompleteTasks(task, state);
+                break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
                 break;
@@ -553,6 +556,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.TaskCompletionSource(call) is { } task)
+        {
+            CompleteTasks(task, state);
+        }
+
         if (evaluator.EnumerationSource(call) is { } source)
         {
             ApplyDeferredEffects(source, state);

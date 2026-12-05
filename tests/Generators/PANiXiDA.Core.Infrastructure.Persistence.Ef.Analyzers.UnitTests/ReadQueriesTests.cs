@@ -980,6 +980,35 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Synchronous task consumption applies completed effects")]
+    [InlineData("Task", "_ = Sort().Result;", "")]
+    [InlineData("Task", "var pending = Sort(); var alias = pending; _ = alias.Result;", "")]
+    [InlineData("ValueTask", "_ = Sort().Result;", "")]
+    [InlineData("Task", "_ = Sort().GetAwaiter().GetResult();", "")]
+    [InlineData("ValueTask", "_ = Sort().ConfigureAwait(false).GetAwaiter().GetResult();", "")]
+    [InlineData("Task", "Sort().Wait();", "")]
+    [InlineData("Task", "Sort().Wait(default(System.Threading.CancellationToken));", "")]
+    [InlineData("Task", "_ = Sort().Wait(0);", "PANEF143")]
+    [InlineData("Task", "_ = Sort(); _ = Task.FromResult(true).Result;", "PANEF143")]
+    public async Task SynchronousTaskCompletion(string taskType, string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Project}};
+                async {{taskType}}<bool> Sort()
+                {
+                    await Task.Yield();
+                    query = {{Sorted}};
+                    return true;
+                }
+
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "EF query tags preserve proof for projection and ordering")]
     [InlineData(Sorted + ".TagWith(\"Read heroes\").ToArray()", "")]
     [InlineData(Sorted + ".TagWithCallSite().ToArray()", "")]
