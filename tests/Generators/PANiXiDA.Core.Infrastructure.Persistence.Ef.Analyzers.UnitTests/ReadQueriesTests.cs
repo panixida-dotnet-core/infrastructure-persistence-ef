@@ -1038,6 +1038,29 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "LINQ callbacks receive mapping only from their bound sequence elements")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Any(item => { result = item; return true; });", "")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Where(item => { result = item; return true; }).ToArray();", "")]
+    [InlineData("_ = await " + Project + ".AsEnumerable().ToAsyncEnumerable().AnyAsync(item => { result = item; return true; });", "")]
+    [InlineData("Func<Func<HeroReadModel, bool>, System.Threading.CancellationToken, ValueTask<bool>> any = " + Project + ".AsEnumerable().ToAsyncEnumerable().AnyAsync; _ = await any(item => { result = item; return true; }, default);", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.Any(item => { result = item; return true; });", "PANEF145")]
+    [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = inner; return inner; }).ToArray();", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = outer; return inner; }).ToArray();", "PANEF145")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = accumulator; return item; });", "PANEF145")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = item; return item; });", "")]
+    public async Task LinqCallbackElements(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel?> Read(bool choice)
+            {
+                await Task.Yield();
+                HeroReadModel? result = null;
+                {{consume}}
+                return result;
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
     [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PANEF143")]
     [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PANEF143")]

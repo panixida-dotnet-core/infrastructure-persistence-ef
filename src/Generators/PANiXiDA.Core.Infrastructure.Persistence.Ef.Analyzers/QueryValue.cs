@@ -655,8 +655,34 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType));
 
-    internal IOperation? CollectionCallbackSource(InvocationTarget call) =>
-        call.Method.Name != "Sort" && IsCollectionCallbackApi(call.Method) ? call.Source : null;
+    internal ImmutableArray<QueryEvidence> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
+    {
+        if (call.Parameter(argument)?.OriginalDefinition.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } signature })
+        {
+            return [];
+        }
+
+        if (IsCollectionCallbackApi(call.Method))
+        {
+            var element = InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+            return [.. signature.Parameters.Select(_ => element)];
+        }
+
+        var method = call.Method.OriginalDefinition;
+        if (!PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) && !IsAsyncLinq(method.ContainingType))
+        {
+            return [];
+        }
+
+        var inputs = method.Parameters.Where(parameter => IsLinqSequence(parameter.Type))
+            .Select(parameter => (Type: (INamedTypeSymbol)parameter.Type, Evidence: InputEvidence(
+                parameter.Ordinal == 0 ? call.Source : call.Argument(parameter.Name), state) & QueryEvidence.Mapped)).ToArray();
+        return [.. signature.Parameters.Select(parameter => parameter.Ordinal == 0 && method.Name is "Aggregate" or "AggregateAsync"
+            ? QueryEvidence.None
+            : inputs.Where(input => PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
+                || PersistenceSymbols.Equal(input.Type, parameter.Type))
+                .Select(input => input.Evidence).DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right))];
+    }
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
