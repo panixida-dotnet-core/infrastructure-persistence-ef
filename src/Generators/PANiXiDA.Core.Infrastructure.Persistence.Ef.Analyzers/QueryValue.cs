@@ -464,7 +464,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsWritableSpan(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Span`1"));
 
-    private bool IsMemory(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Memory`1"))
+    internal bool IsWritableView(ITypeSymbol? type) => IsWritableSpan(type) || IsWritableMemory(type);
+
+    private bool IsWritableMemory(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Memory`1"));
+
+    private bool IsMemory(ITypeSymbol? type) => IsWritableMemory(type)
         || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlyMemory`1"));
 
     private bool IsMemoryExtension(IMethodSymbol method) =>
@@ -536,7 +540,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool CopiesToCollection(IMethodSymbol method)
     {
         var type = method.ContainingType;
-        if (method.Name is "CopyTo" or "TryCopyTo" && IsSpan(type))
+        if (method.Name is "CopyTo" or "TryCopyTo" && IsStorageViewType(type))
         {
             return true;
         }

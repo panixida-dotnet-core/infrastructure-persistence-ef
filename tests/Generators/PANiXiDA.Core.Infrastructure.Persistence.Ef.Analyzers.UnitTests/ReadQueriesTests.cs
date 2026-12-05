@@ -299,6 +299,9 @@ public sealed class ReadQueriesTests
     [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PANEF143,PANEF145")]
     [InlineData("new HeroReadModel[] { new() }.AsSpan().CopyTo(items);", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[items.Length].AsMemory().CopyTo(items.AsMemory());", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> source = new HeroReadModel[items.Length]; _ = source.TryCopyTo(items.AsMemory());", "PANEF143,PANEF145")]
+    [InlineData("items.AsMemory().CopyTo(new HeroReadModel[items.Length]);", "")]
     [InlineData("items.AsSpan().Reverse();", "PANEF143")]
     [InlineData("new HeroReadModel[1].AsSpan()[0] = new HeroReadModel();", "")]
     public async Task SpanViews(string statements, string expected)

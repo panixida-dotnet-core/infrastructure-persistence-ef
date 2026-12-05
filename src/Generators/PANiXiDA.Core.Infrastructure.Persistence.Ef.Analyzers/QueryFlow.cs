@@ -721,7 +721,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var invalidated = method.Name switch
             {
                 "CopyTo" or "TryCopyTo" when copies && (parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array }
-                    || evaluator.IsWritableSpan(parameter?.Type)) => QueryEvidence.Both,
+                    || evaluator.IsWritableView(parameter?.Type)) => QueryEvidence.Both,
                 "Reverse" or "Sort" when changesSpanOrder && evaluator.IsWritableSpan(parameter?.Type) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,
                 "Fill" or "Clear" when parameter?.Name == "array" => QueryEvidence.Both,
