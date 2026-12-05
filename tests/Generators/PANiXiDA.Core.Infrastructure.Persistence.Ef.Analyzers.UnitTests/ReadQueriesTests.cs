@@ -1427,6 +1427,27 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Task aggregate APIs execute deferred callbacks while enumerating their tasks")]
+    [InlineData("await Task.WhenAll(tasks);", "PANEF143")]
+    [InlineData("_ = Task.WhenAll(tasks);", "PANEF143")]
+    [InlineData("_ = await Task.WhenAny(tasks);", "PANEF143")]
+    [InlineData("Task.WaitAll(tasks, default(System.Threading.CancellationToken));", "PANEF143")]
+    [InlineData("Func<IEnumerable<Task>, Task> all = Task.WhenAll; await all(tasks);", "PANEF143")]
+    [InlineData("_ = tasks;", "")]
+    public async Task EnumerableTaskGroups(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                await Task.Yield();
+                var query = {{Sorted}};
+                var tasks = new[] { 0 }.Select(item => { query = {{Project}}; return Task.CompletedTask; });
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Forwarding a task preserves its actual completion effects")]
     [InlineData("Task Forward() => Sort(); await Forward();", "")]
     [InlineData("Task Forward() => Sort(); await Forward().ConfigureAwait(false);", "")]

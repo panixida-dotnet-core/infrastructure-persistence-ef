@@ -651,6 +651,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
             "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
+            "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
+                && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                => call.Argument(0),
             _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
             _ when IsAsyncLinqTerminal(call.Method) => call.Source,
             _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
