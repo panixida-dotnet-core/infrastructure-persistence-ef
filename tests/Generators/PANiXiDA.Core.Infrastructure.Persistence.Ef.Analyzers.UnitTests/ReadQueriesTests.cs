@@ -1458,6 +1458,17 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Generic task aggregates preserve mapping for their result elements")]
+    [InlineData("HeroReadModel", "var items = await Task.WhenAll(Task.FromResult(" + Project + ".First())); return items[0];", "")]
+    [InlineData("HeroReadModel", "var tasks = new[] { Task.FromResult(" + Project + ".First()) }; var items = await Task.WhenAll(tasks).ConfigureAwait(false); return items[0];", "")]
+    [InlineData("HeroReadModel", "var pending = new ValueTask<HeroReadModel>(" + Project + ".First()).AsTask(); var items = await Task.WhenAll(pending); return items[0];", "")]
+    [InlineData("HeroReadModel", "var items = await Task.WhenAll(Task.FromResult(" + Project + ".First()), Task.FromResult(new HeroReadModel())); return items[1];", "PANEF145")]
+    [InlineData("HeroReadModel[]", "return await Task.WhenAll(Task.FromResult(" + Sorted + ".First()));", "PANEF143")]
+    public async Task TaskGroupResults(string result, string body, string expected)
+    {
+        await AnalyzeAsync($"public async Task<{result}> Read(bool choice) {{ {body} }}", expected);
+    }
+
     [Theory(DisplayName = "Forwarding a task preserves its actual completion effects")]
     [InlineData("Task Forward() => Sort(); await Forward();", "")]
     [InlineData("Task Forward() => Sort(); await Forward().ConfigureAwait(false);", "")]

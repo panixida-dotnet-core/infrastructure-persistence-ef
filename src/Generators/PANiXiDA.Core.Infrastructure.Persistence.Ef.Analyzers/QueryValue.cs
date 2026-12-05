@@ -339,6 +339,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return state.Get(call.Operation);
         }
 
+        if (method.IsGenericMethod && IsWhenAll(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = InputEvidence(call.Source, state);
