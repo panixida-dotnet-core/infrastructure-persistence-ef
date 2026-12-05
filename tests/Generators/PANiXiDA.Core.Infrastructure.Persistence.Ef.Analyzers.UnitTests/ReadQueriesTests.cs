@@ -421,6 +421,10 @@ public sealed class ReadQueriesTests
     [InlineData("var element = items.First(); element.SortKey += 1;", "PANEF143")]
     [InlineData("var alias = items.AsSpan(); alias[0].SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("var list = items.ToList(); list[0].SortKey = int.MaxValue; items = list.ToArray();", "PANEF143")]
+    [InlineData("var list = items.ToList(); list.ForEach(item => item.SortKey = -item.SortKey); items = list.ToArray();", "PANEF143")]
+    [InlineData("Array.ForEach(items, item => { var alias = item; alias.SortKey++; });", "PANEF143")]
+    [InlineData("_ = items.Any(item => { item.SortKey++; return true; });", "PANEF143")]
+    [InlineData("var list = items.ToList(); list.ForEach(item => { var copy = item with { SortKey = 0 }; copy.SortKey++; }); items = list.ToArray();", "")]
     [InlineData("var element = items[0] with { SortKey = 0 }; element.SortKey++;", "")]
     [InlineData("new HeroReadModel().SortKey = int.MaxValue;", "")]
     public async Task ElementMemberWrites(string statements, string expected)
@@ -433,6 +437,16 @@ public sealed class ReadQueriesTests
     public async Task CapturedElementMapping()
     {
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var items = {Sorted}.ToArray(); var element = items[0]; items[0] = new(); return element; }}", "");
+    }
+
+    [Theory(DisplayName = "Set lookups return the stored projection")]
+    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out var found) ? found : null;", "")]
+    [InlineData("var set = new SortedSet<HeroReadModel>(" + Project + "); return set.TryGetValue(actualValue: out var found, equalValue: candidate) ? found : null;", "")]
+    [InlineData("var set = " + Project + ".ToHashSet(); set.Add(new()); return set.TryGetValue(candidate, out var found) ? found : null;", "PANEF145")]
+    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out _) ? candidate : null;", "PANEF145")]
+    public async Task SetLookupElements(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read(HeroReadModel candidate) {{ {body} }}", expected);
     }
 
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
@@ -1420,6 +1434,26 @@ public sealed class ReadQueriesTests
                     query = {{Sorted}};
                 }
 
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Task.Run observes delegate effects when it completes")]
+    [InlineData("await Task.Run(() => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("var task = Task.Run(async () => { await Task.Yield(); query = " + Project + "; }); await task.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("void Update() { query = " + Project + "; } Action action = Update; Task.Run(action).Wait();", "PANEF143")]
+    [InlineData("query = " + Project + "; await Task.Run(() => { query = " + Sorted + "; });", "")]
+    [InlineData("query = " + Project + "; var task = Task.Run(async () => { await Task.Yield(); query = " + Sorted + "; }); await task;", "")]
+    [InlineData("query = " + Project + "; _ = Task.Run(async () => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("var task = Task.Run(() => { query = " + Project + "; }); await task; query = " + Sorted + "; await task;", "")]
+    public async Task ScheduledCallbacks(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
                 {{consume}}
                 return query.ToArray();
             }

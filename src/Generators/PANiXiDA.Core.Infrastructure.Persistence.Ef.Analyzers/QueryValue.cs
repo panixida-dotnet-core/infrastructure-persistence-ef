@@ -465,10 +465,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
             IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
                 => indexer.Instance,
-            IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) => new InvocationTarget(call).Source,
+            IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsSetLookup(call.TargetMethod)
+                => new InvocationTarget(call).Source,
+            IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
+            IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
+            IOperation source when IsCollectionType(source.Type) => source,
             _ => null
-        }).OfType<IOperation>().SelectMany(collection => Origins(collection, state)).ToImmutableHashSet();
+        }).OfType<IOperation>().SelectMany(collection => InputOrigins(collection, state)).ToImmutableHashSet();
     }
+
+    private bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol
+        || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
         || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)))
@@ -497,6 +504,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
 
     internal bool IsWaitAll(IMethodSymbol method) => method is { Name: "WaitAll", IsStatic: true, ReturnsVoid: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+
+    internal bool RunsCallbackAsTask(IMethodSymbol method) => method is { Name: "Run", IsStatic: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
 
     internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
@@ -677,7 +687,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType));
 
-    internal ImmutableArray<QueryEvidence> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
+    internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
         if (call.Parameter(argument)?.OriginalDefinition.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } signature })
         {
@@ -686,7 +696,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (IsCollectionCallbackApi(call.Method))
         {
-            var element = InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+            var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
+                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
             return [.. signature.Parameters.Select(_ => element)];
         }
 
@@ -697,13 +708,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var inputs = method.Parameters.Where(parameter => IsLinqSequence(parameter.Type))
-            .Select(parameter => (Type: (INamedTypeSymbol)parameter.Type, Evidence: InputEvidence(
-                parameter.Ordinal == 0 ? call.Source : call.Argument(parameter.Name), state) & QueryEvidence.Mapped)).ToArray();
-        return [.. signature.Parameters.Select(parameter => parameter.Ordinal == 0 && method.Name is "Aggregate" or "AggregateAsync"
-            ? QueryEvidence.None
-            : inputs.Where(input => PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
-                || PersistenceSymbols.Equal(input.Type, parameter.Type))
-                .Select(input => input.Evidence).DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right))];
+            .Select(parameter => (Type: (INamedTypeSymbol)parameter.Type, Source: parameter.Ordinal == 0 ? call.Source : call.Argument(parameter.Name)))
+            .ToArray();
+        return [.. signature.Parameters.Select(Bind)];
+
+        CallbackArgument Bind(IParameterSymbol parameter)
+        {
+            if (parameter.Ordinal == 0 && method.Name is "Aggregate" or "AggregateAsync")
+            {
+                return new CallbackArgument(QueryEvidence.None, []);
+            }
+
+            var matches = inputs.Where(input => input.Source is not null && (PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
+                || PersistenceSymbols.Equal(input.Type, parameter.Type))).ToArray();
+            var evidence = matches.Select(input => InputEvidence(input.Source, state) & QueryEvidence.Mapped)
+                .DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right);
+            var origins = matches.SelectMany(input => PersistenceSymbols.Equal(input.Type, parameter.Type)
+                ? InputOrigins(input.Source!, state) : ImmutableHashSet.Create(input.Source!)).ToImmutableHashSet();
+            return new CallbackArgument(evidence, origins);
+        }
     }
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) =>
@@ -712,6 +735,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
+
+    internal bool IsSetLookup(IMethodSymbol method) =>
+        method is { Name: "TryGetValue", IsStatic: false, Parameters.Length: 2 }
+        && IsSet(method.ContainingType) && method.Parameters[1].RefKind == RefKind.Out && !HasUnmappedDefault(method.Parameters[1].Type);
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {
@@ -946,6 +973,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return contracts.Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
             || contract.GetMembers(method.Name).Any(member => PersistenceSymbols.Equal(
                 type.FindImplementationForInterfaceMember(member), method))));
+    }
+
+    internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    {
+        internal QueryEvidence Evidence { get; } = evidence;
+        internal ImmutableHashSet<IOperation> Origins { get; } = origins;
     }
 
     internal readonly struct InvocationTarget(IInvocationOperation operation, IMethodReferenceOperation? reference = null, bool reducedExtension = false)

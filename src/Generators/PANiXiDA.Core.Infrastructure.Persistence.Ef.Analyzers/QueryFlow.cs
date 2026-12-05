@@ -477,16 +477,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (task is IInvocationOperation call && state.TakeAsyncCallbacks(task))
         {
             var invocation = new QueryValue.InvocationTarget(call);
-            if (evaluator.IsAsyncLinqTerminal(invocation.Method))
+            if (evaluator.RunsCallbackAsTask(invocation.Method))
+            {
+                ApplyCallbackEffects(invocation, state, count: 1);
+            }
+            else if (evaluator.IsAsyncLinqTerminal(invocation.Method))
             {
                 ApplyCallbackEffects(invocation, state, count: null);
             }
             else if (functions.DeferredMethods.TryGetValue(call, out var methods))
             {
-                var paths = methods.Where(reference => evaluator.IsAsyncLinqTerminal(reference.Method)).Select(reference =>
+                var paths = methods.Where(reference => evaluator.IsAsyncLinqTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method))
+                    .Select(reference =>
                 {
                     var path = state.Copy();
-                    ApplyCallbackEffects(BindMethodGroup(call, reference), path, count: null);
+                    ApplyCallbackEffects(BindMethodGroup(call, reference), path, count: evaluator.RunsCallbackAsTask(reference.Method) ? 1 : null);
                     return path;
                 });
                 state.ReplaceWith(Merge(paths));
@@ -680,7 +685,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.HasDeferredSecondarySources(reference.Method)
-                || evaluator.IsAsyncLinqTerminal(reference.Method))
+                || evaluator.IsAsyncLinqTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method))
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
                 {
@@ -715,6 +720,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
         {
             state.AssignStorage(output, evaluator.Evaluate(memory, state), evaluator.Origins(memory, state));
+        }
+
+        if (evaluator.IsSetLookup(call.Method) && call.Argument("actualValue") is { } actual && WrittenArgument(actual) is { } element)
+        {
+            state.AssignStorage(element, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create<IOperation>(call.Operation));
         }
 
         if (evaluator.SetsListCount(call.Method) && call.Argument(0) is { } list && call.Argument(1) is { } requestedCount
@@ -753,6 +763,18 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var source in evaluator.EnumerationSources(call))
         {
             ApplyDeferredEffects(source, state);
+        }
+
+        if (evaluator.RunsCallbackAsTask(call.Method))
+        {
+            var started = state.Copy();
+            if (ApplyCallbackEffects(call, state, count: 1))
+            {
+                state.Intersect(started);
+                state.RecordAsyncCallbacks(call.Operation);
+            }
+
+            return;
         }
 
         var asyncTerminal = evaluator.IsAsyncLinqTerminal(call.Method);
@@ -880,9 +902,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 foreach (var parameter in method.Parameters)
                 {
                     entry.UnbindStorage(parameter);
-                    var evidence = !callback.Arguments.IsDefault && parameter.Ordinal < callback.Arguments.Length
-                        ? callback.Arguments[parameter.Ordinal] : QueryEvidence.None;
-                    entry.Assign(parameter, evidence, []);
+                    if (!callback.Arguments.IsDefault && parameter.Ordinal < callback.Arguments.Length)
+                    {
+                        var argument = callback.Arguments[parameter.Ordinal];
+                        entry.Assign(parameter, argument.Evidence, argument.Origins);
+                    }
+                    else
+                    {
+                        entry.Assign(parameter, QueryEvidence.None, []);
+                    }
                 }
             }
 
@@ -1087,9 +1115,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private readonly struct Callback(ImmutableArray<QueryEvidence> arguments, bool enumeratesResult)
+    private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult)
     {
-        internal ImmutableArray<QueryEvidence> Arguments { get; } = arguments;
+        internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
     }
 
