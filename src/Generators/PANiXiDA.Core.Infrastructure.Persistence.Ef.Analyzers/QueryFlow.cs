@@ -12,12 +12,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 {
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
     {
-        return new QueryFlow(graph, evaluator, cancellationToken, new Functions()).AnalyzeRegion(graph.Root, initial ?? new QueryState()).Returns
+        return new QueryFlow(graph, evaluator, cancellationToken, new Functions())
+            .AnalyzeRegion(graph.Root, initial ?? new QueryState(), validateReturnedIterators: true).Returns
             ?? QueryEvidence.Both;
     }
 
     private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins) AnalyzeRegion(
-        ControlFlowRegion region, QueryState entry, QueryState? observed = null)
+        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedIterators = false)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -100,6 +101,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (CompleteCleanup(branch.FinallyRegions, output, observed) is not { } completedOutput)
             {
                 return;
+            }
+
+            if (validateReturnedIterators && IsValueReturn(branch))
+            {
+                foreach (var iterator in completedOutput.GetOrigins(branch).OfType<IInvocationOperation>())
+                {
+                    ApplyIteratorEvidence(iterator, completedOutput, applyEffects: false);
+                }
             }
 
             edges[branch] = completedOutput;
@@ -509,6 +518,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             functions.RegisterIterator(call, function, method);
+            captured.Assign(call, QueryEvidence.Both, ImmutableHashSet.Create<IOperation>(call));
             foreach (var argument in arguments)
             {
                 if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
@@ -560,6 +570,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var completion = result.Completed;
             if (observed is not null)
             {
+                var evidence = result.Returns ?? QueryEvidence.Both;
+                if (!ReadQueries.PreservesIteratorOrder(function.OriginalOperation, cancellationToken))
+                {
+                    evidence &= QueryEvidence.Mapped;
+                }
+
+                observed.Assign(call, evidence, ImmutableHashSet.Create<IOperation>(call));
                 return observed;
             }
             if (method.IsAsync && call.Parent is not IAwaitOperation)
@@ -591,17 +608,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyCallbackEffects(call, state, count: null);
             }
 
-            if (!functions.Iterators.TryGetValue(call, out var targets))
-            {
-                continue;
-            }
+            ApplyIteratorEvidence(call, state, applyEffects: true);
+        }
+    }
 
-            foreach (var target in targets)
+    private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state, bool applyEffects)
+    {
+        if (!functions.Iterators.TryGetValue(call, out var targets))
+        {
+            return;
+        }
+
+        var evidence = QueryEvidence.Both;
+        foreach (var target in targets)
+        {
+            var effects = AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
+            evidence &= effects?.Get(call) ?? QueryEvidence.None;
+            if (applyEffects)
             {
-                var effects = AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
                 state.Intersect(effects ?? new QueryState());
             }
         }
+
+        state.InvalidateContents(ImmutableHashSet.Create<IOperation>(call), QueryEvidence.Both & ~evidence);
     }
 
     private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)

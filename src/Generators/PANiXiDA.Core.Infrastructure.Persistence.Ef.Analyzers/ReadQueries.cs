@@ -108,7 +108,7 @@ internal static class ReadQueries
         return (QueryFlow.Analyze(graph, evaluator, cancellationToken, initial), inherited);
     }
 
-    private static bool PreservesIteratorOrder(IMethodBodyOperation body, CancellationToken cancellationToken)
+    internal static bool PreservesIteratorOrder(IOperation body, CancellationToken cancellationToken)
     {
         var syntax = body.Syntax;
         var yields = syntax.DescendantNodes(node => node == syntax

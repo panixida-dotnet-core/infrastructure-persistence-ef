@@ -524,6 +524,21 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Local iterators contribute yielded evidence when their sequence is used")]
+    [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Project + ") yield return item; } return ReadItems().First();", "")]
+    [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { yield return new HeroReadModel(); } return ReadItems().First();", "PANEF145")]
+    [InlineData("HeroReadModel[]", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Sorted + ") yield return item; } return ReadItems().ToArray();", "")]
+    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Sorted + ") yield return item; } return ReadItems();", "")]
+    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> ReadItems() { yield return (" + Sorted + ").Last(); yield return (" + Sorted + ").First(); } return ReadItems();", "PANEF143")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } var items = ReadItems(); query = " + Project + "; return items.ToArray();", "PANEF143")]
+    [InlineData("HeroReadModel[]", "var query = " + Project + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } var items = ReadItems(); query = " + Sorted + "; return items.ToArray();", "")]
+    [InlineData("IEnumerable<HeroReadModel>", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } try { return ReadItems(); } finally { query = " + Project + "; }", "PANEF143")]
+    [InlineData("IAsyncEnumerable<HeroReadModel>", "async IAsyncEnumerable<HeroReadModel> ReadItems() { await foreach (var item in " + Sorted + ".AsAsyncEnumerable()) yield return item; } return ReadItems();", "")]
+    public async Task LocalIteratorReturns(string type, string statements, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
     [InlineData("_ = items.ToArray();", "PANEF143")]
