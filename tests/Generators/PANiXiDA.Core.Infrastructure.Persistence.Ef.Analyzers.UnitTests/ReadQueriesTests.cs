@@ -980,6 +980,42 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "WhenAll completion applies the effects of every supplied task")]
+    [InlineData("await Task.WhenAll(SortFirst()); return first.ToArray();", "")]
+    [InlineData("await Task.WhenAll(new Task[] { SortFirst(), SortSecond() }); return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("var tasks = new Task[] { SortFirst() }; await Task.WhenAll(tasks); return first.ToArray();", "")]
+    [InlineData("var tasks = new Task[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks); return first.ToArray();", "PANEF143")]
+    [InlineData("var tasks = new Task[] { SortFirst() }; var grouped = Task.WhenAll(tasks); tasks[0] = Task.CompletedTask; await grouped; return first.ToArray();", "")]
+    [InlineData("var grouped = Task.WhenAll(SortFirst(), SortSecond()); await grouped.ConfigureAwait(false); return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("await Task.WhenAll(Task.WhenAll(SortFirst()), SortSecond()); return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("Task.WhenAll(SortFirst()).Wait(); return first.ToArray();", "")]
+    [InlineData("var child = SortFirst(); var grouped = Task.WhenAll(child); await grouped; first = " + Project + "; await child; return first.ToArray();", "PANEF143")]
+    [InlineData("await Task.WhenAll(choice ? SortFirst() : Task.CompletedTask); return first.ToArray();", "PANEF143")]
+    [InlineData("_ = Task.WhenAll(SortFirst(), SortSecond()); await Task.Yield(); return first.ToArray();", "PANEF143")]
+    public async Task TaskGroups(string body, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var first = {{Project}};
+                var second = {{Project}};
+                async Task SortFirst()
+                {
+                    await Task.Yield();
+                    first = {{Sorted}};
+                }
+
+                async Task SortSecond()
+                {
+                    await Task.Yield();
+                    second = {{Sorted}};
+                }
+
+                {{body}}
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Synchronous task consumption applies completed effects")]
     [InlineData("Task", "_ = Sort().Result;", "")]
     [InlineData("Task", "var pending = Sort(); var alias = pending; _ = alias.Result;", "")]
@@ -1096,6 +1132,10 @@ public sealed class ReadQueriesTests
     [InlineData("yield return query.Last(); yield return query.First();", "PANEF143")]
     [InlineData("foreach (var item in query) if (choice) yield return item;", "")]
     [InlineData("var items = query.ToArray(); foreach (var item in items) yield return item;", "")]
+    [InlineData("var items = query.ToList().AsReadOnly(); foreach (var item in items) yield return item;", "")]
+    [InlineData("var items = new ReadOnlyCollection<HeroReadModel>(query.ToList()); foreach (var item in items) yield return item;", "")]
+    [InlineData("var items = new ArraySegment<HeroReadModel>(query.ToArray()); foreach (var item in items) yield return item;", "")]
+    [InlineData("var list = query.ToList(); var items = list.AsReadOnly(); list.Reverse(); foreach (var item in items) yield return item;", "PANEF143")]
     [InlineData("var items = query.ToArray(); foreach (var item in items) if (choice) yield return item;", "")]
     [InlineData("var items = query.ToArray(); Array.Reverse(items); foreach (var item in items) yield return item;", "PANEF143")]
     [InlineData("var items = query.ToArray(); yield return items[1]; yield return items[0];", "PANEF143")]

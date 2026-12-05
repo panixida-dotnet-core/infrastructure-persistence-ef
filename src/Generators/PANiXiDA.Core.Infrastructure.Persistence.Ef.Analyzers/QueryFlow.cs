@@ -251,7 +251,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var child in operation.ChildOperations)
         {
             ApplyEffects(child, state, exceptional, observed);
-            if (child == receiver)
+            if (child == receiver || (operation is IArrayInitializerOperation or ICollectionExpressionOperation && evaluator.IsTaskExpression(child)))
             {
                 evaluator.CaptureEvaluation(child, state);
             }
@@ -322,6 +322,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
                 break;
+            case IArrayCreationOperation or ICollectionExpressionOperation:
+                var members = TaskMembers(operation, state);
+                if (!members.IsEmpty)
+                {
+                    state.RecordTaskGroup(operation, members);
+                }
+
+                break;
             default:
                 var changed = operation switch
                 {
@@ -369,23 +377,49 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void StoreElement(IOperation element, IOperation collection, QueryState state) =>
         state.StoreElement(element, evaluator.Evaluate(element, state), evaluator.Origins(collection, state));
 
-    private void CompleteTasks(IOperation operation, QueryState state)
+    private void CompleteTasks(IOperation operation, QueryState state) =>
+        CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state);
+
+    private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state)
     {
-        var tasks = evaluator.AwaitableOrigins(operation, state).ToArray();
         if (tasks.Length == 1)
         {
-            state.CompleteTask(tasks[0]);
+            CompleteTask(tasks[0], state);
         }
         else if (tasks.Length > 1)
         {
             state.ReplaceWith(Merge(tasks.Select(task =>
             {
                 var path = state.Copy();
-                path.CompleteTask(task);
+                CompleteTask(task, path);
                 return path;
             })));
         }
     }
+
+    private void CompleteTask(IOperation task, QueryState state)
+    {
+        var members = state.TakeTaskGroup(task);
+        if (members.Length == 1)
+        {
+            CompleteTasks([.. members[0]], state);
+        }
+        else if (members.Length > 1)
+        {
+            var completed = members.Select(member =>
+            {
+                var path = state.Copy();
+                CompleteTasks([.. member], path);
+                return path;
+            }).ToArray();
+            state.ApplyConcurrentCompletions(completed);
+        }
+
+        state.CompleteTask(task);
+    }
+
+    private ImmutableArray<ImmutableHashSet<IOperation>> TaskMembers(IOperation operation, QueryState state) =>
+        [.. evaluator.TaskComponents(operation).Select(member => evaluator.AwaitableOrigins(member, state).ToImmutableHashSet())];
 
     private static object? Storage(IOperation? operation) => operation switch
     {
@@ -572,6 +606,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.TaskCompletionSource(call) is { } task)
         {
             CompleteTasks(task, state);
+        }
+
+        if (evaluator.IsWhenAll(call.Method) && call.Argument(0) is { } tasks)
+        {
+            var members = evaluator.Origins(tasks, state);
+            if (members.Count == 1)
+            {
+                state.RecordTaskGroup(call.Operation, state.GetTaskGroup(members.Single()));
+            }
         }
 
         if (evaluator.EnumerationSource(call) is { } source)

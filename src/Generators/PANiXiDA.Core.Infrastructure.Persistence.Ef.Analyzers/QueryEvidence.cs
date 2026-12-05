@@ -20,6 +20,7 @@ internal sealed class QueryState
     private readonly Dictionary<object, QueryValueState> _values;
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
     private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
+    private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
     private ControlFlowGraph? _scope;
 
     internal QueryState()
@@ -27,6 +28,7 @@ internal sealed class QueryState
         _values = [];
         _references = [];
         _pendingTasks = [];
+        _taskGroups = [];
     }
 
     private QueryState(QueryState state)
@@ -34,6 +36,7 @@ internal sealed class QueryState
         _values = new Dictionary<object, QueryValueState>(state._values);
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
         _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
+        _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
         _scope = state._scope;
     }
 
@@ -116,6 +119,7 @@ internal sealed class QueryState
         _values.Clear();
         _references.Clear();
         _pendingTasks.Clear();
+        _taskGroups.Clear();
         if (state is not null)
         {
             foreach (var pair in state._values)
@@ -131,6 +135,11 @@ internal sealed class QueryState
             foreach (var pair in state._pendingTasks)
             {
                 _pendingTasks.Add(pair.Key, pair.Value);
+            }
+
+            foreach (var pair in state._taskGroups)
+            {
+                _taskGroups.Add(pair.Key, pair.Value);
             }
         }
     }
@@ -151,6 +160,7 @@ internal sealed class QueryState
         if (target is IOperation operation)
         {
             _pendingTasks.Remove(operation);
+            _taskGroups.Remove(operation);
         }
     }
 
@@ -181,8 +191,59 @@ internal sealed class QueryState
         }
     }
 
+    internal void RecordTaskGroup(IOperation task, ImmutableArray<ImmutableHashSet<IOperation>> members) => _taskGroups[task] = members;
+
+    internal ImmutableArray<ImmutableHashSet<IOperation>> GetTaskGroup(IOperation task) =>
+        _taskGroups.TryGetValue(task, out var members) ? members : [];
+
+    internal ImmutableArray<ImmutableHashSet<IOperation>> TakeTaskGroup(IOperation task)
+    {
+        var members = GetTaskGroup(task);
+        _taskGroups.Remove(task);
+        return members;
+    }
+
+    internal void ApplyConcurrentCompletions(IEnumerable<QueryState> completions)
+    {
+        var changes = new Dictionary<object, QueryValueState>();
+        foreach (var completion in completions)
+        {
+            foreach (var pair in _values)
+            {
+                var value = completion.Read(pair.Key);
+                if (!value.SameAs(pair.Value))
+                {
+                    changes[pair.Key] = changes.TryGetValue(pair.Key, out var previous) ? previous.Merge(value) : value;
+                }
+            }
+
+            foreach (var task in _pendingTasks.Keys.Where(task => !completion._pendingTasks.ContainsKey(task)).ToArray())
+            {
+                _pendingTasks.Remove(task);
+            }
+
+            foreach (var group in _taskGroups.Keys.Where(group => !completion._taskGroups.ContainsKey(group)).ToArray())
+            {
+                _taskGroups.Remove(group);
+            }
+        }
+
+        foreach (var change in changes)
+        {
+            _values[change.Key] = change.Value;
+        }
+    }
+
     internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated)
     {
+        if (invalidated.HasFlag(QueryEvidence.Mapped))
+        {
+            foreach (var origin in origins.Where(origin => origin is IArrayCreationOperation or ICollectionExpressionOperation))
+            {
+                _taskGroups.Remove(origin);
+            }
+        }
+
         foreach (var storage in _values.Keys.ToArray())
         {
             var value = _values[storage];
@@ -214,6 +275,14 @@ internal sealed class QueryState
                 _pendingTasks.Remove(task);
             }
         }
+
+        foreach (var group in _taskGroups.Keys.ToArray())
+        {
+            if (!other._taskGroups.TryGetValue(group, out var members) || !SameTaskGroup(_taskGroups[group], members))
+            {
+                _taskGroups.Remove(group);
+            }
+        }
     }
 
     private QueryValueState MergeMethodReceiver(object storage, QueryState other)
@@ -231,7 +300,12 @@ internal sealed class QueryState
         && _references.Count == other._references.Count
         && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value))
         && _pendingTasks.Count == other._pendingTasks.Count
-        && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes));
+        && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes))
+        && _taskGroups.Count == other._taskGroups.Count
+        && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members));
+
+    private static bool SameTaskGroup(ImmutableArray<ImmutableHashSet<IOperation>> first, ImmutableArray<ImmutableHashSet<IOperation>> second) =>
+        first.Length == second.Length && first.Zip(second, (left, right) => left.SetEquals(right)).All(equal => equal);
 
     private static bool SameChanges(ImmutableDictionary<object, CompletionChange> first, ImmutableDictionary<object, CompletionChange> second) =>
         first == second || (first.Count == second.Count && first.All(pair => second.TryGetValue(pair.Key, out var change)

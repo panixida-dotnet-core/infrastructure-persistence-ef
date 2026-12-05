@@ -419,7 +419,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
 
     internal IEnumerable<IOperation> AwaitableOrigins(IOperation operation, QueryState state) =>
-        InputOrigins(operation, state).Where(origin => origin.Type is INamedTypeSymbol type && IsAwaitable(type));
+        InputOrigins(operation, state).Where(IsTaskExpression);
+
+    internal bool IsTaskExpression(IOperation? operation) => operation?.Type is INamedTypeSymbol type && IsAwaitable(type);
+
+    internal bool IsWhenAll(IMethodSymbol method) => method is { Name: "WhenAll", IsStatic: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+
+    internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
+    {
+        IArgumentOperation argument => TaskComponents(argument.Value),
+        IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+            => TaskComponents(conversion.Operand),
+        IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues.SelectMany(TaskComponents),
+        ICollectionExpressionOperation collection => collection.Elements.SelectMany(TaskComponents),
+        ISpreadOperation spread => TaskComponents(spread.Operand),
+        { } when IsTaskExpression(operation) => [operation],
+        _ => []
+    };
 
     internal bool IsTaskResult(IPropertySymbol property)
     {
@@ -669,6 +686,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         var type = member.ContainingType;
         return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic"
+            || IsReadOnlyCollection(type) || IsArraySegment(type) || IsArraySegment(type.ContainingType)
             || PersistenceSymbols.IsDefinition(type, module.Type(ConfiguredAsyncEnumerable))
             || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }
