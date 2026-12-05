@@ -294,6 +294,17 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
     }
 
+    [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
+    [InlineData("ref var first = ref items[0]; first = new();", "PANEF143,PANEF145")]
+    [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PANEF143,PANEF145")]
+    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref items[0]);", "PANEF143,PANEF145")]
+    [InlineData("static ref HeroReadModel Element(HeroReadModel[] values) => ref values[0]; ref var first = ref Element(items); first = new();", "PANEF143,PANEF145")]
+    [InlineData("var other = new HeroReadModel[1]; ref var first = ref other[0]; first = new();", "")]
+    public async Task RefElements(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {body} return alias; }}", expected);
+    }
+
     [Theory(DisplayName = "Catch handlers preserve input evidence across possible exceptional paths")]
     [InlineData("try { GC.KeepAlive(choice); } catch { return query.ToArray(); }", "")]
     [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
@@ -700,6 +711,7 @@ public sealed class ReadQueriesTests
     [InlineData("var items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("var items = " + Project + ".ToList(); return (HeroReadModel)((System.Collections.IList)items)[0]!;", "")]
     [InlineData("var items = " + Project + ".ToArray(); return items.AsSpan()[0];", "")]
+    [InlineData("var items = " + Project + ".ToArray(); ref var first = ref items[0]; return first;", "")]
     [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
     [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PANEF145")]
     public async Task IndexedResults(string body, string expected)

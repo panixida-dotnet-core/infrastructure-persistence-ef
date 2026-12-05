@@ -265,6 +265,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IArgumentOperation argument:
                 evaluator.CaptureEvaluation(argument, state);
                 break;
+            case IArrayElementReferenceOperation element:
+                StoreElement(element, element.ArrayReference, state);
+                break;
+            case IPropertyReferenceOperation { Instance: { } instance } indexer when IsRefIndexer(indexer.Property):
+                StoreElement(indexer, instance, state);
+                break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
                 state.BindStorage(storage, Storage(assignment.Value));
                 break;
@@ -273,9 +279,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
-                break;
-            case ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation element }:
-                Invalidate(state, element.ArrayReference, QueryEvidence.Both);
                 break;
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
                 Invalidate(state, collection, QueryEvidence.Both);
@@ -324,7 +327,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 };
                 if (Storage(changed) is { } changedStorage)
                 {
-                    state.Forget(changedStorage);
+                    state.ForgetStorage(changedStorage);
                 }
 
                 break;
@@ -336,6 +339,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void StoreElement(IOperation element, IOperation collection, QueryState state) =>
+        state.StoreElement(element, evaluator.Evaluate(element, state), evaluator.Origins(collection, state));
 
     private void CompleteTasks(IOperation operation, QueryState state)
     {
@@ -360,11 +366,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ILocalReferenceOperation local => local.Local,
         IParameterReferenceOperation parameter => parameter.Parameter,
         IFlowCaptureReferenceOperation capture => capture.Id,
+        IArrayElementReferenceOperation element => element,
+        IPropertyReferenceOperation property when IsRefIndexer(property.Property) => property,
         IInvocationOperation call when call.TargetMethod.ReturnsByRef || call.TargetMethod.ReturnsByRefReadonly => call,
         IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
         IConversionOperation { OperatorMethod: null } conversion => Storage(conversion.Operand),
         _ => null
     };
+
+    private static bool IsRefIndexer(IPropertySymbol property) => property.IsIndexer && (property.ReturnsByRef || property.ReturnsByRefReadonly);
 
     private static object? WrittenArgument(IArgumentOperation argument) =>
         argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out ? Storage(argument.Value) : null;
@@ -375,7 +385,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (WrittenArgument(argument) is { } storage)
             {
-                state.Forget(storage);
+                state.ForgetStorage(storage);
             }
         }
     }
@@ -409,10 +419,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     state.AssignStorage(storage, evaluator.Evaluate(value, original), evaluator.Origins(value, original));
                     break;
                 case { } when Storage(target) is { } storage:
-                    state.Forget(storage);
-                    break;
-                case IArrayElementReferenceOperation element:
-                    Invalidate(state, element.ArrayReference, QueryEvidence.Both);
+                    state.ForgetStorage(storage);
                     break;
                 case IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection }:
                     Invalidate(state, collection, QueryEvidence.Both);

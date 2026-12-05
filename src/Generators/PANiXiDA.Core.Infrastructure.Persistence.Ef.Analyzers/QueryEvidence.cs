@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
@@ -79,6 +80,12 @@ internal sealed class QueryState
 
     internal void BindStorageTargets(object target, ImmutableHashSet<object> locations) => _references[Key(target)] = locations;
 
+    internal void StoreElement(IOperation element, QueryEvidence evidence, ImmutableHashSet<IOperation> collections)
+    {
+        BindStorageTargets(element, ImmutableHashSet.Create<object>(element));
+        _values[element] = new QueryValueState(evidence, collections.Union(Read(element).Origins));
+    }
+
     internal void AssignStorage(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         var key = Key(target);
@@ -87,7 +94,15 @@ internal sealed class QueryState
         {
             foreach (var location in locations)
             {
-                _values[location] = locations.Count == 1 ? value : Read(location).Merge(value);
+                var before = Read(location);
+                var assigned = locations.Count == 1 ? value : before.Merge(value);
+                if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation)
+                {
+                    InvalidateContents(before.Origins, QueryEvidence.Both);
+                    assigned = new QueryValueState(assigned.Evidence & QueryEvidence.Mapped, before.Origins);
+                }
+
+                _values[location] = assigned;
             }
         }
         else if (target is ISymbol)
@@ -124,7 +139,7 @@ internal sealed class QueryState
     {
         if (target is ISymbol or CaptureId)
         {
-            AssignStorage(target, QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
+            ForgetStorage(target);
         }
         else
         {
@@ -138,6 +153,8 @@ internal sealed class QueryState
             _pendingTasks.Remove(operation);
         }
     }
+
+    internal void ForgetStorage(object storage) => AssignStorage(storage, QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
 
     internal void RecordCompletion(IOperation task, QueryState started, QueryState completed)
     {
