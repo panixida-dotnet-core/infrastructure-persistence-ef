@@ -269,6 +269,10 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list.Add(new HeroReadModel()); }", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list = new List<HeroReadModel>(); }", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var unused = new List<HeroReadModel>(); unused.Add(new HeroReadModel()); return list;", "")]
+    [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; view.Insert(0, new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; Func<object?, int> add = view.Add; _ = add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).RemoveAt(0); return list;", "")]
     [InlineData("return [.." + Sorted + "];", "")]
     public async Task Mutations(string statements, string expected)
     {
@@ -665,6 +669,7 @@ public sealed class ReadQueriesTests
     [InlineData("IList<HeroReadModel> items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("IReadOnlyList<HeroReadModel> items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("var items = " + Project + ".ToList(); return items[0];", "")]
+    [InlineData("var items = " + Project + ".ToList(); return (HeroReadModel)((System.Collections.IList)items)[0]!;", "")]
     [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
     [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PANEF145")]
     public async Task IndexedResults(string body, string expected)

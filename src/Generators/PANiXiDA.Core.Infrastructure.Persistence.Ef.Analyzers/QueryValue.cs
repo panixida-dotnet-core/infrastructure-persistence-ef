@@ -176,6 +176,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
+    internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
+
     private QueryEvidence Invocation(IInvocationOperation call, QueryState state)
     {
         var method = call.TargetMethod;
@@ -436,6 +438,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = property.ContainingType.OriginalDefinition;
         return property.IsIndexer && (owner.SpecialType is SpecialType.System_Collections_Generic_IList_T
             or SpecialType.System_Collections_Generic_IReadOnlyList_T
+            || IsNonGenericList(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1")));
     }

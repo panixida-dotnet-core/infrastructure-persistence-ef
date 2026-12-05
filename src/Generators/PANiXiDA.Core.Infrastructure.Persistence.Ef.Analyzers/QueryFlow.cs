@@ -657,16 +657,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ApplyArrayMutation(method, call, state);
     }
 
-    private static QueryEvidence CollectionMutation(IMethodSymbol method)
+    private QueryEvidence CollectionMutation(IMethodSymbol method)
     {
-        return method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic"
-            ? method.Name switch
-            {
-                "Add" or "AddRange" or "Insert" or "InsertRange" or "UnionWith" or "SymmetricExceptWith" => QueryEvidence.Both,
-                "Reverse" or "Sort" => QueryEvidence.Sorted,
-                _ => QueryEvidence.None
-            }
-            : QueryEvidence.None;
+        var mutation = method.Name switch
+        {
+            "Add" or "AddRange" or "Insert" or "InsertRange" or "UnionWith" or "SymmetricExceptWith" => QueryEvidence.Both,
+            "Reverse" or "Sort" => QueryEvidence.Sorted,
+            _ => QueryEvidence.None
+        };
+        return mutation != QueryEvidence.None && (method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic"
+            || evaluator.IsNonGenericList(method.ContainingType)) ? mutation : QueryEvidence.None;
     }
 
     private void ApplyArrayMutation(IMethodSymbol method, IInvocationOperation call, QueryState state)
