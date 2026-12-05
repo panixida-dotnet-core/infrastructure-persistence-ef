@@ -311,7 +311,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var child in operation.ChildOperations)
         {
             ApplyEffects(child, state, exceptional, observed);
-            if (child == receiver || (operation is IArrayInitializerOperation or ICollectionExpressionOperation && evaluator.IsTaskExpression(child)))
+            if (child == receiver || operation is ITupleOperation
+                || (operation is IArrayInitializerOperation or ICollectionExpressionOperation && evaluator.IsTaskExpression(child)))
             {
                 evaluator.CaptureEvaluation(child, state);
             }
@@ -320,6 +321,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         switch (operation)
         {
             case IFlowCaptureOperation capture:
+                CopyTupleValues(capture.Id, capture.Value.Type, capture.Value, state, state);
                 Assign(state, capture.Id, capture.Value);
                 state.BindStorage(capture.Id, Storage(capture.Value));
                 break;
@@ -340,7 +342,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IFieldReferenceOperation { Instance: { } tuple } field when field.Field.ContainingType.IsTupleType:
                 var index = QueryValue.TupleElementIndex(field.Field);
-                if (index >= 0 && evaluator.TryTupleZipElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
+                if (index >= 0 && evaluator.TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
                 {
                     state.Assign(field, tupleEvidence, tupleOrigins);
                 }
@@ -421,6 +423,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
+                break;
+            case ITupleOperation literal:
+                for (var componentIndex = 0; componentIndex < literal.Elements.Length; componentIndex++)
+                {
+                    Assign(state, ((IOperation)literal, componentIndex), literal.Elements[componentIndex]);
+                }
+
                 break;
             case IArrayCreationOperation or ICollectionExpressionOperation:
                 if (operation is ICollectionExpressionOperation collectionExpression)
@@ -662,7 +671,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     {
                         var element = tuple.Elements[index];
                         if (source is null && value is not null && Storage(element) is { } storage
-                            && evaluator.TryTupleZipElement(value, index, original, out var evidence, out var origins))
+                            && evaluator.TryTupleElement(value, index, original, out var evidence, out var origins))
                         {
                             state.AssignStorage(storage, evidence, origins);
                         }
@@ -686,6 +695,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
     {
         var storage = Storage(target);
+        if (QueryValue.TupleVariable(target) is { } tupleVariable)
+        {
+            CopyTupleValues(tupleVariable, target.Type, value, state, input);
+        }
+
+        if (target is IFieldReferenceOperation { Field.ContainingType.IsTupleType: true } field
+            && QueryValue.TupleVariable(field.Instance) is { } tupleReceiver && QueryValue.TupleElementIndex(field.Field) is var index && index >= 0)
+        {
+            var component = state.TupleStorage(tupleReceiver, index);
+            if (value is null)
+            {
+                state.Assign(component, QueryEvidence.None, []);
+            }
+            else
+            {
+                state.Assign(component, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
+            }
+        }
+
         if (target is IPropertyReferenceOperation { Instance: { } map, Property.IsIndexer: true, Arguments.Length: 1 } indexer
             && evaluator.IsDictionary(indexer.Property.ContainingType))
         {
@@ -714,6 +742,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         else
         {
             state.AssignStorage(storage, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
+        }
+    }
+
+    private void CopyTupleValues(object storage, ITypeSymbol? type, IOperation? value, QueryState state, QueryState input)
+    {
+        if (type is not INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            return;
+        }
+
+        for (var index = 0; index < tuple.TupleElements.Length; index++)
+        {
+            var target = state.TupleStorage(storage, index);
+            if (value is not null && evaluator.TryTupleElement(value, index, input, out var evidence, out var origins))
+            {
+                state.Assign(target, evidence, origins);
+            }
+            else
+            {
+                state.Forget(target);
+            }
         }
     }
 
@@ -982,7 +1031,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.HasDeferredSecondarySources(reference.Method)
-                || evaluator.IsAsyncSequenceTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method))
+                || evaluator.IsAsyncSequenceTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method)
+                || evaluator.IsChunk(reference.Method))
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
                 {
@@ -1069,6 +1119,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var source in evaluator.EnumerationSources(call))
         {
             ApplyDeferredEffects(source, state);
+        }
+
+        if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
+        {
+            RecordCopiedElements(call.Operation, [chunkSource], state);
         }
 
         if (evaluator.HasReferenceElements && call.Receiver is { } receiver)
@@ -1510,7 +1565,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
             var tupleZip = evaluator.IsTupleZip(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
-            if ((localCallback || tupleZip) && call.Source is { } deferredSource)
+            var chunk = evaluator.IsChunk(call.Method);
+            if ((localCallback || tupleZip || chunk) && call.Source is { } deferredSource)
             {
                 foreach (var input in evaluator.InputOrigins(deferredSource, state).OfType<IInvocationOperation>())
                 {
@@ -1539,6 +1595,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (tupleZip)
             {
                 evaluator.CaptureTupleZipInputs(call, state);
+            }
+
+            if (chunk && call.Source is { } chunkSource)
+            {
+                state.Assign(call.Operation, evaluator.InputEvidence(chunkSource, state), ImmutableHashSet.Create<IOperation>(call.Operation));
+                if (evaluator.ExecutesCallbacksLocally(call, state))
+                {
+                    RecordCopiedElements(call.Operation, [chunkSource], state);
+                }
             }
         }
     }

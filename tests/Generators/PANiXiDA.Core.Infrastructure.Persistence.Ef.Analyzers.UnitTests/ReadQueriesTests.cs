@@ -857,6 +857,54 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); return {expression}; }}", expected);
     }
 
+    [Theory(DisplayName = "Chunks preserve the evidence for their original elements")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().Chunk(2).First()[0]", "")]
+    [InlineData("HeroReadModel[]", Sorted + ".AsEnumerable().Chunk(2).First()", "")]
+    [InlineData("HeroReadModel[]", Project + ".AsEnumerable().Chunk(2).First()", "PANEF143")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Chunk(2).First()[0]", "PANEF145")]
+    [InlineData("async Task<HeroReadModel>", "(await " + Project + ".AsAsyncEnumerable().Chunk(2).FirstAsync())[0]", "")]
+    public async Task ChunkElementMapping(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read() => {expression};", expected);
+    }
+
+    [Theory(DisplayName = "Chunks share element references and keep their array slots independent")]
+    [InlineData("items.Chunk(2).First()[0].SortKey++;", "PANEF143")]
+    [InlineData("var chunk = items.Chunk(2).First(); chunk[0].SortKey++;", "PANEF143")]
+    [InlineData("var chunk = items.Chunk(2).First(); chunk[0] = new();", "")]
+    [InlineData("foreach (var chunk in items.Chunk(2)) chunk[0].SortKey++;", "PANEF143")]
+    [InlineData("(await items.ToAsyncEnumerable().Chunk(2).FirstAsync())[0].SortKey++;", "PANEF143")]
+    public async Task ChunkElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Tuple literals retain the references of their individual components")]
+    [InlineData("var pair = (Model: items[0], Other: 0); pair.Model.SortKey++;", "PANEF143")]
+    [InlineData("var pair = (0, items[0]); pair.Item2.SortKey++;", "PANEF143")]
+    [InlineData("var pair = ((Model: items[0], Other: 0), 1); pair.Item1.Model.SortKey++;", "PANEF143")]
+    [InlineData("var pair = (Model: items[0], Other: 0); var (model, _) = pair; model.SortKey++;", "PANEF143")]
+    [InlineData("var pair = choice ? (Model: items[0], Other: 0) : (Model: new HeroReadModel(), Other: 1); pair.Model.SortKey++;", "PANEF143")]
+    [InlineData("var pair = (Model: items[0], Other: new HeroReadModel()); pair.Other.SortKey++;", "")]
+    [InlineData("var pair = (Model: items[0], Other: 0); pair.Model = new(); pair.Model.SortKey++;", "")]
+    [InlineData("var pair = (Model: items[0], Other: 0); var copy = pair; copy.Model = new(); pair.Model.SortKey++;", "PANEF143")]
+    public async Task LiteralTupleOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Tuple literal reads and writes keep their own projection evidence")]
+    [InlineData("var pair = (Model: " + Project + ".First(), Other: 0); return pair.Model;", "")]
+    [InlineData("var pair = (Model: " + Project + ".First(), Other: 0); pair.Model = new(); return pair.Model;", "PANEF145")]
+    [InlineData("var pair = (Model: " + Project + ".First(), Other: new HeroReadModel()); return pair.Other;", "PANEF145")]
+    public async Task LiteralTupleMapping(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() {{ {body} }}", expected);
+    }
+
     [Theory(DisplayName = "Tuple Zip keeps the references of its individual inputs separate")]
     [InlineData("new[] { 0 }.Zip(items).First().Second.SortKey++;", "PANEF143")]
     [InlineData("var pair = new[] { 0 }.Zip(items).First(); pair.Item2.SortKey++;", "PANEF143")]

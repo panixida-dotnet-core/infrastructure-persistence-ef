@@ -65,6 +65,8 @@ internal sealed class QueryState
 
     internal bool HasValue(object storage) => _values.ContainsKey(Key(storage));
 
+    internal (object Storage, int Index) TupleStorage(object storage, int index) => (Key(storage), index);
+
     internal void AssignReceiver(ControlFlowGraph scope, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
         Assign((scope, InstanceReferenceKind.ContainingTypeInstance), evidence, origins);
 
