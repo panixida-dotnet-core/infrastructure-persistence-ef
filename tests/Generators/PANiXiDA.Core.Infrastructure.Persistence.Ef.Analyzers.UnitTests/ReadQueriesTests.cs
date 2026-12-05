@@ -857,6 +857,35 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); return {expression}; }}", expected);
     }
 
+    [Theory(DisplayName = "Tuple Zip keeps the references of its individual inputs separate")]
+    [InlineData("new[] { 0 }.Zip(items).First().Second.SortKey++;", "PANEF143")]
+    [InlineData("var pair = new[] { 0 }.Zip(items).First(); pair.Item2.SortKey++;", "PANEF143")]
+    [InlineData("Enumerable.Zip(third: items, second: new[] { 0 }, first: new[] { 0 }).First().Third.SortKey++;", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.Zip(items).First().First.SortKey++;", "")]
+    [InlineData("var pairs = new[] { 0 }.Zip(items).ToArray(); pairs[0].Second.SortKey++;", "PANEF143")]
+    [InlineData("var pairs = new[] { 0 }.Zip(items).ToList(); pairs[0].Second.SortKey++;", "PANEF143")]
+    [InlineData("var (_, item) = new[] { 0 }.Zip(items).First(); item.SortKey++;", "PANEF143")]
+    [InlineData("new[] { 0 }.Zip(items).Select(pair => pair.Second).First().SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.AsQueryable().Zip(items).Where(pair => Change(pair.Second)).ToArray();", "PANEF143")]
+    [InlineData("(await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable()).FirstAsync()).Second.SortKey++;", "PANEF143")]
+    public async Task TupleZipOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        const string helper = "private static bool Change(HeroReadModel item) { item.SortKey = -item.SortKey; return true; }";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }} {helper}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Tuple Zip reads the mapping evidence of the selected input")]
+    [InlineData("return new[] { 0 }.Zip(items).First().Second;", "")]
+    [InlineData("return items.Zip(new[] { new HeroReadModel() }).First().Second;", "PANEF145")]
+    [InlineData("var (_, item) = new[] { 0 }.Zip(items).First(); return item;", "")]
+    [InlineData("return new[] { 0 }.Zip(items).ToArray()[0].Second;", "")]
+    public async Task TupleZipMapping(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); {body} }}", expected);
+    }
+
     [Theory(DisplayName = "Zip and join result selectors determine the exposed references")]
     [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = new[] { 0 }.Zip(items, (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]

@@ -151,6 +151,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IPropertyReferenceOperation property when IsKeyProjection(property.Property) => KeyEvidence(state.GetOrigins(property), state),
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
+            IFieldReferenceOperation field when field.Field.ContainingType.IsTupleType => state.Get(field),
             IArrayCreationOperation array => ArrayCreation(array, state),
             ICollectionExpressionOperation collection => Collection(collection.Elements, state, collection.Type),
             ISpreadOperation spread => Evaluate(spread.Operand, state),
@@ -310,7 +311,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return origins.Add(call.Operation);
         }
 
-        if (IsDeferredGrouping(method) || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
+        if (IsTupleZip(method) || IsDeferredGrouping(method) || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
         }
@@ -646,6 +647,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var origin = entry.Origin;
+            if (origin is IFieldReferenceOperation tupleField && tupleField.Field.ContainingType.IsTupleType && state.HasValue(tupleField))
+            {
+                if (!entry.RequiresMember)
+                {
+                    collections.UnionWith(state.GetOrigins(tupleField));
+                }
+
+                continue;
+            }
+
             if (origin is IPropertyReferenceOperation key && IsKeyProjection(key.Property))
             {
                 if (!entry.RequiresMember)
@@ -677,19 +688,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            var collection = origin switch
+            var collection = ElementSource(origin) ?? (origin switch
             {
-                IArrayElementReferenceOperation array => array.ArrayReference,
-                IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
-                IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
-                    => indexer.Instance,
-                IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod)
-                    => new InvocationTarget(call).Source,
                 IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
                 IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
                 IOperation source when IsCollectionType(source.Type) => source,
                 _ => null
-            };
+            });
             if (collection is null)
             {
                 continue;
@@ -701,6 +706,102 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return collections.ToImmutable();
+    }
+
+    private IOperation? ElementSource(IOperation operation) => operation switch
+    {
+        IArrayElementReferenceOperation array => array.ArrayReference,
+        IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
+        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property) => indexer.Instance,
+        IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod) => new InvocationTarget(call).Source,
+        _ => null
+    };
+
+    internal static int TupleElementIndex(IFieldSymbol field)
+    {
+        var elements = field.ContainingType.TupleElements;
+        var target = (field.CorrespondingTupleField ?? field).Name;
+        for (var index = 0; index < elements.Length; index++)
+        {
+            if ((elements[index].CorrespondingTupleField ?? elements[index]).Name == target)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    internal bool IsTupleZip(IMethodSymbol method) => method.Name == "Zip" && IsLinq(method.ContainingType)
+        && method.Parameters.All(parameter => parameter.Name != "resultSelector");
+
+    internal bool IsTupleZip(IOperation operation) => operation is IInvocationOperation call && IsTupleZip(call.TargetMethod);
+
+    internal void CaptureTupleZipInputs(InvocationTarget call, QueryState state)
+    {
+        var parameters = call.Method.Parameters;
+        for (var index = 0; index < parameters.Length; index++)
+        {
+            var input = index == 0 ? call.Source : call.Argument(parameters[index].Name);
+            if (input is not null)
+            {
+                var origins = CollectionElementSources(InputOrigins(input, state), state).ToImmutableHashSet();
+                state.Assign((call.Operation, index), InputEvidence(input, state) & QueryEvidence.Mapped, origins);
+            }
+        }
+    }
+
+    internal bool TryTupleZipElement(IOperation tuple, int index, QueryState state, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
+    {
+        var pending = new Queue<IOperation>(InputOrigins(tuple, state));
+        var visited = new HashSet<IOperation>();
+        var sources = ImmutableHashSet.CreateBuilder<IOperation>();
+        evidence = QueryEvidence.Mapped;
+        var found = false;
+        while (pending.Count > 0)
+        {
+            var origin = pending.Dequeue();
+            if (!visited.Add(origin))
+            {
+                continue;
+            }
+
+            if (origin is IInvocationOperation call && IsTupleZip(call.TargetMethod))
+            {
+                var input = (call, index);
+                evidence &= state.Get(input);
+                sources.UnionWith(state.GetOrigins(input));
+                found = true;
+            }
+            else if (ElementSource(origin) is { } source)
+            {
+                Enqueue(InputOrigins(source, state));
+            }
+            else if (origin is IArgumentOperation argument)
+            {
+                Enqueue(InputOrigins(argument, state));
+            }
+            else if (state.HasCopiedElements(origin))
+            {
+                Enqueue(state.CopiedElementOrigins(origin));
+            }
+            else if (origin is not IInvocationOperation operation || !IsDeferredCallbackApi(operation.TargetMethod)
+                || IsDeferredProjection(operation.TargetMethod) || IsDeferredGrouping(operation.TargetMethod))
+            {
+                evidence = QueryEvidence.None;
+            }
+        }
+
+        origins = sources.ToImmutable();
+        return found;
+
+        void Enqueue(IEnumerable<IOperation> inputs)
+        {
+            foreach (var input in inputs)
+            {
+                pending.Enqueue(input);
+            }
+        }
     }
 
     internal IEnumerable<IOperation> CollectionElementSources(IEnumerable<IOperation> origins, QueryState state) =>
@@ -1217,12 +1318,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (origin is not IInvocationOperation invocation || !IsDeferredCallbackApi(invocation.TargetMethod))
+            if (origin is not IInvocationOperation invocation)
             {
                 return false;
             }
 
-            if (IsDeferredProjection(invocation.TargetMethod) && new InvocationTarget(invocation).Source is { } projected)
+            var tupleZip = IsTupleZip(invocation.TargetMethod);
+            if (!tupleZip && !IsDeferredCallbackApi(invocation.TargetMethod))
+            {
+                return false;
+            }
+
+            if ((tupleZip || IsDeferredProjection(invocation.TargetMethod)) && new InvocationTarget(invocation).Source is { } projected)
             {
                 foreach (var input in InputOrigins(projected, state))
                 {

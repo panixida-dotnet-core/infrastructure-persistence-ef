@@ -63,6 +63,8 @@ internal sealed class QueryState
 
     internal ImmutableHashSet<IOperation> GetOrigins(object storage) => ReadValue(storage).Origins;
 
+    internal bool HasValue(object storage) => _values.ContainsKey(Key(storage));
+
     internal QueryEvidence? GetEvaluation(IOperation operation) =>
         _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Evidence : null;
 
@@ -234,6 +236,9 @@ internal sealed class QueryState
     internal bool TakeAsyncCallbacks(IOperation task) => _pendingAsyncCallbacks.Remove(task);
 
     internal bool HasCopiedElements(IOperation collection) => _copiedElements.ContainsKey(collection);
+
+    internal IEnumerable<IOperation> CopiedElementOrigins(IOperation collection) =>
+        _copiedElements.TryGetValue(collection, out var sources) ? sources : [];
 
     internal void RecordCopiedElements(IOperation collection, IEnumerable<IOperation> sources)
     {

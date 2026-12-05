@@ -331,6 +331,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } owner } property when evaluator.IsKeyProjection(property.Property):
                 evaluator.CaptureKeyProjection(property, owner, state);
                 break;
+            case IFieldReferenceOperation { Instance: { } tuple } field when field.Field.ContainingType.IsTupleType:
+                var index = QueryValue.TupleElementIndex(field.Field);
+                if (index >= 0 && evaluator.TryTupleZipElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
+                {
+                    state.Assign(field, tupleEvidence, tupleOrigins);
+                }
+
+                break;
             case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
                 break;
@@ -645,7 +653,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var source = value as ITupleOperation;
                     for (var index = 0; index < tuple.Elements.Length; index++)
                     {
-                        Transfer(tuple.Elements[index], source is not null && index < source.Elements.Length ? source.Elements[index] : null);
+                        var element = tuple.Elements[index];
+                        if (source is null && value is not null && Storage(element) is { } storage
+                            && evaluator.TryTupleZipElement(value, index, original, out var evidence, out var origins))
+                        {
+                            state.AssignStorage(storage, evidence, origins);
+                        }
+                        else
+                        {
+                            Transfer(element, source is not null && index < source.Elements.Length ? source.Elements[index] : null);
+                        }
                     }
 
                     break;
@@ -744,7 +761,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private IEnumerable<IOperation> MaterializedOrigins(IEnumerable<IOperation> sources, QueryState state) =>
         evaluator.CollectionElementSources(sources.SelectMany(source => evaluator.InputOrigins(source, state)), state)
-            .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
+            .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin) || evaluator.IsTupleZip(origin));
 
     private void AddKey(IOperation dictionary, IOperation key, QueryState state)
     {
@@ -988,6 +1005,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.IsTupleZip(call.Method) && evaluator.ExecutesCallbacksLocally(call, state))
+        {
+            evaluator.CaptureTupleZipInputs(call, state);
+        }
+
         if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
             && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
         {
@@ -1466,7 +1488,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         void Visit(QueryValue.InvocationTarget call)
         {
             var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
-            if (localCallback && call.Source is { } deferredSource)
+            var tupleZip = evaluator.IsTupleZip(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
+            if ((localCallback || tupleZip) && call.Source is { } deferredSource)
             {
                 foreach (var input in evaluator.InputOrigins(deferredSource, state).OfType<IInvocationOperation>())
                 {
@@ -1477,7 +1500,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             foreach (var input in evaluator.DeferredSecondarySources(call)
                 .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
             {
-                if (localCallback)
+                if (localCallback || tupleZip)
                 {
                     VisitOperation(input);
                 }
@@ -1490,6 +1513,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (localCallback)
             {
                 ApplyCallbackEffects(call, state, count: null);
+            }
+
+            if (tupleZip)
+            {
+                evaluator.CaptureTupleZipInputs(call, state);
             }
         }
     }
