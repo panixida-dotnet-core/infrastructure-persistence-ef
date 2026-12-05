@@ -632,6 +632,29 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Dictionary values retain references returned during materialization")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("IReadOnlyDictionary<int, HeroReadModel> copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); if (copy.TryGetValue(value: out var item, key: 1)) item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.Values.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.First().Value.SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(elementSelector: item => item, keySelector: item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey, item => choice ? item : new HeroReadModel()); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 1 }.ToDictionary(key => key, key => items[0]); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey, item => new HeroReadModel()); copy[1].SortKey++;", "")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1] = new();", "")]
+    public async Task DictionaryValueOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "A dictionary lookup preserves mapping evidence from the materialized values")]
+    public async Task DictionaryLookupMapping()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() => {Project}.AsEnumerable().ToDictionary(item => item.GetHashCode())[0];", "");
+    }
+
     [Theory(DisplayName = "Converters share returned references and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]

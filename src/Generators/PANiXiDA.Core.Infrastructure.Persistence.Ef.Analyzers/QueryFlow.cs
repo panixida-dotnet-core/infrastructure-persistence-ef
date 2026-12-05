@@ -949,7 +949,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.AssignStorage(output, evaluator.Evaluate(memory, state), evaluator.Origins(memory, state));
         }
 
-        if (evaluator.IsSetLookup(call.Method) && call.Argument("actualValue") is { } actual && WrittenArgument(actual) is { } element)
+        if (evaluator.CollectionLookupOutput(call) is { } actual && WrittenArgument(actual) is { } element)
         {
             state.AssignStorage(element, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create<IOperation>(call.Operation));
         }
@@ -1032,19 +1032,31 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var count = evaluator.EagerCallbackCount(call);
+        var createsDictionary = evaluator.IsDictionaryMaterialization(call.Method);
+        var valueSelector = createsDictionary ? call.Argument("elementSelector") : null;
+        if (createsDictionary && valueSelector is null)
+        {
+            state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
+        }
+
         var conversionSorting = QueryEvidence.None;
+        var usesCallbackValues = convertsCollection || valueSelector is not null;
         if (convertsCollection)
         {
             conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
+        }
+
+        if (usesCallbackValues)
+        {
             state.Assign(call.Operation, QueryEvidence.Mapped, []);
         }
 
-        if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
+        if (ApplyCallbackEffects(call, state, count, valueSelector) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
         }
 
-        if (convertsCollection)
+        if (usesCallbackValues)
         {
             if (evaluator.HasReferenceElements)
             {
@@ -1099,7 +1111,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => false
     };
 
-    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
+    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count, IArgumentOperation? valueSelector = null)
     {
         var aggregates = evaluator.IsSupportedAggregate(call.Method);
         if (aggregates)
@@ -1111,17 +1123,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
             && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
         var returnsResult = evaluator.IsCollectionConversion(call.Method) || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
-        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates);
+        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector);
         return resultSelector is null ? invoked : ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false);
     }
 
     private bool ApplyCallbacks(QueryValue.InvocationTarget call, QueryState state, IEnumerable<IArgumentOperation> callbacks,
-        int? count, bool returnsResult, bool aggregates)
+        int? count, bool returnsResult, bool aggregates, IArgumentOperation? valueSelector = null)
     {
         var targets = callbacks.SelectMany(argument =>
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
-                    returnsResult, aggregates: aggregates);
+                    returnsResult || argument == valueSelector, aggregates: aggregates);
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)

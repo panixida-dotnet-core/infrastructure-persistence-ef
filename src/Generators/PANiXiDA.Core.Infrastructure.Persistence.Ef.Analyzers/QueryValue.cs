@@ -267,6 +267,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.ISet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlySet`1"));
 
+    private bool IsDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IDictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2"));
+
     internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
 
     internal void StoreMethodGroupValue(InvocationTarget call, QueryState state) =>
@@ -393,7 +398,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(referenced, state) & QueryEvidence.Mapped;
         }
 
-        if (Selector(call) is not null)
+        if (Selector(call) is not null || IsDictionaryMaterialization(method))
         {
             return state.Get(call.Operation);
         }
@@ -581,7 +586,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
                 IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
                     => indexer.Instance,
-                IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsSetLookup(call.TargetMethod)
+                IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod)
                     => new InvocationTarget(call).Source,
                 IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
                 IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
@@ -620,7 +625,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         var materializes = method.Name is "ToArray" or "ToArrayAsync" or "ToList" or "ToListAsync" or "ToHashSet" or "ToHashSetAsync"
             && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)));
-        return materializes || IsCollectionCopy(method) ? call.Source : null;
+        return materializes || IsCollectionCopy(method) || (IsDictionaryMaterialization(method) && call.Argument("elementSelector") is null)
+            ? call.Source : null;
     }
 
     internal (IArgumentOperation? Element, IArgumentOperation? Sequence) WrittenElements(InvocationTarget call)
@@ -649,7 +655,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
-            || IsSet(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
+            || IsSet(type) || IsDictionary(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
     }
 
     private static bool IsArrayElementRead(IMethodSymbol method) =>
@@ -786,6 +792,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsCollectionConversion(IMethodSymbol method) => method.Name == "ConvertAll"
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
+
+    internal bool IsDictionaryMaterialization(IMethodSymbol method) => method.Name == "ToDictionary"
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
@@ -971,9 +980,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
 
-    internal bool IsSetLookup(IMethodSymbol method) =>
+    private bool IsCollectionLookup(IMethodSymbol method) =>
         method is { Name: "TryGetValue", IsStatic: false, Parameters.Length: 2 }
-        && IsSet(method.ContainingType) && method.Parameters[1].RefKind == RefKind.Out && !HasUnmappedDefault(method.Parameters[1].Type);
+        && (IsSet(method.ContainingType) || IsDictionary(method.ContainingType))
+        && method.Parameters[1].RefKind == RefKind.Out && !HasUnmappedDefault(method.Parameters[1].Type);
+
+    internal IArgumentOperation? CollectionLookupOutput(InvocationTarget call) => IsCollectionLookup(call.Method) ? call.Argument(1) : null;
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {
@@ -1101,6 +1113,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || IsSpan(owner)
             || IsArraySegment(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
+            || IsDictionary(owner)
             || IsReadOnlyCollection(owner));
     }
 
@@ -1111,6 +1124,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (property.Name == "Span" && IsMemory(owner))
             || (property.Name == "Array" && IsArraySegment(owner))
             || (property.Name == "Value" && IsNullable(owner))
+            || (property.Name == "Value" && PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.KeyValuePair`2")))
+            || (property.Name == "Values" && IsDictionary(owner))
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || IsTaskResult(property);
