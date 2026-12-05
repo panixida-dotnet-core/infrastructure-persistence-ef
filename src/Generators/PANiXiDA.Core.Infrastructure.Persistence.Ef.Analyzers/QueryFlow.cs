@@ -16,7 +16,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var outputs = new Dictionary<int, QueryState>();
         var edges = new Dictionary<ControlFlowBranch, QueryState>();
-        var returns = new Dictionary<int, QueryEvidence>();
+        var yields = new Dictionary<int, QueryEvidence>();
+        var exceptionalInputs = new Dictionary<int, Dictionary<int, QueryState>>();
         var blocks = graph.Blocks.Skip(region.FirstBlockOrdinal).Take(region.LastBlockOrdinal - region.FirstBlockOrdinal + 1)
             .Where(block => block.IsReachable && ExecutingRegion(block) == region);
         var pending = new Queue<BasicBlock>(blocks);
@@ -24,15 +25,34 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             cancellationToken.ThrowIfCancellationRequested();
             var block = pending.Dequeue();
-            var input = GetInput(block, edges, region, entry);
+            var exceptionalStates = exceptionalInputs.TryGetValue(block.Ordinal, out var handlerInputs) ? handlerInputs.Values : null;
+            var input = GetInput(block, edges, region, entry, exceptionalStates);
             if (input is null)
             {
                 continue;
             }
 
-            if (Process(block, input) is { } proof)
+            var handlers = GetHandlers(block, region).ToArray();
+            var exceptional = handlers.Length > 0 ? input.Copy() : null;
+            if (Process(block, input, exceptional) is { } proof)
             {
-                returns[block.Ordinal] = proof;
+                yields[block.Ordinal] = proof;
+            }
+
+            foreach (var handler in handlers)
+            {
+                var state = CompleteCleanup(handler.Cleanup, exceptional!) ?? new QueryState();
+                if (!exceptionalInputs.TryGetValue(handler.Ordinal, out var inputs))
+                {
+                    inputs = new Dictionary<int, QueryState>();
+                    exceptionalInputs.Add(handler.Ordinal, inputs);
+                }
+
+                if (!inputs.TryGetValue(block.Ordinal, out var previousException) || !previousException.SameAs(state))
+                {
+                    inputs[block.Ordinal] = state;
+                    pending.Enqueue(graph.Blocks[handler.Ordinal]);
+                }
             }
 
             if (outputs.TryGetValue(block.Ordinal, out var previous) && previous.SameAs(input))
@@ -45,8 +65,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             Propagate(block.ConditionalSuccessor, input);
         }
 
-        QueryEvidence? result = returns.Count > 0
-            ? returns.Values.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
+        var returned = edges.Where(pair => IsValueReturn(pair.Key)).Select(pair => pair.Value.Get(pair.Key));
+        var results = returned.Concat(yields.Values).ToArray();
+        QueryEvidence? result = results.Length > 0
+            ? results.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
         var completed = Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
             .Select(pair => pair.Value));
         return (result, completed);
@@ -58,18 +80,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return;
             }
 
-            foreach (var cleanup in branch.FinallyRegions)
+            if (IsValueReturn(branch))
             {
-                var completion = AnalyzeRegion(cleanup, output).Completed;
-                if (completion is null)
-                {
-                    return;
-                }
-
-                output = completion;
+                var value = branch.Source.BranchValue!;
+                output = output.Copy();
+                output.Assign(branch, value, evaluator.Evaluate(value, output));
             }
 
-            edges[branch] = output;
+            if (CompleteCleanup(branch.FinallyRegions, output) is not { } completedOutput)
+            {
+                return;
+            }
+
+            edges[branch] = completedOutput;
             if (branch.Destination is { IsReachable: true } next && ExecutingRegion(next) == region)
             {
                 pending.Enqueue(next);
@@ -77,7 +100,49 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private ControlFlowRegion ExecutingRegion(BasicBlock block)
+    private QueryState? CompleteCleanup(IEnumerable<ControlFlowRegion> regions, QueryState state)
+    {
+        foreach (var cleanup in regions)
+        {
+            if (AnalyzeRegion(cleanup, state).Completed is not { } completed)
+            {
+                return null;
+            }
+
+            state = completed;
+        }
+
+        return state;
+    }
+
+    private static IEnumerable<(int Ordinal, ControlFlowRegion[] Cleanup)> GetHandlers(BasicBlock block, ControlFlowRegion limit)
+    {
+        var finalizers = new List<ControlFlowRegion>();
+        for (var current = block.EnclosingRegion; current != limit && current.EnclosingRegion is { } parent; current = parent)
+        {
+            if (current.Kind != ControlFlowRegionKind.Try)
+            {
+                continue;
+            }
+
+            if (parent.Kind == ControlFlowRegionKind.TryAndFinally)
+            {
+                finalizers.Add(parent.NestedRegions[1]);
+            }
+            else if (parent.Kind == ControlFlowRegionKind.TryAndCatch)
+            {
+                foreach (var handler in parent.NestedRegions.Skip(1))
+                {
+                    yield return (handler.FirstBlockOrdinal, finalizers.ToArray());
+                }
+            }
+        }
+    }
+
+    private static bool IsValueReturn(ControlFlowBranch branch) =>
+        branch.Semantics == ControlFlowBranchSemantics.Return && branch.Source.BranchValue is not null;
+
+    private static ControlFlowRegion ExecutingRegion(BasicBlock block)
     {
         var region = block.EnclosingRegion;
         while (region.Kind != ControlFlowRegionKind.Finally && region.EnclosingRegion is { } parent)
@@ -89,19 +154,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private static QueryState? GetInput(BasicBlock block, Dictionary<ControlFlowBranch, QueryState> edges,
-        ControlFlowRegion region, QueryState entry)
+        ControlFlowRegion region, QueryState entry, IEnumerable<QueryState>? exceptional)
     {
         if (block.Ordinal == region.FirstBlockOrdinal)
         {
             return entry.Copy();
         }
 
-        if (block.Predecessors.IsEmpty)
-        {
-            return new QueryState();
-        }
-
-        return Merge(block.Predecessors.Where(edges.ContainsKey).Select(branch => edges[branch]));
+        var ordinary = block.Predecessors.Where(edges.ContainsKey).Select(branch => edges[branch]);
+        return Merge(ordinary.Concat(exceptional ?? []));
     }
 
     private static QueryState? Merge(IEnumerable<QueryState> states)
@@ -122,12 +183,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return input;
     }
 
-    private QueryEvidence? Process(BasicBlock block, QueryState state)
+    private QueryEvidence? Process(BasicBlock block, QueryState state, QueryState? exceptional)
     {
         QueryEvidence? result = null;
         foreach (var operation in block.Operations)
         {
-            ApplyEffects(operation, state);
+            ApplyEffects(operation, state, exceptional);
             if (operation is IReturnOperation { Kind: OperationKind.YieldReturn } yielded)
             {
                 result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded.ReturnedValue, state);
@@ -136,18 +197,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (block.BranchValue is { } value)
         {
-            ApplyEffects(value, state);
-            if (block.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return
-                || block.ConditionalSuccessor?.Semantics == ControlFlowBranchSemantics.Return)
-            {
-                result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(value, state);
-            }
+            ApplyEffects(value, state, exceptional);
         }
 
         return result;
     }
 
-    private void ApplyEffects(IOperation operation, QueryState state)
+    private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional)
     {
         if (operation is IFlowAnonymousFunctionOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)
         {
@@ -156,7 +212,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         foreach (var child in operation.ChildOperations)
         {
-            ApplyEffects(child, state);
+            ApplyEffects(child, state, exceptional);
         }
 
         switch (operation)
@@ -191,6 +247,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 break;
         }
+
+        exceptional?.Intersect(state);
     }
 
     private static void ApplyCollectionMutation(IInvocationOperation call, QueryState state)

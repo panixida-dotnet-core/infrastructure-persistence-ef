@@ -32,6 +32,7 @@ internal sealed class QueryState
     internal QueryState Copy() => new(this);
     internal QueryEvidence Get(ILocalSymbol local) => Read(local).Evidence;
     internal QueryEvidence Get(CaptureId capture) => Read(capture).Evidence;
+    internal QueryEvidence Get(ControlFlowBranch branch) => Read(branch).Evidence;
 
     internal void Assign(object target, IOperation value, QueryEvidence evidence)
     {

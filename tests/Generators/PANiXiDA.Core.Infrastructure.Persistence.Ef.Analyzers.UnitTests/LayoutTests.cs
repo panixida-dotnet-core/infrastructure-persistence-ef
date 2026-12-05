@@ -205,6 +205,57 @@ public sealed class LayoutTests
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF082");
     }
 
+    [Theory(DisplayName = "Invalid component declarations are diagnosed even when they are non-concrete")]
+    [InlineData("internal abstract class", "PANEF078")]
+    [InlineData("internal readonly struct", "PANEF078")]
+    [InlineData("internal class", "PANEF078")]
+    public async Task ComponentShape(string declaration, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", $$"""
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using Sample.Game.Application.Heroes.Read.Details;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                {{declaration}} HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Mapper placement checks the Application model and mapped database aggregate")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "HeroReadDbModel", "")]
+    [InlineData("Sample.Game.Application.Heroes", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "OrphanReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "ChildReadDbModel", "PANEF079")]
+    public async Task MapperSliceAndAggregate(string modelNamespace, string databaseType, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", $$"""
+            namespace {{modelNamespace}};
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", $$"""
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using {{modelNamespace}};
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class {{databaseType}} : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                internal sealed class HeroReadModelMapper : IReadModelMapper<int, {{databaseType}}, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{databaseType}}> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application, s_domain.Value]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PANEF082").Select(diagnostic => diagnostic.Id)));
+    }
+
     [Theory(DisplayName = "EF naming and length checks bind actual methods and public domain constants")]
     [InlineData("HeroName.MaxLength", true, "PANEF087,PANEF087,PANEF087")]
     [InlineData("Other.MaxLength", true, "PANEF087,PANEF087,PANEF087,PANEF129")]

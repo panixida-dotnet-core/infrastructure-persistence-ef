@@ -76,6 +76,51 @@ public sealed class PersistenceCodeFixTests
         Assert.Empty(await GetActionsAsync(document, id));
     }
 
+    [Fact(DisplayName = "A single ILIKE fix preserves the receiver and argument order")]
+    public async Task NamesStaticArguments()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ILike.Replace("EF.Functions.ILike(value,", "NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value,", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF146"));
+        var solution = await ApplyAsync(action);
+        var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("ILike(EF.Functions, matchExpression: value, pattern:", updated.ToString());
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+    }
+
+    [Fact(DisplayName = "A partial repository is sealed without moving its partial modifier")]
+    public async Task SealsAPartialRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("internal class", "internal partial class", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var solution = await ApplyAsync(action);
+        var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("internal sealed partial class Adapter", updated.ToString());
+    }
+
+    [Theory(DisplayName = "Sealing declines external friends and protected extension points")]
+    [InlineData("friend")]
+    [InlineData("protected")]
+    [InlineData("virtual")]
+    public async Task DeclinesUnverifiedSealing(string scenario)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = scenario switch
+        {
+            "friend" => ReadRepository.Replace("namespace Sample", """
+                [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("External.Consumer")]
+                namespace Sample
+                """, StringComparison.Ordinal),
+            "protected" => ReadRepository.Replace("    public Task<bool> AnyAsync", "    protected int Value => 0;\n    public Task<bool> AnyAsync", StringComparison.Ordinal),
+            _ => ReadRepository.Replace("    public Task<bool> AnyAsync", "    public virtual Task<bool> AnyAsync", StringComparison.Ordinal)
+        };
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+    }
+
     [Fact(DisplayName = "A semantic rename updates a dependent project's reference to an internal repository")]
     public async Task RenamesReferencesAcrossProjects()
     {

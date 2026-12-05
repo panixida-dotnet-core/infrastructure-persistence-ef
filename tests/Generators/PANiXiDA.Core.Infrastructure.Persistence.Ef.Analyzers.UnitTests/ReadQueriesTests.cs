@@ -29,6 +29,9 @@ public sealed class ReadQueriesTests
     [InlineData("IQueryable<HeroReadModel>", Sorted + ".AsEnumerable().AsQueryable()", "")]
     [InlineData("IAsyncEnumerable<HeroReadModel>", Sorted + ".AsAsyncEnumerable()", "")]
     [InlineData("HeroReadModel[]", "Array.Empty<HeroReadModel>()", "")]
+    [InlineData("HeroReadModel[]", "new HeroReadModel[0]", "")]
+    [InlineData("HeroReadModel[]", "new HeroReadModel[1]", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "[]", "")]
     [InlineData("IEnumerable<HeroReadModel>", "Enumerable.Empty<HeroReadModel>()", "")]
     [InlineData("HeroReadModel?", "null", "")]
     [InlineData("HeroReadModel?", "Result.Success(" + Project + ".First()).Value", "")]
@@ -41,6 +44,49 @@ public sealed class ReadQueriesTests
     public async Task Materializers(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
+    [Theory(DisplayName = "Awaited and asynchronous materializers use the returned source")]
+    [InlineData("await " + Sorted + ".ToArrayAsync().ConfigureAwait(false)", "")]
+    [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PANEF143")]
+    [InlineData("await " + Sorted + ".AsAsyncEnumerable().Take(1).ToArrayAsync()", "")]
+    [InlineData("await new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).AsTask()", "")]
+    [InlineData("await new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).ConfigureAwait(false)", "")]
+    public async Task AwaitedResults(string expression, string expected)
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel[]> Read(bool choice) => {expression};", expected);
+    }
+
+    [Theory(DisplayName = "An empty result path does not excuse a nonempty unprojected path")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Sorted + ".ToArray();", "")]
+    [InlineData("if (choice) throw new Exception(); return " + Sorted + ".ToArray();", "")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Project + ".ToArray();", "PANEF143")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return [new HeroReadModel()];", "PANEF143,PANEF145")]
+    [InlineData("var query = " + Sorted + "; while (choice) { query = " + Project + "; choice = false; } return query.ToArray();", "PANEF143")]
+    [InlineData("var query = " + Sorted + "; while (choice) { query = " + Sorted + "; choice = false; } return query.ToArray();", "")]
+    [InlineData("var query = " + Sorted + "; Change(out query); return query.ToArray();", "PANEF143,PANEF145")]
+    public async Task ReachableResults(string body, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice) { {{body}} }
+            private void Change(out IQueryable<HeroReadModel> query) { query = {{Project}}; }
+            """, expected);
+    }
+
+    [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
+    public async Task RequiresMatchingSorter()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel[] Read(bool choice) => WrongSorter.ApplySorting(HeroMapper.ProjectTo(Query), SortingParameters.None).ToArray();
+            """, "PANEF143,PANEF145", """
+            internal sealed record OtherReadModel : IReadModel;
+            internal sealed class WrongSorter : IReadModelSorting<OtherReadModel>
+            {
+                public static SortingParameters DefaultSorting => SortingParameters.None;
+                public static IQueryable<OtherReadModel> ApplySorting(IQueryable<OtherReadModel> query, SortingParameters sorting) => query;
+                public static IQueryable<HeroReadModel> ApplySorting(IQueryable<HeroReadModel> query, SortingParameters sorting) => query;
+            }
+            """);
     }
 
     [Theory(DisplayName = "Branch assignments and unused calls are tracked separately")]
@@ -106,6 +152,9 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Inserted items invalidate evidence from the original query")]
     [InlineData("return new List<HeroReadModel>(" + Sorted + ");", "")]
+    [InlineData("return new List<HeroReadModel>();", "")]
+    [InlineData("return new List<HeroReadModel>(4);", "")]
+    [InlineData("return new List<HeroReadModel> { new HeroReadModel() };", "PANEF143,PANEF145")]
     [InlineData("return new List<HeroReadModel>(" + Sorted + ") { new HeroReadModel() };", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); list.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); list[0] = new HeroReadModel(); return list;", "PANEF143,PANEF145")]
@@ -115,11 +164,41 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); list.Reverse(); return list;", "PANEF143")]
     [InlineData("var array = " + Sorted + ".ToArray(); array[0] = new HeroReadModel(); return array;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); try { GC.KeepAlive(choice); } finally { list.Insert(0, new HeroReadModel()); } return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list.Add(new HeroReadModel()); }", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list = new List<HeroReadModel>(); }", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var unused = new List<HeroReadModel>(); unused.Add(new HeroReadModel()); return list;", "")]
     [InlineData("return [.." + Sorted + "];", "")]
     public async Task Mutations(string statements, string expected)
     {
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {statements} }}", expected);
+    }
+
+    [Theory(DisplayName = "Catch handlers preserve input evidence across possible exceptional paths")]
+    [InlineData("try { GC.KeepAlive(choice); } catch { return query.ToArray(); }", "")]
+    [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { GC.KeepAlive(choice); } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "")]
+    [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PANEF143")]
+    public async Task CatchPaths(string statement, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statement} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "Explicit LINQ fallback values require their own mapper evidence")]
+    [InlineData("FirstOrDefault", "new HeroReadModel()", "PANEF145")]
+    [InlineData("SingleOrDefault", "new HeroReadModel()", "PANEF145")]
+    [InlineData("SingleOrDefault", "HeroMapper.ProjectTo(Query).First()", "")]
+    public async Task ExplicitFallback(string method, string fallback, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {Project}.AsEnumerable().{method}({fallback});", expected);
+    }
+
+    [Theory(DisplayName = "Nullable value-type read models still require mapping")]
+    [InlineData("HeroReadModel?", "new HeroReadModel()", "PANEF145")]
+    [InlineData("Task<HeroReadModel?>", "Task.FromResult<HeroReadModel?>(new HeroReadModel())", "PANEF145")]
+    [InlineData("HeroReadModel?", Project + ".First()", "")]
+    public async Task NullableValueModel(string result, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {result} Read(bool choice) => {expression};", expected, modelAsStruct: true);
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]
@@ -128,9 +207,9 @@ public sealed class ReadQueriesTests
     [InlineData("int, HeroReadDbModel, OtherReadModel", "HeroReadDbModel", "OtherReadModel")]
     public async Task WrongMapper(string arguments, string input, string output)
     {
-        await AnalyzeAsync("""
-            public HeroReadModel? Read(bool choice) =>
-                WrongMapper.ProjectTo(default!).OfType<HeroReadModel>().FirstOrDefault();
+        var result = output == "HeroReadModel" ? "HeroReadModel" : "IReadModel";
+        await AnalyzeAsync($$"""
+            public {{result}}? Read(bool choice) => WrongMapper.ProjectTo(default!).FirstOrDefault();
             """, "PANEF145", $$"""
             internal sealed class LongDbModel : ReadDbModel<long>;
             internal sealed class OtherDbModel : ReadDbModel<int>;
@@ -142,7 +221,7 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    private static async Task AnalyzeAsync(string method, string expected, string extra = "")
+    private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Repository.cs", $$"""
             using System;
@@ -163,7 +242,7 @@ public sealed class ReadQueriesTests
             using PANiXiDA.Core.ResultPattern;
             namespace Sample.Game.Infrastructure;
             internal sealed class HeroReadDbModel : ReadDbModel<int>;
-            internal sealed record HeroReadModel : IReadModel;
+            internal {{(modelAsStruct ? "readonly record struct" : "sealed record")}} HeroReadModel : IReadModel;
             internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                 : ReadDbContext<GameReadDbContext>(options);
             internal sealed class HeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>

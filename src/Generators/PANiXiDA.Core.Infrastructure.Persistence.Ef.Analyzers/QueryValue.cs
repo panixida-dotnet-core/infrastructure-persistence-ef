@@ -9,14 +9,19 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, INamedTypeSymbol? repository)
 {
+    private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
+    {
+        "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
+        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "FirstOrDefaultAsync", "SingleOrDefaultAsync",
+        "FirstAsync", "SingleAsync", "First", "FirstOrDefault", "Single", "SingleOrDefault"
+    };
+
     internal QueryEvidence Evaluate(IOperation? operation, QueryState state)
     {
         return operation switch
         {
             IAwaitOperation awaited => Evaluate(awaited.Operation, state),
-            IConversionOperation conversion when conversion.OperatorMethod is null
-                || PersistenceSymbols.IsDefinition(conversion.OperatorMethod.ContainingType, module.Type(PersistenceSymbols.GenericResult))
-                => Evaluate(conversion.Operand, state),
+            IConversionOperation { OperatorMethod: null } conversion => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
@@ -24,16 +29,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             IObjectCreationOperation creation => Creation(creation, state),
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
-            IArrayCreationOperation { Initializer: { } initializer }
-                => Collection(initializer.ElementValues, state),
+            IArrayCreationOperation array => ArrayCreation(array, state),
             ICollectionExpressionOperation collection => Collection(collection.Elements, state),
             ISpreadOperation spread => Evaluate(spread.Operand, state),
-            IConditionalOperation conditional => Evaluate(conditional.WhenTrue, state) & Evaluate(conditional.WhenFalse, state),
-            ICoalesceOperation coalesce => Evaluate(coalesce.Value, state) & Evaluate(coalesce.WhenNull, state),
-            IThrowOperation => QueryEvidence.Both,
             { ConstantValue: { HasValue: true, Value: null } } => QueryEvidence.Both,
             _ => QueryEvidence.None
         };
+    }
+
+    private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)
+    {
+        if (array.Initializer is { } initializer)
+        {
+            return Collection(initializer.ElementValues, state);
+        }
+
+        return array.DimensionSizes.Any(size => size.ConstantValue is { HasValue: true, Value: 0 })
+            ? QueryEvidence.Both : QueryEvidence.None;
     }
 
     private QueryEvidence Collection(IEnumerable<IOperation> elements, QueryState state)
@@ -60,15 +72,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             return Evaluate(creation.Arguments.FirstOrDefault()?.Value, state);
         }
 
-        var collection = creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection");
-        if (collection is not null
-            && creation.Syntax is not BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 }
-            && PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.List`1")))
+        if (!PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.List`1"))
+            || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
-            return Evaluate(collection.Value, state);
+            return QueryEvidence.None;
         }
 
-        return QueryEvidence.None;
+        var collection = creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection");
+        return collection is null ? QueryEvidence.Both : Evaluate(collection.Value, state);
     }
 
     private QueryEvidence Invocation(IInvocationOperation call, QueryState state)
@@ -99,7 +110,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
         if (IsPassThrough(method) || IsIterationMember(method))
         {
-            return Evaluate(Source(call), state);
+            var source = Evaluate(Source(call), state);
+            var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
+            return fallback is null ? source : source & Evaluate(fallback.Value, state);
         }
 
         if (ReadQueries.IsPage(type, module) && name == "Create")
@@ -107,8 +120,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             return Evaluate(call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value, state);
         }
 
-        if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.Result))
-            || PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.GenericResult)))
+        if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.Result)))
         {
             return name switch
             {
@@ -148,9 +160,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"))
             || PersistenceSymbols.IsDefinition(type, module.Type("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")))
         {
-            return name is "ToListAsync" or "ToArrayAsync" or "ToList" or "ToArray" or "Where" or "Take" or "Skip"
-                or "AsQueryable" or "AsAsyncEnumerable" or "ToAsyncEnumerable" or "AsEnumerable" or "FirstOrDefaultAsync"
-                or "SingleOrDefaultAsync" or "FirstAsync" or "SingleAsync" or "First" or "FirstOrDefault" or "Single" or "SingleOrDefault";
+            return s_sequenceOperators.Contains(name);
         }
 
         return name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
@@ -163,7 +173,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
     {
         var owner = property.ContainingType;
         return IsIterationMember(property)
-            || (property.Name == "Value" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
+            || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || (property.Name == "Result" && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task`1"))
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.ValueTask`1"))));

@@ -81,7 +81,7 @@ internal static class ReadQueries
                 break;
             }
 
-            if (IsWrapper(named, module))
+            if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T || IsWrapper(named, module))
             {
                 type = named.TypeArguments[0];
                 continue;
