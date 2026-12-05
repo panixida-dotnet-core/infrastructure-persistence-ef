@@ -731,7 +731,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (!functions.ActiveCombinations.Add(target))
             {
-                return UnknownDelegateEffects(call, state);
+                return Unresolved(state);
             }
 
             try
@@ -740,8 +740,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 {
                     return Merge(DelegateInvocationLists([target], state, []).Select(list => list.Aggregate(state, (input, candidate) =>
                         candidate is not null
-                            ? AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? UnknownDelegateEffects(call, input)
-                            : UnknownDelegateEffects(call, input))));
+                            ? AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? Unresolved(input)
+                            : Unresolved(input))));
                 }
 
                 return Invoke(combination.Second, Invoke(combination.First, state));
@@ -760,13 +760,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     bindArguments: bindArguments, callback: callback),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
                 AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callback),
-            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments),
+            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments, callback),
             _ => null
         };
 
         QueryState Invoke(IEnumerable<IOperation> targets, QueryState input) => Merge(targets.Select(candidate =>
-            AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? UnknownDelegateEffects(call, input)))
-            ?? UnknownDelegateEffects(call, input);
+            AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? Unresolved(input))) ?? Unresolved(input);
+
+        QueryState Unresolved(QueryState input) => bindArguments ? UnknownDelegateEffects(call, input) : UnknownCallback(call, input, callback);
     }
 
     private IEnumerable<ImmutableArray<IOperation?>> DelegateInvocationLists(
@@ -835,9 +836,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 || (first.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
                     && second.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))));
 
-    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments)
+    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments, Callback callback)
     {
-        var effects = state.Copy();
+        var effects = bindArguments ? state.Copy() : UnknownCallback(call, state, callback);
         var mutation = CollectionMutation(reference.Method);
         if (mutation != QueryEvidence.None)
         {
@@ -1042,7 +1043,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
                     call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method), aggregates: aggregates);
-                return evaluator.CallableOrigins(argument, state).Select(target => (Target: target, Callback: callback));
+                return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)
         {
@@ -1074,20 +1075,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return true;
 
         QueryState? Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
-            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback.ForInvocation(initial))
-            ?? UnknownCallback(input)));
-
-        QueryState UnknownCallback(QueryState input)
         {
-            if (!aggregates)
-            {
-                return input;
-            }
+            var callback = target.Callback.ForInvocation(initial);
+            return (target.Target is { } operation ? AnalyzeDelegateTarget(operation, call.Operation, input, bindArguments: false, callback: callback) : null)
+                ?? UnknownCallback(call.Operation, input, callback);
+        }));
+    }
 
-            var unknown = input.Copy();
-            unknown.Assign(call.Operation, QueryEvidence.None, unknown.GetOrigins(call.Operation));
-            return unknown;
+    private QueryState UnknownCallback(IInvocationOperation call, QueryState input, Callback callback)
+    {
+        var unknown = input.Copy();
+        if (evaluator.HasReferenceElements && !callback.Arguments.IsDefaultOrEmpty)
+        {
+            var origins = callback.Arguments.SelectMany(argument => argument.Origins);
+            unknown.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(origins, unknown));
         }
+
+        if (callback.Aggregates || callback.ReturnsResult)
+        {
+            unknown.Assign(call, QueryEvidence.None, unknown.GetOrigins(call));
+        }
+
+        return unknown;
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,

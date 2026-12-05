@@ -97,6 +97,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArgumentOperation argument => Origins(argument.Value, state),
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
+            IParameterReferenceOperation { Type.TypeKind: TypeKind.Delegate } parameter when state.GetOrigins(parameter.Parameter).IsEmpty
+                => ImmutableHashSet.Create<IOperation>(parameter),
             IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
             ISimpleAssignmentOperation assignment => Origins(assignment.Value, state),
@@ -500,9 +502,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsArraySlice(IArrayElementReferenceOperation element) => element.Indices.Length == 1
         && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range"));
 
-    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state)
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state) =>
+        ElementCollectionOrigins(Origins(element, state), state);
+
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IEnumerable<IOperation> origins, QueryState state)
     {
-        return Origins(element, state).SelectMany(origin =>
+        return origins.SelectMany(origin =>
         {
             var collection = origin switch
             {

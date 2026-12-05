@@ -467,6 +467,33 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Unresolved callbacks can change the order of shared reference elements")]
+    [InlineData("items.ForEach(update);", "PANEF143")]
+    [InlineData("Array.ForEach(items.ToArray(), update);", "PANEF143")]
+    [InlineData("_ = items.Any(match);", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(items); copy.ForEach(update);", "PANEF143")]
+    [InlineData("Action<HeroReadModel> callback = choice ? update : item => { }; items.ForEach(callback);", "PANEF143")]
+    [InlineData("Action<HeroReadModel> callback = item => { }; callback += update; items.ForEach(callback);", "PANEF143")]
+    [InlineData("Action<Action<HeroReadModel>> each = items.ForEach; each(update);", "PANEF143")]
+    [InlineData("items.ForEach(UpdateKey);", "PANEF143")]
+    [InlineData("new List<HeroReadModel>().ForEach(update);", "")]
+    [InlineData("var other = " + Sorted + ".ToList(); other.ForEach(update);", "")]
+    [InlineData("items.ForEach(item => _ = item.SortKey);", "")]
+    public async Task UnresolvedElementCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read(bool choice, Action<HeroReadModel> update, Func<HeroReadModel, bool> match) { var items = {{Sorted}}.ToList(); {{statements}} return items; }
+            private static void UpdateKey(HeroReadModel item) => item.SortKey++;
+            """, expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "A callback taking a value model by value keeps collection ordering")]
+    public async Task UnresolvedValueElementCallback()
+    {
+        await AnalyzeAsync($"public List<HeroReadModel> Read(Action<HeroReadModel> update) {{ var items = {Sorted}.ToList(); items.ForEach(update); return items; }}", "", modelAsStruct: true);
+    }
+
     [Theory(DisplayName = "Shallow copies share projected elements and keep independent storage")]
     [InlineData("var copy = items.ToArray(); copy[0].SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("var copy = items.ToArray(); items[0].SortKey = int.MaxValue; items = copy;", "PANEF143")]
