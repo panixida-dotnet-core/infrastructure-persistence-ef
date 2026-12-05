@@ -504,13 +504,16 @@ public sealed class ReadQueriesTests
     [InlineData("try { throw new Exception(); } catch (Exception) when (choice && (query = " + Project + ") == null) { throw; } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Sorted + ") == null) { throw; } catch { return query.ToArray(); }", "")]
     [InlineData("try { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { try { throw new Exception(); } finally { query = " + Project + "; } } catch (Exception) when ((query = " + Sorted + ") != null) { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { try { throw new Exception(); } finally { query = " + Sorted + "; } } catch (Exception) when ((query = " + Project + ") != null) { return query.ToArray(); }", "")]
+    [InlineData("try { try { throw new Exception(); } finally { query = prior; } } catch (Exception) when ((prior = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Sorted + "; choice = false; } }", "")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = Array.Empty<HeroReadModel>().AsQueryable(); choice = false; } }", "")]
     public async Task CatchPaths(string statement, string expected)
     {
-        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statement} return query.ToArray(); }}", expected);
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statement} return query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Constant loop conditions exclude impossible backward edges")]
@@ -1404,6 +1407,10 @@ public sealed class ReadQueriesTests
     [InlineData("ValueTask", "_ = Sort().ConfigureAwait(false).GetAwaiter().GetResult();", "")]
     [InlineData("Task", "Sort().Wait();", "")]
     [InlineData("Task", "Sort().Wait(default(System.Threading.CancellationToken));", "")]
+    [InlineData("Task", "Task.WaitAll(Sort());", "")]
+    [InlineData("Task", "var tasks = new Task[] { Sort() }; Task.WaitAll(tasks, default(System.Threading.CancellationToken));", "")]
+    [InlineData("Task", "Task.WaitAll(tasks: [Sort()]);", "")]
+    [InlineData("Task", "_ = Task.WaitAll(new Task[] { Sort() }, 0);", "PANEF143")]
     [InlineData("Task", "_ = Sort().Wait(0);", "PANEF143")]
     [InlineData("Task", "_ = Sort(); _ = Task.FromResult(true).Result;", "PANEF143")]
     public async Task SynchronousTaskCompletion(string taskType, string consume, string expected)

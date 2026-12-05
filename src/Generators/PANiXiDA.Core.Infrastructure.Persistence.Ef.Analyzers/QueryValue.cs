@@ -477,6 +477,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsWhenAll(IMethodSymbol method) => method is { Name: "WhenAll", IsStatic: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
 
+    internal bool IsWaitAll(IMethodSymbol method) => method is { Name: "WaitAll", IsStatic: true, ReturnsVoid: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+
     internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
     {
         IArgumentOperation argument => TaskComponents(argument.Value),
