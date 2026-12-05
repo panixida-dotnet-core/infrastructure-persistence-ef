@@ -579,7 +579,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 observed.Assign(call, evidence, ImmutableHashSet.Create<IOperation>(call));
                 return observed;
             }
-            if (method.IsAsync && call.Parent is not IAwaitOperation)
+            if (method.IsAsync && !evaluator.IsAwaited(call))
             {
                 var possible = state.Copy();
                 possible.Intersect(completion ?? new QueryState());

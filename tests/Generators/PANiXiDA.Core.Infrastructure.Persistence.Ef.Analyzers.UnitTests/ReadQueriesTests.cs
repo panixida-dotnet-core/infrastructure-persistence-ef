@@ -281,6 +281,17 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {Project}.AsEnumerable().{method}({fallback});", expected);
     }
 
+    [Theory(DisplayName = "DefaultIfEmpty checks the source and any non-null default value")]
+    [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty().First()", false, "")]
+    [InlineData("HeroReadModel", Project + ".DefaultIfEmpty().First()", true, "PANEF145")]
+    [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty(new HeroReadModel()).First()", false, "PANEF145")]
+    [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty(" + Project + ".First()).First()", false, "")]
+    [InlineData("IEnumerable<HeroReadModel?>", Sorted + ".DefaultIfEmpty()", false, "")]
+    public async Task DefaultIfEmpty(string type, string expression, bool modelAsStruct, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected, modelAsStruct: modelAsStruct);
+    }
+
     [Theory(DisplayName = "Nullable value-type read models still require mapping")]
     [InlineData("HeroReadModel?", "new HeroReadModel()", "PANEF145")]
     [InlineData("Task<HeroReadModel?>", "Task.FromResult<HeroReadModel?>(new HeroReadModel())", "PANEF145")]
@@ -652,15 +663,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An asynchronous local call must complete before its assignments can establish evidence")]
-    [InlineData("await Reset();", "")]
-    [InlineData("_ = Reset();", "PANEF143")]
-    public async Task AsyncFunctionEffects(string call, string expected)
+    [InlineData("Task", "await Reset();", "")]
+    [InlineData("Task", "_ = Reset();", "PANEF143")]
+    [InlineData("Task", "await Reset().ConfigureAwait(false);", "")]
+    [InlineData("Task", "_ = Reset().ConfigureAwait(false);", "PANEF143")]
+    [InlineData("ValueTask", "await Reset().ConfigureAwait(false);", "")]
+    [InlineData("ValueTask", "await Reset().AsTask().ConfigureAwait(false);", "")]
+    public async Task AsyncFunctionEffects(string returnType, string call, string expected)
     {
         await AnalyzeAsync($$"""
             public async Task<HeroReadModel[]> Read(bool choice)
             {
                 var query = {{Project}};
-                async Task Reset()
+                async {{returnType}} Reset()
                 {
                     await Task.Yield();
                     query = {{Sorted}};

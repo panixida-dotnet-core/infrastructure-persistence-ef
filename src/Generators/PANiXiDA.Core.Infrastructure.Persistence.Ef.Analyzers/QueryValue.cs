@@ -15,7 +15,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
-        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast"
+        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast",
+        "DefaultIfEmpty"
     };
 
     private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
@@ -28,7 +29,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
     {
         "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable",
-        "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast"
+        "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast", "DefaultIfEmpty"
     };
 
     private static readonly HashSet<string> s_primaryOrdering = new(StringComparer.Ordinal)
@@ -217,6 +218,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
+            if (name == "DefaultIfEmpty" && fallback is null && method.TypeArguments.Length == 1
+                && method.TypeArguments[0] is { IsValueType: true } element
+                && element.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+            {
+                return source & QueryEvidence.Sorted;
+            }
+
             return fallback is null ? source : source & Evaluate(fallback, state);
         }
 
@@ -276,20 +284,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var type = method.ContainingType;
         var name = method.Name;
-        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task")))
+        if (IsAwaitable(type))
         {
-            return name is "FromResult" or "ConfigureAwait";
-        }
-
-        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask")))
-        {
-            return name == "FromResult";
-        }
-
-        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))
-            || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1")))
-        {
-            return name is "ConfigureAwait" or "AsTask";
+            return name is "FromResult" or "ConfigureAwait" or "AsTask";
         }
 
         if (IsLinq(type))
@@ -304,6 +301,33 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
+
+    private bool IsAwaitable(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    internal bool IsAwaited(IInvocationOperation call)
+    {
+        IOperation current = call;
+        while (current.Parent is { } parent)
+        {
+            switch (parent)
+            {
+                case IAwaitOperation:
+                    return true;
+                case IConversionOperation { OperatorMethod: null }:
+                case IInvocationOperation wrapper when wrapper.Instance == current && IsAwaitable(wrapper.TargetMethod.ContainingType)
+                    && wrapper.TargetMethod.Name is "ConfigureAwait" or "AsTask":
+                    current = parent;
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return false;
+    }
 
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
