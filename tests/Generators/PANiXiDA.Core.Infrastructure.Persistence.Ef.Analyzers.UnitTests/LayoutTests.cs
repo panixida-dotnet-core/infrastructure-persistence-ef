@@ -127,14 +127,15 @@ public sealed class LayoutTests
     }
 
     [Theory(DisplayName = "Auditable and plain entity configurations have distinct diagnostics")]
-    [InlineData(true, "Outside", "PANEF084,PANEF086")]
-    [InlineData(false, "Outside", "PANEF085,PANEF087")]
-    [InlineData(true, "Persistence/Features/Heroes/Write", "PANEF086")]
-    public async Task ConfigurationPlacement(bool auditable, string folder, string expected)
+    [InlineData(true, "Outside/Config.cs", "PANEF084,PANEF086")]
+    [InlineData(false, "Outside/Config.cs", "PANEF085,PANEF087")]
+    [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PANEF086")]
+    [InlineData(false, "Outside/Config.Designer.cs", "")]
+    public async Task ConfigurationPlacement(bool auditable, string path, string expected)
     {
         var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
         var method = auditable ? "protected override void ConfigureEntity" : "public void Configure";
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([($"{folder}/Config.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(path, $$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Write;

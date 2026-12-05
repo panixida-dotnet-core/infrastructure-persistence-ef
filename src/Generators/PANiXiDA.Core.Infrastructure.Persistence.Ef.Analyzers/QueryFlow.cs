@@ -246,15 +246,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             case IFlowCaptureOperation capture:
                 Assign(state, capture.Id, capture.Value);
+                state.BindStorage(capture.Id, Storage(capture.Value));
                 break;
             case IArgumentOperation argument:
                 evaluator.CaptureEvaluation(argument, state);
                 break;
-            case ISimpleAssignmentOperation { Target: ILocalReferenceOperation local } assignment:
-                Assign(state, local.Local, assignment.Value);
+            case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
+                state.BindStorage(storage, Storage(assignment.Value));
                 break;
-            case ISimpleAssignmentOperation { Target: IParameterReferenceOperation parameter } assignment:
-                Assign(state, parameter.Parameter, assignment.Value);
+            case ISimpleAssignmentOperation assignment when Storage(assignment.Target) is { } storage:
+                state.AssignStorage(storage, evaluator.Evaluate(assignment.Value, state), evaluator.Origins(assignment.Value, state));
                 break;
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
@@ -304,9 +305,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     IIncrementOrDecrementOperation increment => increment.Target,
                     _ => null
                 };
-                if (Storage(changed) is { } storage)
+                if (Storage(changed) is { } changedStorage)
                 {
-                    state.Forget(storage);
+                    state.Forget(changedStorage);
                 }
 
                 break;
@@ -319,15 +320,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
 
-    private static ISymbol? Storage(IOperation? operation) => operation switch
+    private static object? Storage(IOperation? operation) => operation switch
     {
         ILocalReferenceOperation local => local.Local,
         IParameterReferenceOperation parameter => parameter.Parameter,
+        IFlowCaptureReferenceOperation capture => capture.Id,
         IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
+        IConversionOperation { OperatorMethod: null } conversion => Storage(conversion.Operand),
         _ => null
     };
 
-    private static ISymbol? WrittenArgument(IArgumentOperation argument) =>
+    private static object? WrittenArgument(IArgumentOperation argument) =>
         argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out ? Storage(argument.Value) : null;
 
     private static void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
@@ -366,11 +369,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 case IDeclarationExpressionOperation declaration:
                     Transfer(declaration.Expression, value);
                     break;
-                case ILocalReferenceOperation local when value is not null:
-                    state.Assign(local.Local, evaluator.Evaluate(value, original), evaluator.Origins(value, original));
+                case { } when Storage(target) is { } storage && value is not null:
+                    state.AssignStorage(storage, evaluator.Evaluate(value, original), evaluator.Origins(value, original));
                     break;
-                case ILocalReferenceOperation local:
-                    state.Forget(local.Local);
+                case { } when Storage(target) is { } storage:
+                    state.Forget(storage);
                     break;
                 case IArrayElementReferenceOperation element:
                     Invalidate(state, element.ArrayReference, QueryEvidence.Both);
@@ -560,7 +563,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                         && WrittenArgument(argument) is { } storage)
                     {
                         var parameter = method.Parameters[index];
-                        completion.Assign(storage, completion.Get(parameter), completion.GetOrigins(parameter));
+                        completion.AssignStorage(storage, completion.Get(parameter), completion.GetOrigins(parameter));
                     }
                 }
             }

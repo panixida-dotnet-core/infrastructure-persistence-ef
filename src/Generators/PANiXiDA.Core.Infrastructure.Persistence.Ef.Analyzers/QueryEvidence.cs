@@ -17,24 +17,27 @@ internal enum QueryEvidence
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
+    private readonly Dictionary<object, ImmutableHashSet<object>> _references;
     private ControlFlowGraph? _scope;
 
     internal QueryState()
     {
         _values = [];
+        _references = [];
     }
 
     private QueryState(QueryState state)
     {
         _values = new Dictionary<object, QueryValueState>(state._values);
+        _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
         _scope = state._scope;
     }
 
     internal QueryState Copy() => new(this);
     internal void UseScope(ControlFlowGraph scope) => _scope = scope;
-    internal QueryEvidence Get(object storage) => Read(Key(storage)).Evidence;
+    internal QueryEvidence Get(object storage) => ReadValue(storage).Evidence;
 
-    internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(Key(storage)).Origins;
+    internal ImmutableHashSet<IOperation> GetOrigins(object storage) => ReadValue(storage).Origins;
 
     internal QueryEvidence? GetEvaluation(IOperation operation) =>
         _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Evidence : null;
@@ -47,24 +50,73 @@ internal sealed class QueryState
 
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
-        _values[Key(target)] = new QueryValueState(evidence, origins);
+        if (target is ISymbol)
+        {
+            AssignStorage(target, evidence, origins);
+        }
+        else
+        {
+            _values[Key(target)] = new QueryValueState(evidence, origins);
+        }
+    }
+
+    internal void BindStorage(object target, object? source)
+    {
+        if (source is null && target is CaptureId)
+        {
+            _references.Remove(Key(target));
+        }
+        else
+        {
+            _references[Key(target)] = ReferenceTargets(source);
+        }
+    }
+
+    internal void AssignStorage(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    {
+        var key = Key(target);
+        var value = new QueryValueState(evidence, origins);
+        if (_references.TryGetValue(key, out var locations))
+        {
+            foreach (var location in locations)
+            {
+                _values[location] = locations.Count == 1 ? value : Read(location).Merge(value);
+            }
+        }
+        else if (target is ISymbol)
+        {
+            _values[key] = value;
+        }
     }
 
     internal void ReplaceWith(QueryState? state)
     {
         _values.Clear();
+        _references.Clear();
         if (state is not null)
         {
             foreach (var pair in state._values)
             {
                 _values.Add(pair.Key, pair.Value);
             }
+
+            foreach (var pair in state._references)
+            {
+                _references.Add(pair.Key, pair.Value);
+            }
         }
     }
 
     internal void Forget(object target)
     {
-        _values.Remove(Key(target));
+        if (target is ISymbol or CaptureId)
+        {
+            AssignStorage(target, QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
+        }
+        else
+        {
+            _values.Remove(Key(target));
+        }
     }
 
     internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated)
@@ -83,25 +135,59 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            var first = Read(storage);
-            var second = other.Read(storage);
-            _values[storage] = new QueryValueState(first.Evidence & second.Evidence, first.Origins.Union(second.Origins));
+            _values[storage] = Read(storage).Merge(other.Read(storage));
+        }
+
+        foreach (var pair in other._references)
+        {
+            _references[pair.Key] = _references.TryGetValue(pair.Key, out var previous) ? previous.Union(pair.Value) : pair.Value;
         }
     }
 
     internal bool SameAs(QueryState other) => _values.Count == other._values.Count
         && _values.All(pair => other._values.TryGetValue(pair.Key, out var value)
-            && value.Evidence == pair.Value.Evidence && value.Origins.SetEquals(pair.Value.Origins));
+            && value.Evidence == pair.Value.Evidence && value.Origins.SetEquals(pair.Value.Origins))
+        && _references.Count == other._references.Count
+        && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value));
 
     private object Key(object storage) => storage is CaptureId capture ? (_scope, capture) : storage;
 
     private QueryValueState Read(object storage) =>
         _values.TryGetValue(storage, out var value) ? value : QueryValueState.Unknown;
 
+    private QueryValueState ReadValue(object storage)
+    {
+        if (storage is not ISymbol || !_references.TryGetValue(storage, out var locations))
+        {
+            return Read(Key(storage));
+        }
+
+        QueryValueState? result = null;
+        foreach (var location in locations)
+        {
+            var value = Read(location);
+            result = result?.Merge(value) ?? value;
+        }
+
+        return result ?? QueryValueState.Unknown;
+    }
+
+    private ImmutableHashSet<object> ReferenceTargets(object? storage)
+    {
+        if (storage is not null && _references.TryGetValue(Key(storage), out var references))
+        {
+            return references;
+        }
+
+        return storage is ISymbol ? ImmutableHashSet.Create(storage) : ImmutableHashSet<object>.Empty;
+    }
+
     private readonly struct QueryValueState(QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         internal static QueryValueState Unknown { get; } = new(QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
         internal QueryEvidence Evidence { get; } = evidence;
         internal ImmutableHashSet<IOperation> Origins { get; } = origins;
+
+        internal QueryValueState Merge(QueryValueState other) => new(Evidence & other.Evidence, Origins.Union(other.Origins));
     }
 }

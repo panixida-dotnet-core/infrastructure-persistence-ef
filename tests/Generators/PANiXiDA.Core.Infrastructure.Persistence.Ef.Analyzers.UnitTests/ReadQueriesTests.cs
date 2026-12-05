@@ -407,6 +407,19 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var list = {Sorted}.ToList(); var alias = list; {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Ref locals share storage with the variables they reference")]
+    [InlineData("ref var alias = ref query; alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref query; query = " + Project + "; return alias.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref query; var other = query; alias = ref other; alias = " + Project + "; return query.ToArray();", "")]
+    [InlineData("ref var alias = ref query; ref var second = ref alias; second = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("var other = query; ref var alias = ref (choice ? ref query : ref other); alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("var other = query; ref var alias = ref query; if (choice) alias = ref other; alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref query; void Change(ref IQueryable<HeroReadModel> value) => value = " + Project + "; Change(ref alias); return query.ToArray();", "PANEF143")]
+    public async Task RefLocals(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Query inputs are evaluated before arguments that reassign or mutate the source")]
     [InlineData(Project, "query = " + Sorted, "query.Take(Prepare()).ToArray()", "PANEF143")]
     [InlineData(Sorted, "query = " + Project, "query.Take(Prepare()).ToArray()", "")]

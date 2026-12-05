@@ -17,13 +17,19 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
         new PersistenceDeclarations(context, module).Analyze();
     }
 
+    internal static void AnalyzeMigration(SymbolAnalysisContext context, PersistenceModule module)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type is { TypeKind: TypeKind.Class, IsAbstract: false }
+            && (module.BaseType(type, PersistenceSymbols.Migration) is not null || module.BaseType(type, PersistenceSymbols.Snapshot) is not null))
+        {
+            new PersistenceDeclarations(context, module).CheckMigrationLocation();
+        }
+    }
+
     private void Analyze()
     {
-        var declarations = _type.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax(context.CancellationToken))
-            .OfType<TypeDeclarationSyntax>()
-            .ToArray();
-        var authorDeclarations = declarations.Where(declaration =>
+        var authorDeclarations = Declarations().Where(declaration =>
             module.Options.IsAuthorSource(declaration.SyntaxTree)).ToArray();
         var concrete = _type is { TypeKind: TypeKind.Class, IsAbstract: false };
 
@@ -65,22 +71,24 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
             return;
         }
 
-        if (module.BaseType(_type, PersistenceSymbols.Migration) is not null
-            || module.BaseType(_type, PersistenceSymbols.Snapshot) is not null)
-        {
-            foreach (var declaration in declarations.Where(UsesLayout).Where(declaration =>
-                !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(segment =>
-                    segment.Equals("obj", StringComparison.OrdinalIgnoreCase) || segment.Equals("bin", StringComparison.OrdinalIgnoreCase))))
-            {
-                CheckLocation(declaration, PersistenceRules.MigrationLocation, [["Persistence", "Core", "Migrations"]]);
-            }
-        }
-
         if (module.BaseType(_type, PersistenceSymbols.ReadDbModel) is not null
             && authorDeclarations.FirstOrDefault(declaration =>
                 module.Options.Enabled(declaration.SyntaxTree, PersistenceOptions.Mapping)) is { } databaseModel)
         {
             CheckNavigations(databaseModel);
+        }
+    }
+
+    private IEnumerable<TypeDeclarationSyntax> Declarations() => _type.DeclaringSyntaxReferences
+        .Select(reference => reference.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>();
+
+    private void CheckMigrationLocation()
+    {
+        foreach (var declaration in Declarations().Where(UsesLayout).Where(declaration =>
+            !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(segment =>
+                segment.Equals("obj", StringComparison.OrdinalIgnoreCase) || segment.Equals("bin", StringComparison.OrdinalIgnoreCase))))
+        {
+            CheckLocation(declaration, PersistenceRules.MigrationLocation, [["Persistence", "Core", "Migrations"]]);
         }
     }
 

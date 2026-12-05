@@ -14,13 +14,13 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
 {
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => PersistenceRules.All;
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => PersistenceRules.AuthorSource;
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(start =>
         {
             var options = new PersistenceOptions(start.Options.AnalyzerConfigOptionsProvider);
