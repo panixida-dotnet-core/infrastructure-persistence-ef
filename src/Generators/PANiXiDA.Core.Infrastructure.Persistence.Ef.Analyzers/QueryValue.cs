@@ -458,7 +458,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(referenced, state) & QueryEvidence.Mapped;
         }
 
-        if (Selector(call) is not null || IsKeyedMaterialization(method) || IsDeferredGrouping(method))
+        if (Selector(call) is not null || IsDeferredProjection(method) || IsKeyedMaterialization(method) || IsDeferredGrouping(method))
         {
             return state.Get(call.Operation);
         }
@@ -943,7 +943,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && method.OriginalDefinition.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence
         && IsGrouping(sequence.TypeArguments[0]);
 
-    internal bool IsDeferredProjection(IMethodSymbol method) => method.Name == "Select" && IsLinq(method.ContainingType);
+    internal bool IsDeferredProjection(IMethodSymbol method) => method.Name is "Select" or "SelectMany" && IsLinq(method.ContainingType);
+
+    internal bool IsFlatteningProjection(IMethodSymbol method) => method.Name == "SelectMany" && IsLinq(method.ContainingType);
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
@@ -1100,6 +1102,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [new CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation))];
         }
 
+        if (callbackParameter.Name == "resultSelector" && IsFlatteningProjection(call.Method))
+        {
+            var outer = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
+                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
+            var selection = (call.Operation, argument);
+            var inner = new CallbackArgument(state.Get(selection) & QueryEvidence.Mapped, state.GetOrigins(selection));
+            return [outer, inner];
+        }
+
         if (IsCollectionCallbackApi(call.Method) || IsEfAsyncAction(call.Method))
         {
             var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
@@ -1199,7 +1210,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
-        call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
+        IsFlatteningProjection(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
 
     private bool IsDictionaryExtension(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.CollectionExtensions"));

@@ -793,6 +793,34 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "SelectMany retains the actual references returned by its collection and result selectors")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => new[] { items[0] }).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items, (_, item) => item).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.SelectMany(_ => new[] { 0 }, (item, _) => item).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items, (_, _) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = items.SelectMany(_ => new[] { new HeroReadModel() }).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = new[] { 0 }.AsQueryable().SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable()).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.SelectMany(_ => items);", "")]
+    public async Task FlattenedReturnedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Flattening uses the mapping evidence of the actual elements")]
+    [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items).First();", "")]
+    [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items, (_, item) => item).First();", "")]
+    [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items, (_, _) => new HeroReadModel()).First();", "PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "return new[] { 0 }.SelectMany(_ => items);", "PANEF143")]
+    [InlineData("IAsyncEnumerable<HeroReadModel>", "return new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable());", "PANEF143")]
+    public async Task FlattenedReturnedElementMapping(string type, string statements, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read() {{ var items = {Project}.ToArray(); {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Materialized Select results retain the reference origins returned by their selectors")]
     [InlineData("var copy = new[] { 0 }.Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = new[] { 0 }.Select((_, index) => items[index]).ToList(); copy[0].SortKey++;", "PANEF143")]

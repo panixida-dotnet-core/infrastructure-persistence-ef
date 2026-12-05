@@ -1140,7 +1140,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             evaluator.StoreAggregateSeed(call, state);
         }
 
-        var resultSelector = aggregates ? call.Argument("resultSelector") : null;
+        var flattensElements = evaluator.IsFlatteningProjection(call.Method);
+        var resultSelector = aggregates || flattensElements ? call.Argument("resultSelector") : null;
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector && evaluator.IsCallbackParameter(call.Parameter(argument)));
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
         var projectsElements = evaluator.IsDeferredProjection(call.Method);
@@ -1156,7 +1157,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var usesCallbackValues = convertsCollection || projectsElements || valueSelector is not null;
         var conversionSorting = QueryEvidence.None;
-        if (convertsCollection || projectsElements)
+        if (convertsCollection || (projectsElements && !flattensElements))
         {
             conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
         }
@@ -1172,6 +1173,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var returnsResult = convertsCollection || projectsElements || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector, keySelector);
+        if (flattensElements && resultSelector is not null && count != 0)
+        {
+            var selection = (call.Operation, resultSelector);
+            state.Assign(selection, state.Get(call.Operation), state.GetOrigins(call.Operation));
+            state.Assign(call.Operation, QueryEvidence.Mapped, []);
+            invoked |= ApplyCallbacks(call, state, [resultSelector], count, returnsResult: true, aggregates: false);
+            state.Forget(selection);
+        }
+
         if (keySelector is not null && evaluator.HasReferenceElements)
         {
             state.Assign(keyStorage, state.Get(keyStorage), evaluator.ElementCollectionOrigins(state.GetOrigins(keyStorage), state));
@@ -1197,7 +1207,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             RecordCopiedElements(call.Operation, [source], state);
         }
 
-        return resultSelector is null ? invoked : ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false);
+        return aggregates && resultSelector is not null
+            ? ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false) : invoked;
     }
 
     private bool ApplyCallbacks(QueryValue.InvocationTarget call, QueryState state, IEnumerable<IArgumentOperation> callbacks,
