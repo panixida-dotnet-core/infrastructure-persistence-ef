@@ -368,6 +368,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.Forget(delegateCall);
                 ApplyDelegate(delegateCall, state);
                 break;
+            case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod) is { } helper:
+                state.Forget(helperCall);
+                state.ReplaceWith(AnalyzeSourceHelper(helper, helperCall, state) ?? UnknownCallEffects(helperCall, state));
+                break;
             case IInvocationOperation invocation:
                 var target = new QueryValue.InvocationTarget(invocation);
                 ApplyCollectionMutation(target, state);
@@ -728,6 +732,18 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return null;
     }
 
+    private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
+        Callback callback = default)
+    {
+        if (!functions.SourceHelpers.TryGetValue(method, out var helper))
+        {
+            helper = evaluator.SourceHelperGraph(method, cancellationToken);
+            functions.SourceHelpers.Add(method, helper);
+        }
+
+        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback);
+    }
+
     private void ApplyDelegate(IInvocationOperation call, QueryState state)
     {
         if (call.Instance is not { } receiver)
@@ -736,11 +752,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var targets = evaluator.CallableOrigins(receiver, state);
-        var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? UnknownDelegateEffects(call, state));
-        state.ReplaceWith(Merge(effects) ?? UnknownDelegateEffects(call, state));
+        var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? UnknownCallEffects(call, state));
+        state.ReplaceWith(Merge(effects) ?? UnknownCallEffects(call, state));
     }
 
-    private QueryState UnknownDelegateEffects(IInvocationOperation call, QueryState state)
+    private QueryState UnknownCallEffects(IInvocationOperation call, QueryState state)
     {
         var result = state.Copy();
         result.Forget(call);
@@ -797,6 +813,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     bindArguments: bindArguments, callback: callback),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
                 AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callback),
+            IMethodReferenceOperation { Method.IsExtensionMethod: false } source when evaluator.SourceHelper(source.Method) is { } helper =>
+                AnalyzeSourceHelper(helper, call, state, bindArguments, callback),
             IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments, callback),
             _ => null
         };
@@ -804,7 +822,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         QueryState Invoke(IEnumerable<IOperation> targets, QueryState input) => Merge(targets.Select(candidate =>
             AnalyzeDelegateTarget(candidate, call, input, bindArguments, callback) ?? Unresolved(input))) ?? Unresolved(input);
 
-        QueryState Unresolved(QueryState input) => bindArguments ? UnknownDelegateEffects(call, input) : UnknownCallback(call, input, callback);
+        QueryState Unresolved(QueryState input) => bindArguments ? UnknownCallEffects(call, input) : UnknownCallback(call, input, callback);
     }
 
     private IEnumerable<ImmutableArray<IOperation?>> DelegateInvocationLists(
@@ -1452,6 +1470,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     internal sealed class Functions
     {
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<IMethodSymbol, ControlFlowGraph?> SourceHelpers { get; } = new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method)>> Iterators { get; } = [];

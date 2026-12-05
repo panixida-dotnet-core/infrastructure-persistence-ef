@@ -218,7 +218,7 @@ public sealed class ReadQueriesTests
     [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return [new HeroReadModel()];", "PANEF143,PANEF145")]
     [InlineData("var query = " + Sorted + "; while (choice) { query = " + Project + "; choice = false; } return query.ToArray();", "PANEF143")]
     [InlineData("var query = " + Sorted + "; while (choice) { query = " + Sorted + "; choice = false; } return query.ToArray();", "")]
-    [InlineData("var query = " + Sorted + "; Change(out query); return query.ToArray();", "PANEF143,PANEF145")]
+    [InlineData("var query = " + Sorted + "; Change(out query); return query.ToArray();", "PANEF143")]
     public async Task ReachableResults(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -227,12 +227,39 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Ordinary source helpers preserve the effects of their actual collection arguments")]
+    [InlineData("ReverseItems(items); return items;", "PANEF143")]
+    [InlineData("ForwardReverse(items); return items;", "PANEF143")]
+    [InlineData("ReplaceItem(items); return items;", "PANEF143,PANEF145")]
+    [InlineData("ObserveItems(items); return items;", "")]
+    [InlineData("TouchDetails(items[0].Details); return items;", "PANEF143")]
+    [InlineData("Action<List<HeroReadModel>> reverse = ReverseItems; reverse(items); return items;", "PANEF143")]
+    [InlineData("ReverseItems(new List<HeroReadModel>()); return items;", "")]
+    [InlineData("return Forward(items);", "")]
+    [InlineData("items.ForEach(VisitItem); return items;", "")]
+    public async Task OrdinarySourceHelpers(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            private static void ReverseItems(List<HeroReadModel> values) => values.Reverse();
+            private static void ForwardReverse(List<HeroReadModel> values) => ReverseItems(values);
+            private static void ReplaceItem(List<HeroReadModel> values) => values[0] = new();
+            private static void ObserveItems(IReadOnlyList<HeroReadModel> values) => _ = values.Count;
+            private static void TouchDetails(HeroDetails details) => details.SortKey++;
+            private static List<T> Forward<T>(List<T> values) => values;
+            private static void VisitItem(HeroReadModel model) => _ = model.Details.SortKey;
+            """, expected, """
+            internal sealed class HeroDetails { public int SortKey { get; set; } }
+            internal sealed partial record HeroReadModel { public HeroDetails Details { get; } = new(); }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
         await AnalyzeAsync("""
             public HeroReadModel[] Read(bool choice) => WrongSorter.ApplySorting(HeroMapper.ProjectTo(Query), SortingParameters.None).ToArray();
-            """, "PANEF143,PANEF145", """
+            """, "PANEF143", """
             internal sealed record OtherReadModel : IReadModel;
             internal sealed class WrongSorter : IReadModelSorting<OtherReadModel>
             {
@@ -291,7 +318,7 @@ public sealed class ReadQueriesTests
     {
         await AnalyzeAsync("""
             public HeroReadModel? Read(bool choice) => GetByIdAsync<HeroReadModel>(choice);
-            private static T? GetByIdAsync<T>(bool choice) where T : class => default;
+            private static HeroReadModel GetByIdAsync<T>(bool choice) where T : class => new();
             """, "PANEF145");
     }
 

@@ -158,8 +158,43 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         };
     }
 
-    private static bool IsAnalyzedCall(IInvocationOperation call) =>
-        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke;
+    private bool IsAnalyzedCall(IInvocationOperation call) =>
+        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke || SourceHelper(call.TargetMethod) is not null;
+
+    internal IMethodSymbol? SourceHelper(IMethodSymbol method)
+    {
+        if (method is not { MethodKind: MethodKind.Ordinary, IsAbstract: false, IsExtern: false }
+            || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
+        {
+            return null;
+        }
+
+        var definition = (method.PartialImplementationPart ?? method).OriginalDefinition;
+        if (!definition.DeclaringSyntaxReferences.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
+                && module.Options.IsAuthorSource(reference.SyntaxTree))
+            || (method.Name == "ProjectTo" && MatchesMapper(method.ContainingType, method))
+            || (method.Name == "ApplySorting" && MatchesSorter(method.ContainingType, method)))
+        {
+            return null;
+        }
+
+        return definition;
+    }
+
+    internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
+    {
+        foreach (var reference in method.DeclaringSyntaxReferences)
+        {
+            if (module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
+                && reference.GetSyntax(cancellationToken) is MethodDeclarationSyntax declaration
+                && module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, cancellationToken) is IMethodBodyOperation body)
+            {
+                return ControlFlowGraph.Create(body, cancellationToken);
+            }
+        }
+
+        return null;
+    }
 
     private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)
     {
