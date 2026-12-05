@@ -255,6 +255,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
         }
 
+        if (ReturnsAggregateAccumulator(method))
+        {
+            var result = state.GetOrigins(call.Operation);
+            return IsTaskExpression(call.Operation) ? result.Add(call.Operation) : result;
+        }
+
         if (call.Source is { } source)
         {
             if (AdditionalInput(call) is { } other)
@@ -360,7 +366,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
 
-        if (method.IsGenericMethod && RunsCallbackAsTask(method))
+        if ((method.IsGenericMethod && RunsCallbackAsTask(method)) || ReturnsAggregateAccumulator(method))
         {
             return state.Get(call.Operation);
         }
@@ -766,6 +772,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
+
+    internal bool ReturnsAggregateAccumulator(IMethodSymbol method) => IsAggregate(method)
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
+        && method.Parameters.All(parameter => parameter.Name != "resultSelector");
+
+    internal void StoreAggregateSeed(InvocationTarget call, QueryState state)
+    {
+        if (call.Argument("seed") is { } seed)
+        {
+            state.Assign(call.Operation, Evaluate(seed, state) & QueryEvidence.Mapped, Origins(seed, state));
+        }
+        else if (call.Source is { } source)
+        {
+            state.Assign(call.Operation, InputEvidence(source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(source));
+        }
+    }
 
     internal bool IsEagerCallbackApi(IMethodSymbol method)
     {

@@ -1183,6 +1183,18 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Aggregate returns the initial accumulator or a callback result")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => accumulator);", "")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => choice ? accumulator : item);", "")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => new HeroReadModel());", "PANEF145")]
+    [InlineData("public HeroReadModel Read(bool choice) => new[] { " + Project + ".First() }.Aggregate((accumulator, item) => new HeroReadModel());", "")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => item);", "PANEF145")]
+    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await " + Project + ".AsAsyncEnumerable().AggregateAsync((accumulator, item) => accumulator);", "")]
+    public async Task AggregateResults(string method, string expected)
+    {
+        await AnalyzeAsync(method, expected);
+    }
+
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
     [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PANEF143")]
     [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PANEF143")]

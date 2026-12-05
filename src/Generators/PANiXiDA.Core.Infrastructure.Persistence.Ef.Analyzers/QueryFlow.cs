@@ -856,14 +856,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var count = QueryValue.EagerCallbackCount(call);
+        var aggregates = evaluator.ReturnsAggregateAccumulator(call.Method);
+        if (aggregates)
+        {
+            evaluator.StoreAggregateSeed(call, state);
+        }
+
         if (count is 0)
         {
             return;
         }
 
-        if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
+        if (ApplyCallbackEffects(call, state, count))
         {
-            state.RecordAsyncCallbacks(call.Operation);
+            if (asyncTerminal)
+            {
+                state.RecordAsyncCallbacks(call.Operation);
+            }
+        }
+        else if (aggregates)
+        {
+            state.Assign(call.Operation, QueryEvidence.None, state.GetOrigins(call.Operation));
         }
     }
 
@@ -898,11 +911,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
     {
+        var aggregates = evaluator.ReturnsAggregateAccumulator(call.Method);
         var targets = call.Operation.Arguments.Where(argument => call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate)
             .SelectMany(argument =>
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
-                    call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
+                    call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method), aggregates: aggregates);
                 return evaluator.CallableOrigins(argument, state).Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)
@@ -935,7 +949,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return true;
 
         QueryState? Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
-            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback.ForInvocation(initial)) ?? input));
+            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback.ForInvocation(initial))
+            ?? UnknownCallback(input)));
+
+        QueryState UnknownCallback(QueryState input)
+        {
+            if (!aggregates)
+            {
+                return input;
+            }
+
+            var unknown = input.Copy();
+            unknown.Assign(call.Operation, QueryEvidence.None, unknown.GetOrigins(call.Operation));
+            return unknown;
+        }
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
@@ -983,7 +1010,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     if (!callback.Arguments.IsDefault && parameter.Ordinal < callback.Arguments.Length)
                     {
                         var argument = callback.Arguments[parameter.Ordinal];
-                        entry.Assign(parameter, callback.IsInitialInvocation ? argument.InitialEvidence : argument.Evidence, argument.Origins);
+                        if (callback.Aggregates && parameter.Ordinal == 0 && !callback.IsInitialInvocation)
+                        {
+                            entry.Assign(parameter, state.Get(call), state.GetOrigins(call));
+                        }
+                        else
+                        {
+                            entry.Assign(parameter, callback.IsInitialInvocation ? argument.InitialEvidence : argument.Evidence, argument.Origins);
+                        }
                     }
                     else
                     {
@@ -1046,7 +1080,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 completion = possible;
             }
 
-            if ((bindArguments || callback.ReturnsResult) && completion is not null)
+            if ((bindArguments || callback.ReturnsResult || callback.Aggregates) && completion is not null)
             {
                 completion.Assign(call, result.Returns ?? QueryEvidence.None, result.Origins);
                 if (bindArguments && !method.IsAsync && evaluator.IsTaskExpression(call) && result.Origins.Any(evaluator.IsTaskExpression))
@@ -1194,14 +1228,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
-        bool isInitialInvocation = false)
+        bool isInitialInvocation = false, bool aggregates = false)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
         internal bool ReturnsResult { get; } = returnsResult;
         internal bool IsInitialInvocation { get; } = isInitialInvocation;
+        internal bool Aggregates { get; } = aggregates;
 
-        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial);
+        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates);
     }
 
     internal sealed class Functions
