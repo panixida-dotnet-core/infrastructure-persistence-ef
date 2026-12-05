@@ -299,6 +299,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
             IPropertyReferenceOperation { Arguments.Length: > 0 } property => property.Instance,
+            IPropertyReferenceOperation { Type.IsReferenceType: true } property => property.Instance,
+            IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
             _ => null
@@ -666,16 +668,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         for (var receiver = MemberInstance(target); receiver is not null; receiver = MemberInstance(receiver))
         {
-            if (!evaluator.CanRepresentElement(receiver.Type))
+            var model = evaluator.CanRepresentElement(receiver.Type);
+            var origins = receiver.Type?.IsReferenceType == true
+                ? evaluator.ElementCollectionOrigins(receiver, state, requiresMember: !model)
+                : model ? state.StorageTargets(Storage(receiver)).SelectMany(state.GetOrigins).ToImmutableHashSet() : [];
+            if (!origins.IsEmpty)
             {
-                continue;
+                state.InvalidateElementOrdering(origins);
+                return;
             }
-
-            var origins = receiver.Type?.IsValueType == true
-                ? state.StorageTargets(Storage(receiver)).SelectMany(state.GetOrigins).ToImmutableHashSet()
-                : evaluator.ElementCollectionOrigins(receiver, state);
-            state.InvalidateElementOrdering(origins);
-            return;
         }
     }
 
@@ -750,9 +751,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 Invalidate(result, argument, QueryEvidence.Both);
             }
-            else if (argument.Value.Type?.IsReferenceType == true && evaluator.CanRepresentElement(argument.Value.Type))
+            if (argument.Value.Type?.IsReferenceType == true)
             {
-                result.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(argument.Value, result));
+                result.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(argument.Value, result,
+                    requiresMember: !evaluator.CanRepresentElement(argument.Value.Type)));
             }
         }
 

@@ -467,6 +467,34 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Nested reference members can change ordering through their owning elements")]
+    [InlineData("var details = items[0].Details; details.SortKey++;", "PANEF143")]
+    [InlineData("var details = items[0].DetailField; details.SortKey++;", "PANEF143")]
+    [InlineData("var detail = items[0].Details.Inner; detail.SortKey++;", "PANEF143")]
+    [InlineData("var item = items[0]; var details = item.Details; item = new(); details.SortKey++;", "PANEF143")]
+    [InlineData("var details = choice ? items[0].Details : new HeroDetails(); details.SortKey++;", "PANEF143")]
+    [InlineData("var details = items.ToList()[0].Details; update(details);", "PANEF143")]
+    [InlineData("var details = new HeroReadModel().Details; details.SortKey++; update(details);", "")]
+    [InlineData("var other = " + Sorted + ".ToArray(); var details = other[0].Details; details.SortKey++;", "")]
+    [InlineData("var list = items.ToList(); list.Capacity++;", "")]
+    public async Task NestedElementReferenceAliases(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice, Action<HeroDetails> update) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            """
+            internal sealed class HeroDetailKey { public int SortKey { get; set; } }
+            internal sealed class HeroDetails
+            {
+                public int SortKey { get; set; }
+                public HeroDetailKey Inner { get; } = new();
+            }
+            internal sealed partial record HeroReadModel
+            {
+                public HeroDetails Details { get; } = new();
+                public HeroDetails DetailField = new();
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Unresolved callbacks can change the order of shared reference elements")]
     [InlineData("items.ForEach(update);", "PANEF143")]
     [InlineData("Array.ForEach(items.ToArray(), update);", "PANEF143")]

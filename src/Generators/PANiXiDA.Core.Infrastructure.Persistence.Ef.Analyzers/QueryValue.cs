@@ -502,13 +502,44 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsArraySlice(IArrayElementReferenceOperation element) => element.Indices.Length == 1
         && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range"));
 
-    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state) =>
-        ElementCollectionOrigins(Origins(element, state), state);
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state, bool requiresMember = false) =>
+        ElementCollectionOrigins(Origins(element, state), state, requiresMember);
 
-    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IEnumerable<IOperation> origins, QueryState state)
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IEnumerable<IOperation> origins, QueryState state, bool requiresMember = false)
     {
-        return origins.SelectMany(origin =>
+        var pending = new Queue<(IOperation Origin, bool RequiresMember)>(origins.Select(origin => (origin, requiresMember)));
+        var visited = new HashSet<(IOperation Origin, bool RequiresMember)>();
+        var collections = ImmutableHashSet.CreateBuilder<IOperation>();
+        while (pending.Count > 0)
         {
+            var entry = pending.Dequeue();
+            if (!visited.Add(entry))
+            {
+                continue;
+            }
+
+            var origin = entry.Origin;
+            var owner = origin switch
+            {
+                IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
+                IPropertyReferenceOperation { Type.IsReferenceType: true, Property.IsIndexer: false } property => property.Instance,
+                _ => null
+            };
+            if (owner is not null)
+            {
+                foreach (var parent in Origins(owner, state))
+                {
+                    pending.Enqueue((parent, false));
+                }
+
+                continue;
+            }
+
+            if (entry.RequiresMember)
+            {
+                continue;
+            }
+
             var collection = origin switch
             {
                 IArrayElementReferenceOperation array => array.ArrayReference,
@@ -524,14 +555,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             };
             if (collection is null)
             {
-                return [];
+                continue;
             }
 
             var sources = InputOrigins(collection, state);
-            return origin is IInvocationOperation invocation
+            collections.UnionWith(origin is IInvocationOperation invocation
                 && PersistenceSymbols.IsDefinition(invocation.TargetMethod.ContainingType, module.Type("System.Linq.Queryable"))
-                ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources;
-        }).ToImmutableHashSet();
+                ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources);
+        }
+
+        return collections.ToImmutable();
     }
 
     internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
