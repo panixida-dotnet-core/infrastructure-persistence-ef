@@ -299,9 +299,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyDelegate(delegateCall, state);
                 break;
             case IInvocationOperation invocation:
-                ApplyCollectionMutation(invocation, state);
-                ForgetReferenceArguments(invocation.Arguments, state);
                 var target = new QueryValue.InvocationTarget(invocation);
+                ApplyCollectionMutation(target, state);
+                ForgetReferenceArguments(invocation.Arguments, state);
                 ApplyInvocationEffects(target, state);
                 BindCollectionReference(target, state);
                 break;
@@ -556,9 +556,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (bindArguments)
         {
-            ApplyArrayMutation(reference.Method, call, effects);
-            ForgetReferenceArguments(call.Arguments, effects);
             var invocation = BindMethodGroup(call, reference);
+            ApplyArrayMutation(invocation, effects);
+            ForgetReferenceArguments(call.Arguments, effects);
             ApplyInvocationEffects(invocation, effects);
             if (!BindCollectionReference(invocation, effects))
             {
@@ -872,16 +872,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.InvalidateContents(ImmutableHashSet.Create<IOperation>(call), QueryEvidence.Both & ~evidence);
     }
 
-    private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
+    private void ApplyCollectionMutation(QueryValue.InvocationTarget call, QueryState state)
     {
-        var method = call.TargetMethod;
-        var mutation = CollectionMutation(method);
-        if (mutation != QueryEvidence.None && call.Instance is { } collection)
+        var mutation = CollectionMutation(call.Method);
+        if (mutation != QueryEvidence.None && call.Receiver is { } collection)
         {
             Invalidate(state, collection, mutation);
         }
 
-        ApplyArrayMutation(method, call, state);
+        ApplyArrayMutation(call, state);
     }
 
     private QueryEvidence CollectionMutation(IMethodSymbol method)
@@ -902,8 +901,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || evaluator.IsNonGenericList(method.ContainingType)) ? mutation : QueryEvidence.None;
     }
 
-    private void ApplyArrayMutation(IMethodSymbol method, IInvocationOperation call, QueryState state)
+    private void ApplyArrayMutation(QueryValue.InvocationTarget call, QueryState state)
     {
+        var method = call.Method;
         var copies = evaluator.CopiesToCollection(method);
         var changesSpanOrder = evaluator.ChangesSpanOrder(method);
         var shuffles = evaluator.ShufflesCollection(method);
@@ -912,13 +912,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        foreach (var argument in call.Arguments)
+        foreach (var argument in call.Operation.Arguments)
         {
-            var parameter = argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length ? method.Parameters[index] : null;
+            var parameter = call.Parameter(argument);
             var invalidated = method.Name switch
             {
-                "CopyTo" or "TryCopyTo" when copies && (parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array }
-                    || evaluator.IsWritableView(parameter?.Type)) => QueryEvidence.Both,
+                "CopyTo" or "TryCopyTo" when copies && evaluator.IsCopyDestination(method, parameter) => QueryEvidence.Both,
                 "Shuffle" when shuffles && (parameter?.Type is IArrayTypeSymbol || evaluator.IsWritableSpan(parameter?.Type)) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when changesSpanOrder && evaluator.IsWritableSpan(parameter?.Type) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,

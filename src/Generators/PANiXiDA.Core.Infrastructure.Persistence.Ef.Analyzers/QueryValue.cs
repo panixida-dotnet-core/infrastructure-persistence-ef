@@ -733,7 +733,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool CopiesToCollection(IMethodSymbol method)
     {
         var type = method.ContainingType;
-        if (method.Name is "CopyTo" or "TryCopyTo" && IsStorageViewType(type))
+        if (method.Name is "CopyTo" or "TryCopyTo" && (IsStorageViewType(type) || IsMemoryExtension(method)))
         {
             return true;
         }
@@ -745,6 +745,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_ICollection_T
                     || PersistenceSymbols.IsDefinition(contract, module.Type("System.Collections.ICollection"))));
     }
+
+    internal bool IsCopyDestination(IMethodSymbol method, IParameterSymbol? parameter) =>
+        parameter is not null && (!IsMemoryExtension(method) || parameter.Ordinal == 1)
+        && (parameter.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } || IsWritableView(parameter.Type));
 
     private bool IsRepositoryHelper(IMethodSymbol method)
     {
@@ -804,5 +808,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         internal IArgumentOperation? Argument(string name) => Method.Parameters.FirstOrDefault(parameter => parameter.Name == name) is { } parameter
             ? Argument(parameter.Ordinal - (reducedExtension ? 1 : 0)) : null;
+
+        internal IParameterSymbol? Parameter(IArgumentOperation argument)
+        {
+            if (argument.Parameter is not { Ordinal: var ordinal })
+            {
+                return null;
+            }
+
+            var position = ordinal + (reducedExtension ? 1 : 0);
+            return position < Method.Parameters.Length ? Method.Parameters[position] : null;
+        }
     }
 }
