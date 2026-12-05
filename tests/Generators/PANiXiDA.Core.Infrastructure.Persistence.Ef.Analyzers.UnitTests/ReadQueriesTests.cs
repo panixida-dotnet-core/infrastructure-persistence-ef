@@ -449,6 +449,24 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Reference aliases can change the order of their original collection")]
+    [InlineData("ISortKey element = items[0]; element.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("SortableReadModel element = items[0]; element.SortKey++;", "PANEF143")]
+    [InlineData("((ISortKey)items.First()).SortKey++;", "PANEF143")]
+    [InlineData("ISortKey element = items.ToList()[0]; update(element);", "PANEF143")]
+    [InlineData("ISortKey element = choice ? items[0] : new HeroReadModel(); element.SortKey++;", "PANEF143")]
+    [InlineData("ISortKey element = new HeroReadModel(); element.SortKey++; update(element);", "")]
+    [InlineData("var list = items.ToList(); list.Capacity++;", "")]
+    public async Task ElementReferenceAliases(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice, Action<ISortKey> update) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            """
+            internal interface ISortKey { int SortKey { get; set; } }
+            internal abstract record SortableReadModel : ISortKey { public int SortKey { get; set; } }
+            internal sealed partial record HeroReadModel : SortableReadModel;
+            """);
+    }
+
     [Theory(DisplayName = "Shallow copies share projected elements and keep independent storage")]
     [InlineData("var copy = items.ToArray(); copy[0].SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("var copy = items.ToArray(); items[0].SortKey = int.MaxValue; items = copy;", "PANEF143")]

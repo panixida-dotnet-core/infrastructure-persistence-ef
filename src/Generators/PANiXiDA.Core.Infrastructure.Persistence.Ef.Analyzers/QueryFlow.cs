@@ -642,7 +642,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         for (var receiver = MemberInstance(target); receiver is not null; receiver = MemberInstance(receiver))
         {
-            if (!evaluator.IsSortingModel(receiver.Type))
+            if (!evaluator.CanRepresentElement(receiver.Type))
             {
                 continue;
             }
@@ -715,7 +715,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 Invalidate(result, argument, QueryEvidence.Both);
             }
-            else if (argument.Value.Type?.IsReferenceType == true && evaluator.IsSortingModel(argument.Value.Type))
+            else if (argument.Value.Type?.IsReferenceType == true && evaluator.CanRepresentElement(argument.Value.Type))
             {
                 result.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(argument.Value, result));
             }

@@ -487,7 +487,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (IsElementOperator(method) && IsLinq(method.ContainingType))
         || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method);
 
-    internal bool IsSortingModel(ITypeSymbol? type) => PersistenceSymbols.Equal(type, sortModel ?? model);
+    internal bool CanRepresentElement(ITypeSymbol? type)
+    {
+        var element = sortModel ?? model;
+        return PersistenceSymbols.Equal(type, element)
+            || (type?.IsReferenceType == true && element.IsReferenceType
+                && module.Compilation.ClassifyCommonConversion(element, type).IsReference);
+    }
 
     internal bool HasReferenceElements => (sortModel ?? model).IsReferenceType;
 
