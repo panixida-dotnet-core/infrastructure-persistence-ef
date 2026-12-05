@@ -356,7 +356,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
             || ((s_sequenceOperators.Contains(name) || IsElementOperator(method))
                 && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
-            || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
+            || (name == "ToArray" && (IsList(type) || IsArraySegment(type)));
     }
 
     private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
@@ -505,14 +505,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
         && IsStorageViewType(conversion.OperatorMethod?.ContainingType);
 
-    private bool IsStorageViewType(ITypeSymbol? type) => IsSpan(type) || IsMemory(type);
+    private bool IsStorageViewType(ITypeSymbol? type) => IsSpan(type) || IsMemory(type) || IsArraySegment(type);
+
+    private bool IsArraySegment(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.ArraySegment`1"));
 
     private bool IsSpan(ITypeSymbol? type) => IsWritableSpan(type)
         || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlySpan`1"));
 
     internal bool IsWritableSpan(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Span`1"));
 
-    internal bool IsWritableView(ITypeSymbol? type) => IsWritableSpan(type) || IsWritableMemory(type);
+    internal bool IsWritableView(ITypeSymbol? type) => IsWritableSpan(type) || IsWritableMemory(type) || IsArraySegment(type);
 
     private bool IsWritableMemory(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Memory`1"));
 
@@ -542,6 +544,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             or SpecialType.System_Collections_Generic_IReadOnlyList_T
             || IsNonGenericList(owner)
             || IsSpan(owner)
+            || IsArraySegment(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1")));
     }
@@ -551,6 +554,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = property.ContainingType;
         return IsIterationMember(property)
             || (property.Name == "Span" && IsMemory(owner))
+            || (property.Name == "Array" && IsArraySegment(owner))
             || (property.Name == "Value" && owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))

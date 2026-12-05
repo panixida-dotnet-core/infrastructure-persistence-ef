@@ -363,6 +363,20 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
     }
 
+    [Theory(DisplayName = "Array segments share the backing array and preserve evidence when copied")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); segment[0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items, 0, 1).Slice(0, 1); segment[0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("ArraySegment<HeroReadModel> segment = items; segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); new ArraySegment<HeroReadModel>(new HeroReadModel[1]).CopyTo(segment); return items;", "PANEF143,PANEF145")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); items[0] = new(); return segment.ToArray();", "PANEF143,PANEF145")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items).Slice(0, 1); return segment.ToArray();", "")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); var copy = segment.ToArray(); segment[0] = new(); return copy;", "")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(new HeroReadModel[1]); segment[0] = new(); return items;", "")]
+    public async Task ArraySegmentViews(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "CollectionsMarshal span writes invalidate the backing list")]
     [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("var view = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items).Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
