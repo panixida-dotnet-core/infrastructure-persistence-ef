@@ -673,8 +673,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var sources = CollectionElementSources(InputOrigins(collection, state), state);
-            collections.UnionWith(origin is IInvocationOperation invocation
-                && PersistenceSymbols.IsDefinition(invocation.TargetMethod.ContainingType, module.Type("System.Linq.Queryable"))
+            collections.UnionWith(origin is IInvocationOperation invocation && IsQueryable(invocation.TargetMethod.ContainingType)
                 ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources);
         }
 
@@ -891,8 +890,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
-        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
-        || IsAsyncLinq(type);
+        || IsQueryable(type) || IsAsyncLinq(type);
+
+    private bool IsQueryable(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"));
 
     private bool IsAsyncLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
 
@@ -1041,7 +1041,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var type = method.ContainingType;
         var name = method.Name;
-        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")))
+        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")) || IsQueryable(type))
         {
             return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
         }
@@ -1057,8 +1057,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
-        if (call.Parameter(argument)?.OriginalDefinition is not
-            { Type: INamedTypeSymbol { DelegateInvokeMethod: { } signature } } callbackParameter)
+        if (call.Parameter(argument)?.OriginalDefinition is not { } callbackParameter
+            || CallbackSignature(callbackParameter.Type) is not { } signature)
         {
             return [];
         }
@@ -1076,8 +1076,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var method = call.Method.OriginalDefinition;
-        if (!PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) && !IsAsyncLinq(method.ContainingType)
-            && !IsKeyedMaterialization(method))
+        if (!IsLinq(method.ContainingType) && !IsKeyedMaterialization(method))
         {
             return [];
         }
@@ -1105,9 +1104,38 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    internal bool IsDeferredCallbackApi(IMethodSymbol method) =>
-        (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
-        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method) && method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate)));
+    internal bool IsCallbackParameter(IParameterSymbol? parameter) => CallbackSignature(parameter?.Type) is not null;
+
+    private IMethodSymbol? CallbackSignature(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { TypeArguments.Length: 1 } expression
+            && PersistenceSymbols.IsDefinition(expression, module.Type("System.Linq.Expressions.Expression`1")))
+        {
+            type = expression.TypeArguments[0];
+        }
+
+        return (type as INamedTypeSymbol)?.DelegateInvokeMethod;
+    }
+
+    internal bool IsDeferredCallbackApi(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method) && method.Parameters.Any(IsCallbackParameter)));
+
+    internal bool ExecutesCallbacksLocally(InvocationTarget call, QueryState state)
+    {
+        if (!IsQueryable(call.Method.ContainingType))
+        {
+            return true;
+        }
+
+        if (call.Source is not { } source)
+        {
+            return false;
+        }
+
+        var roots = InputOrigins(source, state)
+            .Where(origin => origin is not IInvocationOperation invocation || !IsDeferredCallbackApi(invocation.TargetMethod)).ToArray();
+        return roots.Length > 0 && roots.All(root => IsMaterializedCollection(root.Type));
+    }
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";

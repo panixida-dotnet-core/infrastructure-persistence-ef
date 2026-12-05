@@ -1070,7 +1070,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
-        if (!asyncTerminal && !evaluator.IsEagerCallbackApi(call.Method))
+        if (!asyncTerminal && (!evaluator.IsEagerCallbackApi(call.Method) || !evaluator.ExecutesCallbacksLocally(call, state)))
         {
             return;
         }
@@ -1134,8 +1134,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var resultSelector = aggregates ? call.Argument("resultSelector") : null;
-        var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
-            && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
+        var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector && evaluator.IsCallbackParameter(call.Parameter(argument)));
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
         var groupsElements = evaluator.IsDeferredGrouping(call.Method);
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
@@ -1446,7 +1445,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 pending.Enqueue(input);
             }
 
-            if (evaluator.IsDeferredCallbackApi(call.Method))
+            if (evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state))
             {
                 ApplyCallbackEffects(call, state, count: null);
             }

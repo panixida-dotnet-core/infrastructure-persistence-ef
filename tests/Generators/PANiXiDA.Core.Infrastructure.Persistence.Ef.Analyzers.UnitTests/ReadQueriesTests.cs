@@ -793,6 +793,24 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "In-memory queryable callbacks affect shared elements when the query is executed")]
+    [InlineData("_ = items.AsQueryable().Where(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("var query = items.AsQueryable().Where(item => Change(item)); _ = query.Any();", "PANEF143")]
+    [InlineData("_ = items.AsQueryable().Any(item => Change(item));", "PANEF143")]
+    [InlineData("_ = Queryable.Where(items.AsQueryable(), item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("var query = items.AsQueryable().Where(item => true).Where(item => Change(item)); _ = query.First();", "PANEF143")]
+    [InlineData("var query = items.AsQueryable(); _ = query.OrderBy(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.AsQueryable().Where(item => Change(item));", "")]
+    [InlineData("_ = items.AsQueryable().Where(item => item.SortKey > 0).ToArray();", "")]
+    [InlineData("var first = items[0]; _ = Query.AsQueryable().Where(item => Change(first)).ToArray();", "")]
+    [InlineData("var first = items[0]; _ = " + Project + ".Where(item => Change(first)).ToArray();", "")]
+    public async Task InMemoryQueryableCallbacks(string statements, string expected)
+    {
+        const string helper = "private static bool Change(HeroReadModel item) { item.SortKey = -item.SortKey; return true; }";
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }} {helper}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Deferred grouping keeps shared keys and selected elements distinct")]
     [InlineData("var groups = items.GroupBy(_ => 0); groups.First().First().SortKey++;", "PANEF143")]
     [InlineData("var groups = items.GroupBy(item => 0, item => item); groups.First().First().SortKey++;", "PANEF143")]
