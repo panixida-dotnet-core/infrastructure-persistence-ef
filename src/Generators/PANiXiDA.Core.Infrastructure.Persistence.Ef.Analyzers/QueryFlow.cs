@@ -339,8 +339,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
                 break;
-            case ISimpleAssignmentOperation assignment when IndexerReceiver(assignment.Target) is { } collection:
-                Invalidate(state, collection, QueryEvidence.Both);
+            case ISimpleAssignmentOperation assignment:
+                InvalidateUntrackedWrite(assignment.Target, state);
                 break;
             case IMethodReferenceOperation reference:
                 CaptureMethodReceiver(reference, state, exceptional, observed);
@@ -395,6 +395,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 if (Storage(changed) is { } changedStorage)
                 {
                     state.ForgetStorage(changedStorage);
+                }
+                else
+                {
+                    InvalidateUntrackedWrite(changed, state);
                 }
 
                 break;
@@ -512,7 +516,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private bool IsRefCollectionElement(IPropertySymbol property) => (property.ReturnsByRef || property.ReturnsByRefReadonly)
         && (property.IsIndexer || evaluator.IsSpanEnumeratorCurrent(property));
 
-    private static IOperation? IndexerReceiver(IOperation operation) => operation switch
+    private static IOperation? IndexerReceiver(IOperation? operation) => operation switch
     {
         IPropertyReferenceOperation { Property.IsIndexer: true } property => property.Instance,
         IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol { IsIndexer: true } } indexer => indexer.Instance,
@@ -529,6 +533,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (WrittenArgument(argument) is { } storage)
             {
                 state.ForgetStorage(storage);
+            }
+            else if (argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out)
+            {
+                InvalidateUntrackedWrite(argument.Value, state);
             }
         }
     }
@@ -564,8 +572,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 case { } when Storage(target) is { } storage:
                     state.ForgetStorage(storage);
                     break;
-                case { } when IndexerReceiver(target) is { } collection:
-                    Invalidate(state, collection, QueryEvidence.Both);
+                default:
+                    InvalidateUntrackedWrite(target, state);
                     break;
             }
         }
@@ -573,6 +581,36 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Invalidate(QueryState state, IOperation target, QueryEvidence invalidated) =>
         state.InvalidateContents(evaluator.Origins(target, state), invalidated);
+
+    private void InvalidateUntrackedWrite(IOperation? target, QueryState state)
+    {
+        if (IndexerReceiver(target) is { } collection)
+        {
+            Invalidate(state, collection, QueryEvidence.Both);
+            return;
+        }
+
+        for (var receiver = MemberInstance(target); receiver is not null; receiver = MemberInstance(receiver))
+        {
+            if (!evaluator.IsSortingModel(receiver.Type))
+            {
+                continue;
+            }
+
+            var origins = receiver.Type?.IsValueType == true
+                ? state.StorageTargets(Storage(receiver)).SelectMany(state.GetOrigins).ToImmutableHashSet()
+                : evaluator.ElementCollectionOrigins(receiver, state);
+            state.InvalidateContents(origins, QueryEvidence.Sorted);
+            return;
+        }
+    }
+
+    private static IOperation? MemberInstance(IOperation? operation) => operation switch
+    {
+        IFieldReferenceOperation field => field.Instance,
+        IPropertyReferenceOperation { Property.IsIndexer: false } property => property.Instance,
+        _ => null
+    };
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)

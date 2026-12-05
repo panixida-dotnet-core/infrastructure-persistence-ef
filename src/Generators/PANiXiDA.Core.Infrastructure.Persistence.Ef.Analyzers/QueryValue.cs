@@ -55,12 +55,6 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "IsSupersetOf", "IsProperSupersetOf", "Overlaps", "SetEquals"
     };
 
-    private static readonly HashSet<string> s_deferredCallbackOperators = new(StringComparer.Ordinal)
-    {
-        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "ExceptBy", "IntersectBy", "UnionBy",
-        "GroupBy", "Join", "GroupJoin", "LeftJoin", "RightJoin", "Zip"
-    };
-
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
     private const string CollectionsMarshal = "System.Runtime.InteropServices.CollectionsMarshal";
 
@@ -114,7 +108,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Origins(source, state),
             IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsStorageView(method)
                 => Origins(indexer.Instance, state),
-            IObjectCreationOperation creation when creation.Arguments.Length == 1 && (IsValueTask(creation.Type) || IsNullable(creation.Type))
+            IObjectCreationOperation creation when creation.Arguments.Length == 1
+                && (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation) || IsNullable(creation.Type))
                 => Origins(creation.Arguments[0], state),
             IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.ForwardsTask(call) ? state.GetOrigins(call) : state.GetOrigins(call).Add(call),
@@ -199,7 +194,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return creation.Arguments.Length == 0 ? QueryEvidence.Both : Evaluate(creation.Arguments[0], state);
         }
 
-        if (IsValueTask(creation.Type))
+        if (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation))
         {
             return Evaluate(creation.Arguments.FirstOrDefault(), state);
         }
@@ -419,6 +414,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsValueTask(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
 
+    private bool IsTaskValueTaskWrapper(IObjectCreationOperation creation) =>
+        PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Threading.Tasks.ValueTask"))
+        && creation.Arguments.Length == 1 && creation.Arguments[0].Parameter?.Type is { } parameter
+        && PersistenceSymbols.IsDefinition(parameter, module.Type("System.Threading.Tasks.Task"));
+
     private static bool IsNullable(ITypeSymbol? type) => type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
 
     private static bool HasUnmappedDefault(ITypeSymbol? type) => type is { IsValueType: true } && !IsNullable(type);
@@ -450,6 +450,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsCollectionSearch(IMethodSymbol method) => method.Name is "Find" or "FindLast" or "FindAll"
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
+
+    private bool IsCollectionElementOperator(IMethodSymbol method) =>
+        (IsElementOperator(method) && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")))
+        || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method);
+
+    internal bool IsSortingModel(ITypeSymbol? type) => PersistenceSymbols.Equal(type, sortModel ?? model);
+
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state)
+    {
+        return Origins(element, state).Select(origin => origin switch
+        {
+            IArrayElementReferenceOperation array => array.ArrayReference,
+            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
+                => indexer.Instance,
+            IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) => new InvocationTarget(call).Source,
+            _ => null
+        }).OfType<IOperation>().SelectMany(collection => Origins(collection, state)).ToImmutableHashSet();
+    }
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
         || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)))
@@ -687,8 +706,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 .Select(input => input.Evidence).DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right))];
     }
 
-    internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
-        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+    internal bool IsDeferredCallbackApi(IMethodSymbol method) =>
+        (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType))
+        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method) && method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate)));
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";

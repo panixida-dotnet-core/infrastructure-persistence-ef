@@ -415,6 +415,26 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
     }
 
+    [Theory(DisplayName = "Writing a projected element can change the order of its collection")]
+    [InlineData("items[0].SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("var element = items[0]; element.SortKey++;", "PANEF143")]
+    [InlineData("var element = items.First(); element.SortKey += 1;", "PANEF143")]
+    [InlineData("var alias = items.AsSpan(); alias[0].SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("var list = items.ToList(); list[0].SortKey = int.MaxValue; items = list.ToArray();", "PANEF143")]
+    [InlineData("var element = items[0] with { SortKey = 0 }; element.SortKey++;", "")]
+    [InlineData("new HeroReadModel().SortKey = int.MaxValue;", "")]
+    public async Task ElementMemberWrites(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "Replacing an array element preserves mapping of a previously read reference")]
+    public async Task CapturedElementMapping()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var items = {Sorted}.ToArray(); var element = items[0]; items[0] = new(); return element; }}", "");
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
@@ -1007,6 +1027,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = await sequence.ToAsyncEnumerable().Chunk(1).ToArrayAsync();", "PANEF143")]
     [InlineData("Func<IEnumerable<int>, int, IEnumerable<int[]>> chunk = Enumerable.Chunk; _ = chunk(sequence, 1).ToArray();", "PANEF143")]
     [InlineData("_ = sequence.Chunk(1);", "")]
+    [InlineData("_ = new[] { 0 }.CountBy(item => { query = " + Project + "; return item; }).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.AggregateBy(item => item, 0, (accumulator, item) => { query = " + Project + "; return item; }).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.CountBy(item => { query = " + Project + "; return item; });", "")]
     public async Task DeferredTransformEffects(string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1379,6 +1402,10 @@ public sealed class ReadQueriesTests
     [InlineData("Task Forward() => Sort(); await Forward().ConfigureAwait(false);", "")]
     [InlineData("Task Forward() => Sort(); var pending = Forward(); await Task.WhenAll(pending);", "")]
     [InlineData("Func<Task> forward = () => Sort(); await forward();", "")]
+    [InlineData("await new ValueTask(Sort());", "")]
+    [InlineData("ValueTask Forward() => new ValueTask(Sort()); await Forward();", "")]
+    [InlineData("var pending = new ValueTask(Sort()); await pending.ConfigureAwait(false);", "")]
+    [InlineData("_ = new ValueTask(Sort()); await Task.Yield();", "PANEF143")]
     [InlineData("Task Forward() => choice ? Sort() : Task.CompletedTask; await Forward();", "PANEF143")]
     [InlineData("Task Forward() => Sort(); _ = Forward(); await Task.Yield();", "PANEF143")]
     public async Task ForwardedTasks(string consume, string expected)
@@ -1586,7 +1613,7 @@ public sealed class ReadQueriesTests
             using PANiXiDA.Core.ResultPattern;
             namespace Sample.Game.Infrastructure;
             internal sealed class HeroReadDbModel : ReadDbModel<int>;
-            internal {{(modelAsStruct ? "readonly record struct" : "sealed record")}} HeroReadModel : IReadModel;
+            internal {{(modelAsStruct ? "readonly record struct" : "sealed partial record")}} HeroReadModel : IReadModel;
             internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                 : ReadDbContext<GameReadDbContext>(options);
             internal sealed class HeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
