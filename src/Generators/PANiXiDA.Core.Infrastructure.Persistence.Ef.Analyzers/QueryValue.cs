@@ -387,7 +387,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
-        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsArraySegment(method.ContainingType)))
+        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)))
         || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
         || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
             module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));

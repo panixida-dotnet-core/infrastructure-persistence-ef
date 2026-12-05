@@ -870,12 +870,31 @@ public sealed class ReadQueriesTests
     [InlineData("var array = " + Sorted + ".ToArray(); var copy = array[1..]; array.SetValue(new HeroReadModel(), 0); return copy;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); return System.Runtime.CompilerServices.RuntimeHelpers.GetSubArray(array, 1..);", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); var copy = (HeroReadModel[])array.Clone(); array.SetValue(new HeroReadModel(), 0); return copy;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); return array.AsSpan().ToArray();", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); ReadOnlySpan<HeroReadModel> span = array; var copy = span.ToArray(); array[0] = new(); return copy;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var copy = array.AsMemory().ToArray(); copy[0] = new(); return array;", "")]
+    [InlineData("var array = " + Project + ".ToArray(); ReadOnlyMemory<HeroReadModel> view = array; return view.ToArray();", "PANEF143")]
     [InlineData("var list = " + Sorted + ".ToList(); list[^1] = new(); return list;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); var slice = array.AsSpan()[1..]; slice[0] = new(); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); ref var last = ref array.AsSpan()[^1]; last = new(); return array;", "PANEF143,PANEF145")]
     public async Task CollectionCopiesAndSlices(string body, string expected)
     {
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {body} }}", expected);
+    }
+
+    [Theory(DisplayName = "Returned deferred sequences include their callbacks' effects on the backing collection")]
+    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { items[1] = new(); return true; });", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "var alias = items; return items.Where(item => { alias[1] = new(); return true; }).Take(2);", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { Array.Reverse(items); return true; });", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel>", "if (choice) return items; return items.Where(item => { items[1] = new(); return true; });", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> Filter() => items.Where(item => { items[1] = new(); return true; }); return Filter();", "PANEF143,PANEF145")]
+    [InlineData("Task<IEnumerable<HeroReadModel>>", "return Task.FromResult(items.Where(item => { items[1] = new(); return true; }));", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "var other = new HeroReadModel[2]; return items.Where(item => { other[1] = new(); return true; });", "")]
+    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { items = [new()]; return true; });", "")]
+    [InlineData("IEnumerable<HeroReadModel>", "_ = items.Where(item => { items[1] = new(); return true; }); return items;", "")]
+    public async Task ReturnedDeferredCallbacks(string type, string body, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ var items = {Sorted}.ToArray(); {body} }}", expected);
     }
 
     [Theory(DisplayName = "Read-only collection construction preserves source evidence and tracks the backing list")]

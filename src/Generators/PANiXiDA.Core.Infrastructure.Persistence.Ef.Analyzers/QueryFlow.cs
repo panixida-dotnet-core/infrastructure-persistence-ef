@@ -13,12 +13,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
     {
         return new QueryFlow(graph, evaluator, cancellationToken, new Functions())
-            .AnalyzeRegion(graph.Root, initial ?? new QueryState(), validateReturnedIterators: true).Returns
+            .AnalyzeRegion(graph.Root, initial ?? new QueryState(), validateReturnedSequences: true).Returns
             ?? QueryEvidence.Both;
     }
 
     private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins, ImmutableHashSet<object> Storage) AnalyzeRegion(
-        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedIterators = false, bool returnsReference = false)
+        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedSequences = false, bool returnsReference = false)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -108,12 +108,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return;
             }
 
-            if (validateReturnedIterators && IsValueReturn(branch))
+            if (validateReturnedSequences && IsValueReturn(branch))
             {
-                foreach (var iterator in completedOutput.GetOrigins(branch).OfType<IInvocationOperation>())
-                {
-                    ApplyIteratorEvidence(iterator, completedOutput, applyEffects: false);
-                }
+                var returnedOrigins = completedOutput.GetOrigins(branch);
+                var consumed = completedOutput.Copy();
+                ApplyDeferredEffects(returnedOrigins, consumed);
+                completedOutput.Assign(branch, consumed.Get(branch), returnedOrigins);
             }
 
             edges[branch] = completedOutput;
@@ -710,9 +710,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyDeferredEffects(IOperation source, QueryState state)
+    private void ApplyDeferredEffects(IOperation source, QueryState state) =>
+        ApplyDeferredEffects(evaluator.InputOrigins(source, state), state);
+
+    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state)
     {
-        var pending = new Queue<IInvocationOperation>(evaluator.InputOrigins(source, state).OfType<IInvocationOperation>());
+        var pending = new Queue<IInvocationOperation>(origins.OfType<IInvocationOperation>());
         var visited = new HashSet<IInvocationOperation>();
         while (pending.Count > 0)
         {
@@ -731,7 +734,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            ApplyIteratorEvidence(call, state, applyEffects: true);
+            ApplyIteratorEvidence(call, state);
         }
 
         void Visit(QueryValue.InvocationTarget call)
@@ -751,7 +754,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state, bool applyEffects)
+    private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state)
     {
         if (!functions.Iterators.TryGetValue(call, out var targets))
         {
@@ -763,10 +766,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             var effects = AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
             evidence &= effects?.Get(call) ?? QueryEvidence.None;
-            if (applyEffects)
-            {
-                state.Intersect(effects ?? new QueryState());
-            }
+            state.Intersect(effects ?? new QueryState());
         }
 
         state.InvalidateContents(ImmutableHashSet.Create<IOperation>(call), QueryEvidence.Both & ~evidence);
