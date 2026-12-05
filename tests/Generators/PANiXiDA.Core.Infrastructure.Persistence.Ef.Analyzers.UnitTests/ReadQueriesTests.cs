@@ -556,6 +556,27 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Bulk writes share reference elements without sharing collection storage")]
+    [InlineData("Array.Copy(items, copy, items.Length); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("Array.ConstrainedCopy(destinationArray: copy, destinationIndex: 0, sourceArray: items, sourceIndex: 0, length: items.Length); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("items.CopyTo(copy, 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("Action<Array, int> write = items.CopyTo; write(copy, 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("items.AsSpan().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).TryCopyTo(copy); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("items.AsMemory().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("items.ToList().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("Array.Fill(copy, items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("copy.AsSpan().Fill(items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("copy.SetValue(items[0], 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("((ReadOnlySpan<HeroReadModel>)items).Replace(copy, items[0], new()); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("Array.Copy(items, copy, items.Length); copy[0] = new();", "")]
+    [InlineData("Array.Copy(items, copy, 0); Array.Fill(copy, new HeroReadModel()); copy[0].SortKey++;", "")]
+    public async Task BulkCollectionTransferOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); var copy = new HeroReadModel[items.Length]; {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Identity converters share elements and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]

@@ -555,7 +555,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return materializes || IsCollectionCopy(method) ? call.Source : null;
     }
 
-    internal (IArgumentOperation? Element, IArgumentOperation? Sequence) AddedElements(InvocationTarget call)
+    internal (IArgumentOperation? Element, IArgumentOperation? Sequence) WrittenElements(InvocationTarget call)
     {
         var method = call.Method;
         var owner = method.ContainingType;
@@ -567,6 +567,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1")) => (call.Argument(1), null),
             "AddRange" or "InsertRange" when IsList(owner) => (null, call.Argument("collection")),
             "UnionWith" or "SymmetricExceptWith" when IsSet(owner) => (null, call.Argument("other")),
+            "SetValue" when owner.SpecialType == SpecialType.System_Array => (call.Argument("value"), null),
+            "Fill" when IsWritableSpan(owner) => (call.Argument("value"), null),
             _ => default
         };
     }

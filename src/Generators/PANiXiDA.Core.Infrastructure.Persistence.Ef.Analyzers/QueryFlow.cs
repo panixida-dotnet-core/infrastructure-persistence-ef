@@ -986,7 +986,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyDeferredEffects(source, state);
         }
 
-        RecordAddedElements(call, state);
+        if (evaluator.HasReferenceElements && call.Receiver is { } receiver)
+        {
+            var (writtenElement, writtenSequence) = evaluator.WrittenElements(call);
+            RecordTransferredElements(receiver, writtenElement, writtenSequence, state);
+        }
 
         if (evaluator.CopiedCollectionSource(call) is { } copiedFrom)
         {
@@ -1025,23 +1029,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void RecordAddedElements(QueryValue.InvocationTarget call, QueryState state)
+    private void RecordTransferredElements(IOperation destination, IOperation? element, IOperation? sequence, QueryState state)
     {
-        if (!evaluator.HasReferenceElements || call.Receiver is not { } receiver)
+        var sources = sequence is not null ? MaterializedOrigins([sequence], state).ToImmutableHashSet() : ImmutableHashSet<IOperation>.Empty;
+        if (element is not null)
         {
-            return;
+            sources = sources.Union(evaluator.ElementCollectionOrigins(element, state));
         }
 
-        var (element, sequence) = evaluator.AddedElements(call);
-        var sources = (element, sequence) switch
-        {
-            ({ } item, _) => evaluator.ElementCollectionOrigins(item, state),
-            (_, { } items) => MaterializedOrigins([items], state).ToImmutableHashSet(),
-            _ => ImmutableHashSet<IOperation>.Empty
-        };
         if (!sources.IsEmpty)
         {
-            state.AddCopiedElements(evaluator.InputOrigins(receiver, state), sources);
+            state.AddCopiedElements(evaluator.InputOrigins(destination, state), sources);
         }
     }
 
@@ -1411,6 +1409,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (invalidated != QueryEvidence.None)
             {
                 Invalidate(state, argument, invalidated);
+            }
+
+            if (invalidated == QueryEvidence.Both && evaluator.HasReferenceElements
+                && call.Argument("length")?.Value.ConstantValue is not { HasValue: true, Value: 0 or 0L }
+                && call.Argument("count")?.Value.ConstantValue is not { HasValue: true, Value: 0 })
+            {
+                (IOperation? element, IOperation? sequence) = method.Name switch
+                {
+                    "CopyTo" or "TryCopyTo" => (null, call.Source),
+                    "Copy" or "ConstrainedCopy" => (null, call.Argument("sourceArray")),
+                    "Fill" => (call.Argument("value"), null),
+                    "Replace" or "ReplaceAny" or "ReplaceAnyExcept" => (call.Argument("newValue"), parameter?.Name == "destination" ? call.Source : null),
+                    _ => (null, null)
+                };
+                RecordTransferredElements(argument, element, sequence, state);
             }
         }
     }
