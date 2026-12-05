@@ -263,6 +263,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 return InputOrigins(source, state).Add(call.Operation);
             }
+
+            if (IsDeferredLinqSequence(method))
+            {
+                return InputOrigins(source, state);
+            }
         }
 
         return AliasedSource(call) is { } alias ? InputOrigins(alias, state) : ImmutableHashSet.Create<IOperation>(call.Operation);
@@ -642,9 +647,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
         }
 
-        return (s_collectionCallbackOperators.Contains(name) && (type.SpecialType == SpecialType.System_Array || IsList(type)))
-            || (name == "RemoveWhere" && IsSet(type));
+        return IsCollectionCallbackApi(method);
     }
+
+    private bool IsCollectionCallbackApi(IMethodSymbol method) =>
+        (s_collectionCallbackOperators.Contains(method.Name)
+            && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
+        || (method.Name == "RemoveWhere" && IsSet(method.ContainingType));
+
+    internal IOperation? CollectionCallbackSource(InvocationTarget call) =>
+        call.Method.Name != "Sort" && IsCollectionCallbackApi(call.Method) ? call.Source : null;
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
@@ -744,12 +756,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? call.SecondInput : null;
     }
 
-    internal bool HasDeferredSecondarySources(IMethodSymbol method)
+    private bool IsDeferredLinqSequence(IMethodSymbol method)
     {
         var definition = method.OriginalDefinition;
         return IsLinq(definition.ContainingType) && IsLinqSequence(definition.ReturnType)
-            && definition.Parameters.Skip(1).Any(parameter => IsLinqSequence(parameter.Type));
+            && definition.Parameters.FirstOrDefault() is { } source && IsLinqSequence(source.Type);
     }
+
+    internal bool HasDeferredSecondarySources(IMethodSymbol method) => IsDeferredLinqSequence(method)
+        && method.OriginalDefinition.Parameters.Skip(1).Any(parameter => IsLinqSequence(parameter.Type));
 
     internal IEnumerable<IArgumentOperation> DeferredSecondarySources(InvocationTarget call) => HasDeferredSecondarySources(call.Method)
         ? call.Operation.Arguments.Where(argument => call.Parameter(argument) is { Ordinal: > 0 } parameter

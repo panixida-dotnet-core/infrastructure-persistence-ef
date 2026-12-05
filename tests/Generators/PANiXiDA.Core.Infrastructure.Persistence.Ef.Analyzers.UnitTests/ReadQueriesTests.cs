@@ -513,6 +513,28 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statement} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Constant loop conditions exclude impossible backward edges")]
+    [InlineData("false", "")]
+    [InlineData("1 == 2", "")]
+    [InlineData("choice", "PANEF143")]
+    public async Task LoopConditions(string condition, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var next = {{Sorted}};
+                var query = {{Project}};
+                do
+                {
+                    query = next;
+                    next = {{Project}};
+                }
+                while ({{condition}});
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Explicit LINQ fallback values require their own mapper evidence")]
     [InlineData("FirstOrDefault", "new HeroReadModel()", "PANEF145")]
     [InlineData("SingleOrDefault", "new HeroReadModel()", "PANEF145")]
@@ -975,6 +997,45 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, "PANEF143");
+    }
+
+    [Theory(DisplayName = "Deferred LINQ transforms retain effects from their input")]
+    [InlineData("_ = sequence.Chunk(1).ToArray();", "PANEF143")]
+    [InlineData("_ = await sequence.ToAsyncEnumerable().Chunk(1).ToArrayAsync();", "PANEF143")]
+    [InlineData("Func<IEnumerable<int>, int, IEnumerable<int[]>> chunk = Enumerable.Chunk; _ = chunk(sequence, 1).ToArray();", "PANEF143")]
+    [InlineData("_ = sequence.Chunk(1);", "")]
+    public async Task DeferredTransformEffects(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                await Task.Yield();
+                var query = {{Sorted}};
+                var sequence = new[] { 0 }.Where(item => { query = {{Project}}; return true; });
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Collection callbacks receive mapping evidence for source elements")]
+    [InlineData(Project + ".ToList().ForEach(item => result = item);", "")]
+    [InlineData("Array.ForEach(" + Project + ".ToArray(), item => result = item);", "")]
+    [InlineData("void Capture(HeroReadModel item) { result = item; } " + Project + ".ToList().ForEach(Capture);", "")]
+    [InlineData("Action<Action<HeroReadModel>> visit = " + Project + ".ToList().ForEach; visit(item => result = item);", "")]
+    [InlineData("new List<HeroReadModel> { new() }.ForEach(item => result = item);", "PANEF145")]
+    [InlineData(Project + ".ToList().ForEach(item => result = choice ? item : new HeroReadModel());", "PANEF145")]
+    [InlineData("new List<HeroReadModel>().ForEach(item => result = new HeroReadModel());", "")]
+    public async Task CollectionCallbackElements(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel? Read(bool choice)
+            {
+                HeroReadModel? result = null;
+                {{consume}}
+                return result;
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
