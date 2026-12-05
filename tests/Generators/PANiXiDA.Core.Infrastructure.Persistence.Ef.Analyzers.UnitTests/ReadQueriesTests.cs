@@ -381,6 +381,36 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Source deconstruction uses the original receiver and its assigned outputs")]
+    [InlineData("var (key, previous) = items[0]; return items;", "PANEF143")]
+    [InlineData("var ((key, previous), _) = (items[0], 1); return items;", "PANEF143")]
+    [InlineData("var (key, previous) = items[0].Details; return items;", "PANEF143")]
+    [InlineData("var (model, _, _) = items[0]; model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var (_, _, _) = items[0]; return items;", "")]
+    public async Task SourceDeconstructionEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public HeroDetails Details { get; } = new();
+                public void Deconstruct(out int key, out int previous) { previous = SortKey; key = SortKey = int.MaxValue; }
+                public void Deconstruct(out HeroReadModel model, out int key, out int previous) { model = this; key = previous = SortKey; }
+            }
+            internal sealed class HeroDetails { public int SortKey { get; set; } }
+            internal static class HeroDetailsExtensions
+            {
+                public static void Deconstruct(this HeroDetails details, out int key, out int previous)
+                {
+                    previous = details.SortKey;
+                    key = details.SortKey = int.MaxValue;
+                }
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

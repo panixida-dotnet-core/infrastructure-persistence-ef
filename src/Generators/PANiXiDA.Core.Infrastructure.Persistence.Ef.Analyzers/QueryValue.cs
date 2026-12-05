@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -223,6 +224,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return null;
+    }
+
+    internal DeconstructionInfo Deconstruction(IDeconstructionAssignmentOperation operation)
+    {
+        var semanticModel = module.Compilation.GetSemanticModel(operation.Syntax.SyntaxTree);
+        return operation.Syntax switch
+        {
+            AssignmentExpressionSyntax assignment => semanticModel.GetDeconstructionInfo(assignment),
+            ForEachVariableStatementSyntax loop => semanticModel.GetDeconstructionInfo(loop),
+            _ => default
+        };
     }
 
     private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)

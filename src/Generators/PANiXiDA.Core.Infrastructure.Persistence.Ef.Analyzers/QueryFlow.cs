@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -700,10 +701,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyDeconstruction(IDeconstructionAssignmentOperation deconstruction, QueryState state)
     {
+        var assignments = new List<(IOperation Target, IOperation? Value)>();
+        CollectAssignments(deconstruction.Target, deconstruction.Value, evaluator.Deconstruction(deconstruction));
         var original = state.Copy();
-        Transfer(deconstruction.Target, deconstruction.Value);
+        foreach (var (target, value) in assignments)
+        {
+            AssignTarget(target, value, state, original);
+        }
 
-        void Transfer(IOperation target, IOperation? value)
+        void CollectAssignments(IOperation target, IOperation? value, DeconstructionInfo info)
         {
             switch (target)
             {
@@ -713,30 +719,71 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                         value = conversion.Operand;
                     }
 
-                    var source = value as ITupleOperation;
+                    var source = value == target ? null : value as ITupleOperation;
+                    var outputs = info.Method is { } method && value is not null
+                        ? AnalyzeDeconstruct(method, deconstruction, value, state) : [];
+                    for (var index = 0; index < outputs.Length && index < tuple.Elements.Length; index++)
+                    {
+                        state.StoreEvaluation(tuple.Elements[index], outputs[index].Evidence, outputs[index].Origins);
+                    }
+
                     for (var index = 0; index < tuple.Elements.Length; index++)
                     {
                         var element = tuple.Elements[index];
-                        if (source is null && value is not null && Storage(element) is { } storage
-                            && evaluator.TryTupleElement(value, index, original, out var evidence, out var origins))
+                        var nested = info.Nested.IsDefaultOrEmpty ? default : info.Nested.ElementAtOrDefault(index);
+                        if (index < outputs.Length)
                         {
-                            state.AssignStorage(storage, evidence, origins);
+                            CollectAssignments(element, element, nested);
+                        }
+                        else if (info.Method is null && source is null && value is not null && Storage(element) is not null
+                            && evaluator.TryTupleElement(value, index, state, out var evidence, out var origins))
+                        {
+                            state.StoreEvaluation(element, evidence, origins);
+                            CollectAssignments(element, element, nested);
                         }
                         else
                         {
-                            Transfer(element, source is not null && index < source.Elements.Length ? source.Elements[index] : null);
+                            CollectAssignments(element, source is not null && index < source.Elements.Length ? source.Elements[index] : null, nested);
                         }
                     }
 
                     break;
                 case IDeclarationExpressionOperation declaration:
-                    Transfer(declaration.Expression, value);
+                    CollectAssignments(declaration.Expression, value, info);
                     break;
                 default:
-                    AssignTarget(target, value, state, original);
+                    assignments.Add((target, value));
                     break;
             }
         }
+    }
+
+    private ImmutableArray<(QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)> AnalyzeDeconstruct(
+        IMethodSymbol symbol, IDeconstructionAssignmentOperation call, IOperation source, QueryState state)
+    {
+        if (evaluator.SourceHelper(symbol.ReducedFrom ?? symbol) is { } method && SourceHelperGraph(method) is { } body)
+        {
+            var values = new IOperation?[method.Parameters.Length];
+            if (method.IsExtensionMethod)
+            {
+                values[0] = source;
+            }
+
+            if (AnalyzeFunction(body, method, call, state, receiver: method.IsExtensionMethod ? null : source,
+                    valueArguments: [.. values]) is { } result)
+            {
+                state.ReplaceWith(result);
+                return [.. method.Parameters.Where(parameter => parameter.RefKind == RefKind.Out)
+                    .Select(parameter => (state.Get(parameter), state.GetOrigins(parameter)))];
+            }
+        }
+
+        if (!symbol.IsImplicitlyDeclared)
+        {
+            InvalidateExposedValue(source, state);
+        }
+
+        return [];
     }
 
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
