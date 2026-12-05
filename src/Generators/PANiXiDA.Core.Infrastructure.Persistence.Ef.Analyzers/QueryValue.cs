@@ -46,6 +46,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "RemoveAll", "ConvertAll", "Sort", "BinarySearch"
     };
 
+    private static readonly HashSet<string> s_deferredCallbackOperators = new(StringComparer.Ordinal)
+    {
+        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "GroupBy", "Join", "GroupJoin", "Zip"
+    };
+
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
 
     private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
@@ -78,6 +83,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Origins(source, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
                 => Origins(creation.Arguments[0], state),
+            IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
+            IInvocationOperation call when IsDeferredCallbackApi(call.TargetMethod) && Source(call) is { } source
+                => Origins(source, state).Add(call),
             IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
             _ => ImmutableHashSet.Create(operation)
         };
@@ -97,6 +105,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
+            IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
             IInvocationOperation call => Invocation(call, state),
             IObjectCreationOperation creation => Creation(creation, state),
             IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
@@ -111,6 +120,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             _ => QueryEvidence.None
         };
     }
+
+    private static bool IsAnalyzedCall(IInvocationOperation call) =>
+        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke;
 
     private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)
     {
@@ -147,15 +159,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return Evaluate(creation.Arguments.FirstOrDefault(), state);
         }
 
-        if (!PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.List`1"))
-            || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
+        if (!IsList(creation.Type) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
             return QueryEvidence.None;
         }
 
-        var collection = creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection");
+        var collection = CollectionConstructorSource(creation);
         return collection is null ? QueryEvidence.Both : Evaluate(collection, state);
     }
+
+    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) => IsList(creation.Type)
+        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection") : null;
+
+    private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
     private QueryEvidence Invocation(IInvocationOperation call, QueryState state)
     {
@@ -261,6 +277,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return name is "FromResult" or "ConfigureAwait";
         }
 
+        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask")))
+        {
+            return name == "FromResult";
+        }
+
         if (PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1")))
         {
@@ -349,9 +370,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return s_collectionCallbackOperators.Contains(name)
-            && (type.SpecialType == SpecialType.System_Array
-                || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
+            && (type.SpecialType == SpecialType.System_Array || IsList(type));
     }
+
+    internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"))
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.AsyncEnumerable")));
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {

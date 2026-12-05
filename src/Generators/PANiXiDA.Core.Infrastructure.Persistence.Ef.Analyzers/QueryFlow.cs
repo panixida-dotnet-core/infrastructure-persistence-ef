@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -14,7 +16,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ?? QueryEvidence.Both;
     }
 
-    private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry, QueryState? observed = null)
+    private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins) AnalyzeRegion(
+        ControlFlowRegion region, QueryState entry, QueryState? observed = null)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -69,15 +72,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             Propagate(block.ConditionalSuccessor, input);
         }
 
-        var returned = edges.Where(pair => IsValueReturn(pair.Key)).Select(pair => pair.Value.Get(pair.Key));
-        var results = returned.Concat(yields.Values).ToArray();
+        var returns = edges.Where(pair => IsValueReturn(pair.Key)).ToArray();
+        var results = returns.Select(pair => pair.Value.Get(pair.Key)).Concat(yields.Values).ToArray();
         QueryEvidence? result = results.Length > 0
             ? results.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
         var completed = region.Kind == ControlFlowRegionKind.Root
             ? (outputs.TryGetValue(region.LastBlockOrdinal, out var exit) ? exit : null)
             : Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
                 .Select(pair => pair.Value));
-        return (result, completed);
+        var origins = returns.SelectMany(pair => pair.Value.GetOrigins(pair.Key)).ToImmutableHashSet();
+        return (result, completed, origins);
 
         void Propagate(ControlFlowBranch? branch, QueryState output)
         {
@@ -265,9 +269,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Assign(state, reference, target);
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
+                state.Forget(localCall);
                 state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod.OriginalDefinition, localCall, state));
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } delegateCall:
+                state.Forget(delegateCall);
                 ApplyDelegate(delegateCall, state);
                 break;
             case IInvocationOperation invocation:
@@ -282,6 +288,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IObjectCreationOperation creation:
                 ForgetReferenceArguments(creation.Arguments, state);
+                if (evaluator.CollectionConstructorSource(creation) is { } collectionSource)
+                {
+                    ApplyDeferredEffects(collectionSource, state);
+                }
+
                 break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
@@ -445,6 +456,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
+        ApplyCallbackEffects(call, state, count);
+    }
+
+    private void ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
+    {
         var targets = call.Arguments.Where(argument => argument.Parameter?.Type.TypeKind == TypeKind.Delegate)
             .SelectMany(argument => evaluator.Origins(argument, state)).ToArray();
         if (targets.Length == 0)
@@ -530,8 +546,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             var observed = enumerate ? state.Copy() : null;
-            var completion = new QueryFlow(function, evaluator, cancellationToken, functions)
-                .AnalyzeRegion(function.Root, entry, observed).Completed;
+            var result = new QueryFlow(function, evaluator, cancellationToken, functions).AnalyzeRegion(function.Root, entry, observed);
+            var completion = result.Completed;
             if (observed is not null)
             {
                 return observed;
@@ -552,7 +568,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var possible = state.Copy();
                 possible.Intersect(completion ?? new QueryState());
-                return possible;
+                completion = possible;
+            }
+
+            if (bindArguments && completion is not null)
+            {
+                completion.Assign(call, result.Returns ?? QueryEvidence.None, result.Origins);
             }
 
             return completion;
@@ -567,6 +588,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         foreach (var call in evaluator.Origins(source, state).OfType<IInvocationOperation>())
         {
+            if (evaluator.IsDeferredCallbackApi(call.TargetMethod))
+            {
+                ApplyCallbackEffects(call, state, count: null);
+            }
+
             if (!functions.Iterators.TryGetValue(call, out var targets))
             {
                 continue;

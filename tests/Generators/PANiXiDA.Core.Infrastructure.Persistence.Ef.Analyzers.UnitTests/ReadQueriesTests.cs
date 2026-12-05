@@ -48,6 +48,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel[]", "new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).Result", "")]
     [InlineData("Task<HeroReadModel?>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", "")]
     [InlineData("ValueTask<HeroReadModel[]>", "new(" + Sorted + ".ToArray())", "")]
+    [InlineData("ValueTask<HeroReadModel[]>", "ValueTask.FromResult(" + Sorted + ".ToArray())", "")]
+    [InlineData("ValueTask<HeroReadModel[]>", "ValueTask.FromResult(" + Project + ".ToArray())", "PANEF143")]
     [InlineData("IReadOnlyList<HeroReadModel>", "PaginationResult<HeroReadModel>.Create(" + Sorted + ".ToList(), 1, 1, 1).Items", "")]
     [InlineData("HeroReadModel[]", "new[] {" + Project + ".First()}", "PANEF143")]
     public async Task Materializers(string type, string expression, string expected)
@@ -458,6 +460,42 @@ public sealed class ReadQueriesTests
                 return list;
             }
             """, "PANEF143,PANEF145");
+    }
+
+    [Theory(DisplayName = "The returned values of local functions and delegates retain their query evidence")]
+    [InlineData("HeroReadModel", "HeroReadModel Get() => " + Project + ".First(); return Get();", "")]
+    [InlineData("HeroReadModel", "HeroReadModel Get() => new(); return Get();", "PANEF145")]
+    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => " + Sorted + "; return Get().ToArray();", "")]
+    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => choice ? " + Sorted + " : " + Project + "; return Get().ToArray();", "PANEF143")]
+    [InlineData("Task<HeroReadModel>", "HeroReadModel Get() => " + Project + ".First(); return Task.FromResult(Get());", "")]
+    [InlineData("ValueTask<HeroReadModel[]>", "async ValueTask<HeroReadModel[]> Get() => await " + Sorted + ".ToArrayAsync(); return Get();", "")]
+    [InlineData("HeroReadModel[]", "Func<HeroReadModel[]> get = () => " + Sorted + ".ToArray(); return get();", "")]
+    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => " + Sorted + "; _ = Get(); return " + Project + ".ToArray();", "PANEF143")]
+    [InlineData("HeroReadModel[]", "var items = " + Sorted + ".ToArray(); HeroReadModel[] Get() => items; var copy = Get(); items[0] = new(); return copy;", "PANEF143,PANEF145")]
+    [InlineData("ValueTask<HeroReadModel[]>", "var items = " + Sorted + ".ToArray(); var result = ValueTask.FromResult(items); items[0] = new(); return result;", "PANEF143,PANEF145")]
+    public async Task LocalReturnValues(string type, string statements, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
+    }
+
+    [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
+    [InlineData("_ = items;", "")]
+    [InlineData("_ = items.ToArray();", "PANEF143")]
+    [InlineData("foreach (var item in items) GC.KeepAlive(item);", "PANEF143")]
+    [InlineData("_ = new List<int>(items);", "PANEF143")]
+    [InlineData("int[] copy = [.. items];", "PANEF143")]
+    [InlineData("IEnumerable<int> Get() => items; _ = Get().ToArray();", "PANEF143")]
+    public async Task DeferredLinqCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var items = new[] { 0 }.Where(_ => { query = {{Project}}; return true; }).Take(1);
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
