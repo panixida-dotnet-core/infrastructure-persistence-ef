@@ -16,7 +16,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
         "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast",
-        "DefaultIfEmpty", "ToHashSet"
+        "DefaultIfEmpty", "ToHashSet", "ToHashSetAsync"
     };
 
     private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
@@ -40,7 +40,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
         "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "MaxAsync",
-        "Min", "MinAsync", "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
+        "Min", "MinAsync", "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToHashSetAsync",
+        "ToList", "ToListAsync", "ToLookup"
     };
 
     private static readonly HashSet<string> s_collectionCallbackOperators = new(StringComparer.Ordinal)
@@ -343,7 +344,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var source = InputEvidence(call.Source, state);
             var searchesForElement = name is "Find" or "FindLast" && IsCollectionSearch(method);
             if (searchesForElement || IsArrayElementRead(method) || IsElementOperator(method)
-                || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
+                || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name is "ToHashSet" or "ToHashSetAsync")
             {
                 source &= QueryEvidence.Mapped;
             }

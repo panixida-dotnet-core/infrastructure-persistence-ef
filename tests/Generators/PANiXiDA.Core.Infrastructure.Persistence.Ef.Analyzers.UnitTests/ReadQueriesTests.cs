@@ -201,6 +201,16 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public async Task<HeroReadModel[]> Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Asynchronous hash-set materialization preserves mapping and discards ordering")]
+    [InlineData("HeroReadModel", "var set = await " + Project + ".AsAsyncEnumerable().ToHashSetAsync(); return set.First();", "")]
+    [InlineData("HeroReadModel", "var set = await " + Project + ".AsAsyncEnumerable().ToHashSetAsync().ConfigureAwait(false); return set.First();", "")]
+    [InlineData("HeroReadModel", "var set = await new[] { new HeroReadModel() }.ToAsyncEnumerable().ToHashSetAsync(); return set.First();", "PANEF145")]
+    [InlineData("HeroReadModel[]", "var set = await " + Sorted + ".AsAsyncEnumerable().ToHashSetAsync(); return set.ToArray();", "PANEF143")]
+    public async Task AsyncHashSetResults(string result, string body, string expected)
+    {
+        await AnalyzeAsync($"public async Task<{result}> Read(bool choice) {{ {body} }}", expected);
+    }
+
     [Theory(DisplayName = "An empty result path does not excuse a nonempty unprojected path")]
     [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Sorted + ".ToArray();", "")]
     [InlineData("if (choice) throw new Exception(); return " + Sorted + ".ToArray();", "")]
