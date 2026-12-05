@@ -57,7 +57,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_deferredCallbackOperators = new(StringComparer.Ordinal)
     {
-        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "ExceptBy", "IntersectBy", "GroupBy", "Join", "GroupJoin", "Zip"
+        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "ExceptBy", "IntersectBy", "UnionBy",
+        "GroupBy", "Join", "GroupJoin", "LeftJoin", "RightJoin", "Zip"
     };
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
@@ -253,10 +254,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             if (AdditionalInput(call) is { } other)
             {
-                return InputOrigins(source, state).Union(Origins(other, state));
+                var inputs = InputOrigins(source, state).Union(Origins(other, state));
+                return IsDeferredCallbackApi(method) ? inputs.Add(call.Operation) : inputs;
             }
 
-            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || IsSetFilter(method)
+            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || HasDeferredSecondarySources(method)
                 || IsDeferredCallbackApi(method) || Selector(call) is not null)
             {
                 return InputOrigins(source, state).Add(call.Operation);
@@ -730,11 +732,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private IArgumentOperation? AdditionalInput(InvocationTarget call)
     {
-        return call.Method.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.Method.ContainingType)
+        return call.Method.Name is "Concat" or "Union" or "UnionBy" or "Append" or "Prepend" && IsLinq(call.Method.ContainingType)
             ? call.SecondInput : null;
     }
 
-    internal IArgumentOperation? SetComparisonSource(InvocationTarget call) => IsSetFilter(call.Method) ? call.SecondInput : null;
+    internal bool HasDeferredSecondarySources(IMethodSymbol method)
+    {
+        var definition = method.OriginalDefinition;
+        return IsLinq(definition.ContainingType) && IsLinqSequence(definition.ReturnType)
+            && definition.Parameters.Skip(1).Any(parameter => IsLinqSequence(parameter.Type));
+    }
+
+    internal IEnumerable<IArgumentOperation> DeferredSecondarySources(InvocationTarget call) => HasDeferredSecondarySources(call.Method)
+        ? call.Operation.Arguments.Where(argument => call.Parameter(argument) is { Ordinal: > 0 } parameter
+            && IsLinqSequence(parameter.OriginalDefinition.Type))
+        : [];
+
+    private bool IsLinqSequence(ITypeSymbol type) => type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IQueryable`1"));
 
     private bool IsSetFilter(IMethodSymbol method) => method.Name is "Except" or "ExceptBy" or "Intersect" or "IntersectBy"
         && IsLinq(method.ContainingType);

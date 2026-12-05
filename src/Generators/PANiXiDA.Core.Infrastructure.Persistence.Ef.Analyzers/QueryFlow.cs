@@ -565,7 +565,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 evaluator.StoreMethodGroupValue(invocation, effects);
             }
 
-            if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.SetComparisonSource(invocation) is not null)
+            if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.HasDeferredSecondarySources(reference.Method))
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
                 {
@@ -850,12 +850,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         void Visit(QueryValue.InvocationTarget call)
         {
-            if (evaluator.SetComparisonSource(call) is { } comparison)
+            foreach (var input in evaluator.DeferredSecondarySources(call)
+                .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
             {
-                foreach (var input in evaluator.Origins(comparison, state).OfType<IInvocationOperation>())
-                {
-                    pending.Enqueue(input);
-                }
+                pending.Enqueue(input);
             }
 
             if (evaluator.IsDeferredCallbackApi(call.Method))

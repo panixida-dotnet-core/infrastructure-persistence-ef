@@ -137,6 +137,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel[]", Sorted + ".Concat(" + Sorted + ").ToArray()", "PANEF143")]
     [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".Concat(" + Project + "), SortingParameters.None).ToArray()", "")]
     [InlineData("HeroReadModel", Project + ".Union(" + Project + ").First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().UnionBy(" + Project + ", item => item).First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().UnionBy(new[] { new HeroReadModel() }, item => item).First()", "PANEF145")]
     [InlineData("HeroReadModel", Project + ".Append(" + Project + ".First()).First()", "")]
     [InlineData("HeroReadModel", Project + ".Prepend(new HeroReadModel()).First()", "PANEF145")]
     public async Task LinqCombination(string type, string expression, string expected)
@@ -906,13 +908,22 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
-    [Theory(DisplayName = "SequenceEqual consumes deferred callbacks from either input")]
+    [Theory(DisplayName = "LINQ operators execute deferred callbacks in each consumed input")]
     [InlineData("_ = sequence.SequenceEqual(new[] { 0 });", "PANEF143")]
     [InlineData("_ = new[] { 0 }.SequenceEqual(sequence);", "PANEF143")]
     [InlineData("_ = Enumerable.SequenceEqual(second: sequence, first: new[] { 0 });", "PANEF143")]
     [InlineData("Func<IEnumerable<int>, IEnumerable<int>, bool> compare = Enumerable.SequenceEqual; _ = compare(new[] { 0 }, sequence);", "PANEF143")]
     [InlineData("_ = new[] { 0 }.SequenceEqual(new[] { 0 });", "")]
-    public async Task SequenceComparisonEffects(string consume, string expected)
+    [InlineData("_ = new[] { 0 }.Zip(sequence).ToArray();", "PANEF143")]
+    [InlineData("_ = sequence.Zip(new[] { 0 }).ToArray();", "PANEF143")]
+    [InlineData("_ = Enumerable.Zip(third: sequence, first: new[] { 0 }, second: new[] { 0 }).ToArray();", "PANEF143")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<(int, int)>> zip = Enumerable.Zip; _ = zip(new[] { 0 }, sequence).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Zip(sequence);", "")]
+    [InlineData("_ = new[] { 0 }.Zip(new[] { 0 }, (left, right) => { query = " + Project + "; return left + right; }).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Join(sequence, item => item, item => item, (left, right) => left + right).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.GroupJoin(sequence, item => item, item => item, (left, right) => left).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.UnionBy(sequence, item => item).ToArray();", "PANEF143")]
+    public async Task MultipleSequenceInputEffects(string consume, string expected)
     {
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool choice)
@@ -923,6 +934,20 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Fact(DisplayName = "Asynchronous Zip enumerates both sources")]
+    public async Task AsyncZipEffects()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var sequence = new[] { 0 }.ToAsyncEnumerable().Where(item => { query = {{Project}}; return true; });
+                _ = await new[] { 0 }.ToAsyncEnumerable().Zip(sequence).ToArrayAsync();
+                return query.ToArray();
+            }
+            """, "PANEF143");
     }
 
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
