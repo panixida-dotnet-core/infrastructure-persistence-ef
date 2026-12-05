@@ -331,6 +331,54 @@ public sealed class LayoutTests
         Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PANEF082").Select(diagnostic => diagnostic.Id)));
     }
 
+    [Theory(DisplayName = "A model with a matching namespace must also belong to the sibling Application assembly")]
+    [InlineData("Sample.Game.Application", "")]
+    [InlineData("Sample.Other.Application", "PANEF079")]
+    public async Task MapperModelAssembly(string assembly, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference(assembly, """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", """
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using Sample.Game.Application.Heroes.Read.Details;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Length constants in another module must belong to the same product")]
+    [InlineData("Sample.Other.Domain", "")]
+    [InlineData("External.Other.Domain", "PANEF129")]
+    [InlineData("Sample.Other.Shared", "PANEF129")]
+    public async Task LengthConstantAssembly(string assembly, string expected)
+    {
+        var domain = PersistenceWorkspace.CompileReference(assembly, """
+            namespace Other;
+            public sealed class Label { public const int MaxLength = 40; }
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Config.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Other;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Item { public string Name { get; set; } = ""; }
+            internal sealed class Config : IEntityTypeConfiguration<Item>
+            {
+                public void Configure(EntityTypeBuilder<Item> builder) => builder.Property(item => item.Name).HasMaxLength(Label.MaxLength);
+            }
+            """)], ["ef_mapping"], references: domain);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
     [Theory(DisplayName = "EF naming and length checks bind actual methods and public domain constants")]
     [InlineData("HeroName.MaxLength", true, "PANEF087,PANEF087,PANEF087")]
     [InlineData("Other.MaxLength", true, "PANEF087,PANEF087,PANEF087,PANEF129")]

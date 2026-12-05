@@ -23,11 +23,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
         "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
     };
 
+    private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
+    {
+        "AsNoTracking", "AsNoTrackingWithIdentityResolution", "AsTracking", "IgnoreAutoIncludes",
+        "IgnoreQueryFilters", "Include", "ThenInclude", "TagWith", "TagWithCallSite"
+    };
+
     internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state)
     {
         return operation switch
         {
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
+            IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
             IConversionOperation { OperatorMethod: null } conversion => Origins(conversion.Operand, state),
             IAwaitOperation awaited => Origins(awaited.Operation, state),
@@ -47,6 +54,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             IAwaitOperation awaited => Evaluate(awaited.Operation, state),
             IConversionOperation { OperatorMethod: null } conversion => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
+            IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
             IInvocationOperation call => Invocation(call, state),
@@ -176,8 +184,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value;
         }
 
-        return (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
-                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "TagWith" or "TagWithCallSite"))
+        return IsEfQueryOption(method)
+            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
+                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
             || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
@@ -209,12 +218,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             return s_sequenceOperators.Contains(name);
         }
 
-        if (PersistenceSymbols.IsDefinition(type, module.Type("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")))
-        {
-            return s_sequenceOperators.Contains(name) || name is "TagWith" or "TagWithCallSite";
-        }
+        return IsEfQueryOption(method)
+            || (s_sequenceOperators.Contains(name) && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
+            || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
+    }
 
-        return name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
+    private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
+
+    private bool IsEfQueryOption(IMethodSymbol method)
+    {
+        return (s_efQueryOptions.Contains(method.Name)
+                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions)))
+            || (method.Name is "AsSplitQuery" or "AsSingleQuery"
+                && PersistenceSymbols.IsDefinition(method.ContainingType,
+                    module.Type("Microsoft.EntityFrameworkCore.RelationalQueryableExtensions")));
     }
 
     private static IOperation? Source(IInvocationOperation call) =>

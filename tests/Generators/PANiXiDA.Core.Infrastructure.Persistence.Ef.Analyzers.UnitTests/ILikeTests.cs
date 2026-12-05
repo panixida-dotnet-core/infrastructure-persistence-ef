@@ -21,6 +21,22 @@ public sealed class ILikeTests
         Assert.Empty(diagnostics);
     }
 
+    [Theory(DisplayName = "Argument labels are validated independently of alternate PostgreSQL overloads")]
+    [InlineData("""EF.Functions.ILike(matchExpression: a, $"%{a.Trim()}%")""")]
+    [InlineData("""EF.Functions.ILike(matchExpression: a, pattern: $"%{a.Trim()}%", escapeCharacter: "!")""")]
+    [InlineData("""EF.Functions.ILike(a, pattern: $"%{a.Trim(),1:d}%")""")]
+    public async Task DifferentOverloads(string expression)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Search.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string a) => {{expression}};
+            }
+            """)], ["ilike"], "Sample.Game.Presentation");
+        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     [Fact(DisplayName = "An implicit receiver matches the same explicit instance member")]
     public async Task ImplicitAndExplicitReceiver()
     {

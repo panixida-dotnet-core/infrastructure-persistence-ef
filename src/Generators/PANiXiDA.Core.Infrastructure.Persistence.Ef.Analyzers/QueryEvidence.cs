@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.FlowAnalysis;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
@@ -29,9 +28,7 @@ internal sealed class QueryState
     }
 
     internal QueryState Copy() => new(this);
-    internal QueryEvidence Get(ILocalSymbol local) => Read(local).Evidence;
-    internal QueryEvidence Get(CaptureId capture) => Read(capture).Evidence;
-    internal QueryEvidence Get(ControlFlowBranch branch) => Read(branch).Evidence;
+    internal QueryEvidence Get(object storage) => Read(storage).Evidence;
 
     internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(storage).Origins;
 

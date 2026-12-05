@@ -337,6 +337,17 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Local functions track mutations through positional, named and forwarded arguments")]
+    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new HeroReadModel()); Append(list);", "PANEF143,PANEF145")]
+    [InlineData("void Append(ICollection<HeroReadModel> items, bool when) { if (when) items.Add(new()); } Append(when: choice, items: list);", "PANEF143,PANEF145")]
+    [InlineData("void Reverse(List<HeroReadModel> items) => items.Reverse(); Reverse(list);", "PANEF143")]
+    [InlineData("void Append(List<HeroReadModel> items) { items = new(); items.Add(new()); } Append(list);", "")]
+    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new()); void Forward(List<HeroReadModel> items) => Append(items); Forward(list);", "PANEF143,PANEF145")]
+    public async Task LocalArgumentEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var list = {Sorted}.ToList(); {statements} return list; }}", expected);
+    }
+
     [Theory(DisplayName = "An asynchronous local call must complete before its assignments can establish evidence")]
     [InlineData("await Reset();", "")]
     [InlineData("_ = Reset();", "PANEF143")]
@@ -361,6 +372,12 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "EF query tags preserve proof for projection and ordering")]
     [InlineData(Sorted + ".TagWith(\"Read heroes\").ToArray()", "")]
     [InlineData(Sorted + ".TagWithCallSite().ToArray()", "")]
+    [InlineData(Sorted + ".AsNoTracking().ToArray()", "")]
+    [InlineData(Sorted + ".AsTracking().ToArray()", "")]
+    [InlineData(Sorted + ".AsNoTrackingWithIdentityResolution().ToArray()", "")]
+    [InlineData(Sorted + ".AsSplitQuery().ToArray()", "")]
+    [InlineData(Sorted + ".AsSingleQuery().ToArray()", "")]
+    [InlineData(Project + ".IgnoreQueryFilters().ToArray()", "PANEF143")]
     [InlineData(Project + ".TagWith(\"Read heroes\").ToArray()", "PANEF143")]
     public async Task QueryAnnotations(string body, string expected)
     {

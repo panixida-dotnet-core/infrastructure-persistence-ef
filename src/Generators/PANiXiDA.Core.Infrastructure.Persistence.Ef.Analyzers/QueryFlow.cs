@@ -226,6 +226,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { Target: ILocalReferenceOperation local } assignment:
                 Assign(state, local.Local, assignment.Value);
                 break;
+            case ISimpleAssignmentOperation { Target: IParameterReferenceOperation parameter } assignment:
+                Assign(state, parameter.Parameter, assignment.Value);
+                break;
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
                 break;
@@ -325,7 +328,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             try
             {
                 var function = scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
-                var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions).AnalyzeRegion(function.Root, state).Completed;
+                var entry = state.Copy();
+                foreach (var argument in call.Arguments)
+                {
+                    if (argument.Parameter is { Ordinal: var index })
+                    {
+                        Assign(entry, method.Parameters[index], argument.Value);
+                    }
+                }
+
+                var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions).AnalyzeRegion(function.Root, entry).Completed;
                 if (method.IsAsync && call.Parent is not IAwaitOperation)
                 {
                     state.Intersect(completion ?? new QueryState());
