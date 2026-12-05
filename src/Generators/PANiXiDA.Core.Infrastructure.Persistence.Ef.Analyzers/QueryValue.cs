@@ -244,7 +244,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var list = IsList(creation.Type);
-        if ((!list && !IsSet(creation.Type)) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
+        if ((!list && !IsSet(creation.Type) && !IsDictionary(creation.Type))
+            || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
             return QueryEvidence.None;
         }
@@ -253,12 +254,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list ? QueryEvidence.Both : QueryEvidence.Mapped);
     }
 
-    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) =>
-        IsList(creation.Type) || IsSet(creation.Type)
+    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)
+    {
+        var dictionary = IsDictionary(creation.Type);
+        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type)
             || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Queue`1"))
-            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Stack`1"))
-            ? creation.Arguments.FirstOrDefault(argument =>
-                argument.Parameter is { Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T }) : null;
+            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Stack`1"));
+        return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
+            && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                || (dictionary && IsDictionary(parameter.Type)))) : null;
+    }
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
@@ -267,7 +272,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.ISet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlySet`1"));
 
-    private bool IsDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"))
+    internal bool IsDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IDictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2"));
@@ -639,6 +644,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         return method.Name switch
         {
+            "Add" or "TryAdd" when method.Parameters.Length == 2 && IsDictionary(owner) => (call.Argument(1), null),
             "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
             "Insert" when IsList(owner) || IsNonGenericList(owner)

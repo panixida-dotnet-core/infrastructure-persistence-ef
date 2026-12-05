@@ -1401,7 +1401,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryEvidence CollectionMutation(IMethodSymbol method)
     {
         if (method is { Name: "SetValue", IsStatic: false, ContainingType.SpecialType: SpecialType.System_Array }
-            || (method.Name is "Fill" or "Clear" && evaluator.IsWritableSpan(method.ContainingType)))
+            || (method.Name is "Fill" or "Clear" && evaluator.IsWritableSpan(method.ContainingType))
+            || (method.Name == "TryAdd" && evaluator.IsDictionary(method.ContainingType)))
         {
             return QueryEvidence.Both;
         }

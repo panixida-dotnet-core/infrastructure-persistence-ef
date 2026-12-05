@@ -655,6 +655,28 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read() => {Project}.AsEnumerable().ToDictionary(item => item.GetHashCode())[0];", "");
     }
 
+    [Theory(DisplayName = "Dictionary additions and copies retain the references of inserted values")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("IDictionary<int, HeroReadModel> copy = new Dictionary<int, HeroReadModel>(); copy.Add(value: items[0], key: 0); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new SortedDictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); Action<int, HeroReadModel> add = copy.Add; add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); _ = copy.TryAdd(0, items[0]); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(items.ToDictionary(item => item.SortKey)); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0] = new();", "")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, new()); copy[0].SortKey++;", "")]
+    public async Task DictionaryAdditionOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "A dictionary copy retains mapping evidence for its values")]
+    public async Task DictionaryCopyMapping()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() => new Dictionary<int, HeroReadModel>({Project}.AsEnumerable().ToDictionary(item => item.GetHashCode()))[0];", "");
+    }
+
     [Theory(DisplayName = "Asynchronous dictionary lookups keep the value selector's mapping evidence")]
     [InlineData("var values = await " + Project + ".AsAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode()); return values[0];", "")]
     [InlineData("var values = await " + Project + ".ToDictionaryAsync(item => item.GetHashCode()); return values[0];", "")]
