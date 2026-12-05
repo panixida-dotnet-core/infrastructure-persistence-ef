@@ -653,6 +653,41 @@ public sealed class ReadQueriesTests
             """, "");
     }
 
+    [Theory(DisplayName = "Delegate factories preserve the callable targets of their returned values")]
+    [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => HeroMapper.ProjectTo; var project = Create(); return project(Query).First();", "")]
+    [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => input => HeroMapper.ProjectTo(input); return Create()(Query).First();", "")]
+    [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => choice ? HeroMapper.ProjectTo : UnknownProjection.Create(); return Create()(Query).First();", "PANEF145")]
+    [InlineData("HeroReadModel[]", "static HeroReadModel Keep(HeroReadModel item) => item; Func<HeroReadModel, HeroReadModel> Create() => Keep; return " + Sorted + ".AsEnumerable().Select(Create()).ToArray();", "")]
+    [InlineData("HeroReadModel[]", "var query = " + Project + "; Action<int> Create() => item => query = " + Sorted + "; new List<int> { 0 }.ForEach(Create()); return query.ToArray();", "")]
+    public async Task DelegateFactories(string type, string body, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {body} }}", expected, """
+            internal static class UnknownProjection
+            {
+                public static Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() =>
+                    source => source.Select(item => new HeroReadModel());
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Awaiting a delegate factory preserves the mapper target")]
+    public async Task AsynchronousDelegateFactory()
+    {
+        await AnalyzeAsync("""
+            public async Task<HeroReadModel> Read(bool choice)
+            {
+                async Task<Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>>> Create()
+                {
+                    await Task.Yield();
+                    return HeroMapper.ProjectTo;
+                }
+
+                var project = await Create().ConfigureAwait(false);
+                return project(Query).First();
+            }
+            """, "");
+    }
+
     [Theory(DisplayName = "A collection mutation through a method group follows the bound receiver or argument")]
     [InlineData("Action<HeroReadModel> add = list.Add; add(new());", "PANEF143,PANEF145", false)]
     [InlineData("Action reverse = list.Reverse; reverse();", "PANEF143", false)]

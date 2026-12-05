@@ -526,7 +526,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var targets = evaluator.Origins(receiver, state);
+        var targets = evaluator.CallableOrigins(receiver, state);
         var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? new QueryState());
         state.ReplaceWith(Merge(effects));
     }
@@ -610,7 +610,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (evaluator.Selector(call) is { } selector && call.Source is { } selectedFrom)
         {
-            var targets = evaluator.Origins(selector, state);
+            var targets = evaluator.CallableOrigins(selector, state);
             var evidence = targets.Count > 0 && targets.All(IsIdentityProjection)
                 ? evaluator.InputEvidence(selectedFrom, state) : QueryEvidence.None;
             state.Assign(call.Operation, evidence, evaluator.InputOrigins(selectedFrom, state).Add(call.Operation));
@@ -681,7 +681,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyCallbackEffects(IInvocationOperation call, QueryState state, int? count)
     {
         var targets = call.Arguments.Where(argument => argument.Parameter?.Type.TypeKind == TypeKind.Delegate)
-            .SelectMany(argument => evaluator.Origins(argument, state)).ToArray();
+            .SelectMany(argument => evaluator.CallableOrigins(argument, state)).ToArray();
         if (targets.Length == 0)
         {
             return;

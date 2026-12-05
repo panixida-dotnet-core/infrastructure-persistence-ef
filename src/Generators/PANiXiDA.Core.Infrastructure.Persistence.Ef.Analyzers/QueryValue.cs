@@ -78,6 +78,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state) =>
         state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
 
+    internal ImmutableHashSet<IOperation> CallableOrigins(IOperation operation, QueryState state)
+    {
+        var origins = Origins(operation, state);
+        return origins.Except(origins.OfType<IInvocationOperation>().Where(call => IsInvocationMarker(call, state)));
+    }
+
+    private bool IsInvocationMarker(IInvocationOperation call, QueryState state)
+    {
+        if (IsAnalyzedCall(call))
+        {
+            var result = state.GetOrigins(call);
+            return !result.IsEmpty && !result.Contains(call);
+        }
+
+        return call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType);
+    }
+
     private ImmutableHashSet<IOperation> CurrentOrigins(IOperation operation, QueryState state)
     {
         return operation switch
