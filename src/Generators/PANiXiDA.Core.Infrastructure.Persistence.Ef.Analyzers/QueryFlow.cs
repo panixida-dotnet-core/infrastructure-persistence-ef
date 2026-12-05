@@ -684,6 +684,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryEvidence CollectionMutation(IMethodSymbol method)
     {
+        if (method.Name is "Fill" or "Clear" && evaluator.IsWritableSpan(method.ContainingType))
+        {
+            return QueryEvidence.Both;
+        }
+
         var mutation = method.Name switch
         {
             "Add" or "AddRange" or "Insert" or "InsertRange" or "UnionWith" or "SymmetricExceptWith" => QueryEvidence.Both,
@@ -696,8 +701,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyArrayMutation(IMethodSymbol method, IInvocationOperation call, QueryState state)
     {
-        var copies = evaluator.CopiesToArray(method);
-        if (!copies && method.ContainingType.SpecialType != SpecialType.System_Array)
+        var copies = evaluator.CopiesToCollection(method);
+        var changesSpanOrder = evaluator.ChangesSpanOrder(method);
+        if (!copies && !changesSpanOrder && method.ContainingType.SpecialType != SpecialType.System_Array)
         {
             return;
         }
@@ -707,7 +713,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var parameter = argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length ? method.Parameters[index] : null;
             var invalidated = method.Name switch
             {
-                "CopyTo" when copies && parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } => QueryEvidence.Both,
+                "CopyTo" or "TryCopyTo" when copies && (parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array }
+                    || evaluator.IsWritableSpan(parameter?.Type)) => QueryEvidence.Both,
+                "Reverse" or "Sort" when changesSpanOrder && evaluator.IsWritableSpan(parameter?.Type) => QueryEvidence.Sorted,
                 "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,
                 "Fill" or "Clear" when parameter?.Name == "array" => QueryEvidence.Both,
                 "Copy" or "ConstrainedCopy" when parameter?.Name == "destinationArray" => QueryEvidence.Both,

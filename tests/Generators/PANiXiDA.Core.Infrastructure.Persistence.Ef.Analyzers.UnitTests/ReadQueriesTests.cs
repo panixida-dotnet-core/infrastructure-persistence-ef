@@ -279,6 +279,21 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Writes through span and memory views invalidate aliases of the backing array")]
+    [InlineData("items.AsSpan()[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("var view = items.AsSpan().Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("items.AsMemory().Slice(0, 1).Span[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("new Span<HeroReadModel>(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[] { new() }.AsSpan().CopyTo(items);", "PANEF143,PANEF145")]
+    [InlineData("items.AsSpan().Reverse();", "PANEF143")]
+    [InlineData("new HeroReadModel[1].AsSpan()[0] = new HeroReadModel();", "")]
+    public async Task SpanViews(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
+    }
+
     [Theory(DisplayName = "Catch handlers preserve input evidence across possible exceptional paths")]
     [InlineData("try { GC.KeepAlive(choice); } catch { return query.ToArray(); }", "")]
     [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
@@ -684,6 +699,7 @@ public sealed class ReadQueriesTests
     [InlineData("IReadOnlyList<HeroReadModel> items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("var items = " + Project + ".ToList(); return items[0];", "")]
     [InlineData("var items = " + Project + ".ToList(); return (HeroReadModel)((System.Collections.IList)items)[0]!;", "")]
+    [InlineData("var items = " + Project + ".ToArray(); return items.AsSpan()[0];", "")]
     [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
     [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PANEF145")]
     public async Task IndexedResults(string body, string expected)

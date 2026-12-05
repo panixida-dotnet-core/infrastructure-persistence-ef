@@ -79,13 +79,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
             IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
-            IConversionOperation { OperatorMethod: null } conversion => Origins(conversion.Operand, state),
+            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+                => Origins(conversion.Operand, state),
             IAwaitOperation awaited => Origins(awaited.Operation, state),
             IDelegateCreationOperation creation => Origins(creation.Target, state),
             IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
                 => Origins(source, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
                 => Origins(creation.Arguments[0], state),
+            IObjectCreationOperation creation when BackingArray(creation) is { } array => Origins(array, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
             IInvocationOperation call when call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType)
                 && Source(call) is { } source => Origins(source, state).Add(call),
@@ -105,7 +107,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArgumentOperation argument => Evaluate(argument.Value, state),
             IAwaitOperation awaited => Evaluate(awaited.Operation, state),
-            IConversionOperation { OperatorMethod: null } conversion => Evaluate(conversion.Operand, state),
+            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+                => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
             IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
@@ -162,6 +165,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsValueTask(creation.Type))
         {
             return Evaluate(creation.Arguments.FirstOrDefault(), state);
+        }
+
+        if (BackingArray(creation) is { } array)
+        {
+            return Evaluate(array, state);
         }
 
         if (!IsList(creation.Type) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
@@ -272,7 +280,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items");
         }
 
-        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
             || IsIterationMember(method)
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
@@ -299,7 +307,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name) || IsLinqOrdering(name) || IsDeduplication(name);
         }
 
-        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
             || ((s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name))
                 && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
             || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
@@ -436,6 +444,30 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.List`1")));
     }
 
+    private IArgumentOperation? BackingArray(IObjectCreationOperation creation) => IsStorageViewType(creation.Type)
+        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
+
+    private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
+        || (method.Name == "Slice" && IsStorageViewType(method.ContainingType));
+
+    private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
+        && IsStorageViewType(conversion.OperatorMethod?.ContainingType);
+
+    private bool IsStorageViewType(ITypeSymbol? type) => IsSpan(type) || IsMemory(type);
+
+    private bool IsSpan(ITypeSymbol? type) => IsWritableSpan(type)
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlySpan`1"));
+
+    internal bool IsWritableSpan(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Span`1"));
+
+    private bool IsMemory(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Memory`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlyMemory`1"));
+
+    private bool IsMemoryExtension(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.MemoryExtensions"));
+
+    internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
+
     private static IOperation? Source(IInvocationOperation call) =>
         call.Instance ?? (IOperation?)call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0);
 
@@ -445,6 +477,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return property.IsIndexer && (owner.SpecialType is SpecialType.System_Collections_Generic_IList_T
             or SpecialType.System_Collections_Generic_IReadOnlyList_T
             || IsNonGenericList(owner)
+            || IsSpan(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1")));
     }
@@ -453,6 +486,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var owner = property.ContainingType;
         return IsIterationMember(property)
+            || (property.Name == "Span" && IsMemory(owner))
             || (property.Name == "Value" && owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
@@ -495,9 +529,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return PersistenceSymbols.Equal(method.ContainingType.OriginalDefinition, repository.OriginalDefinition);
     }
 
-    internal bool CopiesToArray(IMethodSymbol method)
+    internal bool CopiesToCollection(IMethodSymbol method)
     {
         var type = method.ContainingType;
+        if (method.Name is "CopyTo" or "TryCopyTo" && IsSpan(type))
+        {
+            return true;
+        }
+
         return method is { Name: "CopyTo", IsStatic: false }
             && (type.SpecialType == SpecialType.System_Array
                 || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"))
