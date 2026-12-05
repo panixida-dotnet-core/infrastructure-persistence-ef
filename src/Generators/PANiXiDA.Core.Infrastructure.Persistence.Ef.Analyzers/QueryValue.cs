@@ -16,7 +16,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
         "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast",
-        "DefaultIfEmpty"
+        "DefaultIfEmpty", "ToHashSet"
     };
 
     private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
@@ -212,7 +212,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = Evaluate(Source(call), state);
-            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name) || IsDeduplication(name))
+            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
             {
                 source &= QueryEvidence.Mapped;
             }

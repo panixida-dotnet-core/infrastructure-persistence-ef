@@ -83,6 +83,21 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Hash-set materialization preserves projection and discards ordering")]
+    [InlineData("HeroReadModel", Project + ".ToHashSet().First()", "")]
+    [InlineData("HashSet<HeroReadModel>", Sorted + ".ToHashSet()", "PANEF143")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.ToHashSet().First()", "PANEF145")]
+    public async Task LinqHashSet(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
+    [Fact(DisplayName = "Adding an unprojected item to a hash set invalidates mapping")]
+    public async Task HashSetMutation()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var set = {Project}.ToHashSet(); set.UnionWith([new()]); return set.First(); }}", "PANEF145");
+    }
+
     [Theory(DisplayName = "Awaited and asynchronous materializers use the returned source")]
     [InlineData("await " + Sorted + ".ToArrayAsync().ConfigureAwait(false)", "")]
     [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PANEF143")]
@@ -462,6 +477,24 @@ public sealed class ReadQueriesTests
     public async Task SharedRefParameters(string initial, string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {initial}; {statements} }}", expected);
+    }
+
+    [Theory(DisplayName = "Local ref returns preserve the caller's storage identity")]
+    [InlineData("ref var alias = ref Identity(ref query); alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("Identity(ref query) = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("var other = query; ref var alias = ref Identity(ref other); alias = " + Project + "; return query.ToArray();", "")]
+    [InlineData("ref IQueryable<HeroReadModel> Forward(ref IQueryable<HeroReadModel> value) => ref Identity(ref value); ref var alias = ref Forward(ref query); alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("var other = query; ref IQueryable<HeroReadModel> Pick(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => ref (choice ? ref first : ref second); ref var alias = ref Pick(ref query, ref other); alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    public async Task LocalRefReturn(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                ref IQueryable<HeroReadModel> Identity(ref IQueryable<HeroReadModel> value) => ref value;
+                {{statements}}
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Query inputs are evaluated before arguments that reassign or mutate the source")]

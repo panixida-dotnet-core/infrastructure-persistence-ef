@@ -68,11 +68,13 @@ internal sealed class QueryState
         }
         else
         {
-            _references[Key(target)] = ReferenceTargets(source);
+            BindStorageTargets(target, StorageTargets(source));
         }
     }
 
     internal void UnbindStorage(object target) => _references.Remove(Key(target));
+
+    internal void BindStorageTargets(object target, ImmutableHashSet<object> locations) => _references[Key(target)] = locations;
 
     internal void AssignStorage(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
@@ -117,7 +119,9 @@ internal sealed class QueryState
         }
         else
         {
-            _values.Remove(Key(target));
+            var key = Key(target);
+            _values.Remove(key);
+            _references.Remove(key);
         }
     }
 
@@ -159,9 +163,10 @@ internal sealed class QueryState
 
     private QueryValueState ReadValue(object storage)
     {
-        if (storage is not ISymbol || !_references.TryGetValue(storage, out var locations))
+        var key = Key(storage);
+        if (storage is CaptureId || !_references.TryGetValue(key, out var locations))
         {
-            return Read(Key(storage));
+            return Read(key);
         }
 
         QueryValueState? result = null;
@@ -174,7 +179,7 @@ internal sealed class QueryState
         return result ?? QueryValueState.Unknown;
     }
 
-    private ImmutableHashSet<object> ReferenceTargets(object? storage)
+    internal ImmutableHashSet<object> StorageTargets(object? storage)
     {
         if (storage is not null && _references.TryGetValue(Key(storage), out var references))
         {

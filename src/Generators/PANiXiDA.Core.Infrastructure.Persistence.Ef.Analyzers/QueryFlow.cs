@@ -17,8 +17,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ?? QueryEvidence.Both;
     }
 
-    private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins) AnalyzeRegion(
-        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedIterators = false)
+    private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins, ImmutableHashSet<object> Storage) AnalyzeRegion(
+        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedIterators = false, bool returnsReference = false)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -82,7 +82,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             : Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
                 .Select(pair => pair.Value));
         var origins = returns.SelectMany(pair => pair.Value.GetOrigins(pair.Key)).ToImmutableHashSet();
-        return (result, completed, origins);
+        var storage = returnsReference ? returns.SelectMany(pair => pair.Value.StorageTargets(pair.Key)).ToImmutableHashSet() : [];
+        return (result, completed, origins, storage);
 
         void Propagate(ControlFlowBranch? branch, QueryState output)
         {
@@ -96,6 +97,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var value = branch.Source.BranchValue!;
                 output = output.Copy();
                 Assign(output, branch, value);
+                if (returnsReference)
+                {
+                    output.BindStorage(branch, Storage(value));
+                }
             }
 
             if (CompleteCleanup(branch.FinallyRegions, output, observed) is not { } completedOutput)
@@ -334,6 +339,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ILocalReferenceOperation local => local.Local,
         IParameterReferenceOperation parameter => parameter.Parameter,
         IFlowCaptureReferenceOperation capture => capture.Id,
+        IInvocationOperation call when call.TargetMethod.ReturnsByRef || call.TargetMethod.ReturnsByRefReadonly => call,
         IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
         IConversionOperation { OperatorMethod: null } conversion => Storage(conversion.Operand),
         _ => null
@@ -566,7 +572,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             var observed = enumerate ? state.Copy() : null;
-            var result = new QueryFlow(function, evaluator, cancellationToken, functions).AnalyzeRegion(function.Root, entry, observed);
+            var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
+            var result = new QueryFlow(function, evaluator, cancellationToken, functions)
+                .AnalyzeRegion(function.Root, entry, observed, returnsReference: returnsReference);
             var completion = result.Completed;
             if (observed is not null)
             {
@@ -589,6 +597,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (bindArguments && completion is not null)
             {
                 completion.Assign(call, result.Returns ?? QueryEvidence.None, result.Origins);
+                if (returnsReference)
+                {
+                    completion.BindStorageTargets(call, result.Storage);
+                }
             }
 
             return completion;
@@ -650,7 +662,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic"
             ? method.Name switch
             {
-                "Add" or "AddRange" or "Insert" or "InsertRange" => QueryEvidence.Both,
+                "Add" or "AddRange" or "Insert" or "InsertRange" or "UnionWith" or "SymmetricExceptWith" => QueryEvidence.Both,
                 "Reverse" or "Sort" => QueryEvidence.Sorted,
                 _ => QueryEvidence.None
             }
