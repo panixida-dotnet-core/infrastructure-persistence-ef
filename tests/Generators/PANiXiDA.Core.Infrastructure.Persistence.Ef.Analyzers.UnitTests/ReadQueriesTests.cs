@@ -1603,6 +1603,52 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Source-defined instance helpers follow their actual receiver")]
+    [InlineData("items[0].MoveToEnd();", "PANEF143")]
+    [InlineData("items[0].MoveThroughLocal();", "PANEF143")]
+    [InlineData("Action move = items[0].MoveToEnd; move();", "PANEF143")]
+    [InlineData("var row = items[0]; Action move = row.MoveToEnd; row = new(); move();", "PANEF143")]
+    [InlineData("items[0].Self().SortKey++;", "PANEF143")]
+    [InlineData("new HeroReadModel().MoveToEnd();", "")]
+    [InlineData("items[0].Observe();", "")]
+    public async Task InstanceHelperReceivers(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public void MoveToEnd() => SortKey = int.MaxValue;
+                public void MoveThroughLocal() { void Move() => this.SortKey = int.MaxValue; Move(); }
+                public HeroReadModel Self() => this;
+                public void Observe() { _ = SortKey; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Iterators preserve the shared reference origins of their yielded elements")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return items[0]; } var copy = Rows().ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows(HeroReadModel row) { yield return row; } Rows(items[0]).First().SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { foreach (var row in items) yield return row; } Rows().First().SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return choice ? items[0] : new HeroReadModel(); } Rows().First().SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows(int _) { yield return items[0]; } var copy = new[] { 0 }.SelectMany(Rows).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("async IAsyncEnumerable<HeroReadModel> Rows() { await Task.Yield(); yield return items[0]; } var copy = await Rows().ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items[0].SelfRows().ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return new HeroReadModel(); } Rows().First().SortKey++;", "")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return items[0]; } _ = Rows();", "")]
+    public async Task YieldedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public IEnumerable<HeroReadModel> SelfRows() { yield return this; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Local iterators contribute yielded evidence when their sequence is used")]
     [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Project + ") yield return item; } return ReadItems().First();", "")]
     [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { yield return new HeroReadModel(); } return ReadItems().First();", "PANEF145")]

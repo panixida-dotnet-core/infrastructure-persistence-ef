@@ -26,7 +26,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         entry.UseScope(graph);
         var outputs = new Dictionary<int, QueryState>();
         var edges = new Dictionary<ControlFlowBranch, QueryState>();
-        var yields = new Dictionary<int, QueryEvidence>();
+        var yields = new Dictionary<int, (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)>();
         var exceptionalInputs = new Dictionary<int, Dictionary<int, QueryState>>();
         var filterFailures = region.Kind == ControlFlowRegionKind.Filter ? new Dictionary<int, QueryState>() : null;
         var blocks = graph.Blocks.Skip(region.FirstBlockOrdinal).Take(region.LastBlockOrdinal - region.FirstBlockOrdinal + 1)
@@ -69,7 +69,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var returns = edges.Where(pair => IsValueReturn(pair.Key)).ToArray();
-        var results = returns.Select(pair => pair.Value.Get(pair.Key)).Concat(yields.Values).ToArray();
+        var results = returns.Select(pair => pair.Value.Get(pair.Key)).Concat(yields.Values.Select(yielded => yielded.Evidence)).ToArray();
         QueryEvidence? result = results.Length > 0
             ? results.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
         var completed = region.Kind switch
@@ -81,7 +81,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         };
         var rejected = filterFailures is null ? null : Merge(filterFailures.Values.Concat(edges.Where(pair =>
             pair.Key.Semantics is ControlFlowBranchSemantics.StructuredExceptionHandling or ControlFlowBranchSemantics.Throw).Select(pair => pair.Value)));
-        var origins = returns.SelectMany(pair => pair.Value.GetOrigins(pair.Key)).ToImmutableHashSet();
+        var origins = returns.SelectMany(pair => pair.Value.GetOrigins(pair.Key))
+            .Concat(yields.Values.SelectMany(yielded => yielded.Origins)).ToImmutableHashSet();
         var storage = returnsReference ? returns.SelectMany(pair => pair.Value.StorageTargets(pair.Key)).ToImmutableHashSet() : [];
         return (result, completed, origins, storage, rejected);
 
@@ -258,15 +259,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return input;
     }
 
-    private QueryEvidence? Process(BasicBlock block, QueryState state, QueryState? exceptional, QueryState? observed)
+    private (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? Process(BasicBlock block, QueryState state, QueryState? exceptional,
+        QueryState? observed)
     {
         QueryEvidence? result = null;
+        ImmutableHashSet<IOperation>.Builder? origins = null;
         foreach (var operation in block.Operations)
         {
             ApplyEffects(operation, state, exceptional, observed);
-            if (operation is IReturnOperation { Kind: OperationKind.YieldReturn } yielded)
+            if (operation is IReturnOperation { Kind: OperationKind.YieldReturn, ReturnedValue: { } yielded })
             {
-                result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded.ReturnedValue, state);
+                result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded, state);
+                if (evaluator.HasReferenceElements)
+                {
+                    (origins ??= ImmutableHashSet.CreateBuilder<IOperation>()).UnionWith(evaluator.ElementCollectionOrigins(yielded, state));
+                }
             }
         }
 
@@ -275,7 +282,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyEffects(value, state, exceptional, observed);
         }
 
-        return result;
+        return result is { } evidence ? (evidence, origins?.ToImmutable() ?? []) : null;
     }
 
     private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional, QueryState? observed)
@@ -795,7 +802,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
-        Callback callback = default)
+        Callback callback = default, IOperation? receiver = null)
     {
         if (!functions.SourceHelpers.TryGetValue(method, out var helper))
         {
@@ -803,7 +810,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             functions.SourceHelpers.Add(method, helper);
         }
 
-        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback);
+        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
+            receiver: method.IsStatic ? null : receiver ?? call.Instance);
     }
 
     private void ApplyDelegate(IInvocationOperation call, QueryState state)
@@ -876,7 +884,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
                 AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callback),
             IMethodReferenceOperation { Method.IsExtensionMethod: false } source when evaluator.SourceHelper(source.Method) is { } helper =>
-                AnalyzeSourceHelper(helper, call, state, bindArguments, callback),
+                AnalyzeSourceHelper(helper, call, state, bindArguments, callback, source),
             IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments, callback),
             _ => null
         };
@@ -1309,12 +1317,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
-        bool enumerate = false, bool bindArguments = true, Callback callback = default)
+        bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null)
     {
         var declaration = function.OriginalOperation.Syntax;
         var deferred = declaration.DescendantNodes(node => node == declaration
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
         var arguments = bindArguments ? call.Arguments : [];
+        var receiverSlot = (call, InstanceReferenceKind.ContainingTypeInstance);
+        if (receiver is not null)
+        {
+            state = state.Copy();
+            state.Assign(receiverSlot, evaluator.InputEvidence(receiver, state), evaluator.InputOrigins(receiver, state));
+        }
+
         enumerate |= deferred && callback.EnumeratesResult;
         if (deferred && !enumerate)
         {
@@ -1345,6 +1360,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         try
         {
             var entry = state.Copy();
+            if (state.HasValue(receiverSlot))
+            {
+                entry.AssignReceiver(function, state.Get(receiverSlot), state.GetOrigins(receiverSlot));
+            }
+
             if (!bindArguments)
             {
                 foreach (var parameter in method.Parameters)
@@ -1413,6 +1433,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
 
                 observed.Assign(call, evidence, ImmutableHashSet.Create<IOperation>(call));
+                observed.RecordCopiedElements(call, result.Origins);
                 return observed;
             }
             if (deferredCompletion)

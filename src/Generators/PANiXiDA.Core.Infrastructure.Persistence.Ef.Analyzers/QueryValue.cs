@@ -97,6 +97,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArgumentOperation argument => Origins(argument.Value, state),
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } instance => state.ReceiverOrigins(instance),
             IParameterReferenceOperation { Type.TypeKind: TypeKind.Delegate } parameter when state.GetOrigins(parameter.Parameter).IsEmpty
                 => ImmutableHashSet.Create<IOperation>(parameter),
             IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
@@ -134,6 +135,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
                 => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } => state.ReceiverEvidence(),
             IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),

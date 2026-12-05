@@ -65,6 +65,27 @@ internal sealed class QueryState
 
     internal bool HasValue(object storage) => _values.ContainsKey(Key(storage));
 
+    internal void AssignReceiver(ControlFlowGraph scope, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
+        Assign((scope, InstanceReferenceKind.ContainingTypeInstance), evidence, origins);
+
+    internal QueryEvidence ReceiverEvidence() => ReadReceiver()?.Evidence ?? QueryEvidence.None;
+
+    internal ImmutableHashSet<IOperation> ReceiverOrigins(IOperation instance) =>
+        ReadReceiver()?.Origins ?? ImmutableHashSet.Create(instance);
+
+    private QueryValueState? ReadReceiver()
+    {
+        for (var scope = _scope; scope is not null; scope = scope.Parent)
+        {
+            if (_values.TryGetValue((scope, InstanceReferenceKind.ContainingTypeInstance), out var receiver))
+            {
+                return receiver;
+            }
+        }
+
+        return null;
+    }
+
     internal QueryEvidence? GetEvaluation(IOperation operation) =>
         _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Evidence : null;
 
