@@ -330,6 +330,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (call.Source is { } source)
         {
+            if (IsLinq(method.ContainingType) && method.Name is "DefaultIfEmpty" or "FirstOrDefault" or "LastOrDefault" or "SingleOrDefault"
+                && call.Argument("defaultValue") is { } defaultValue
+                && (call.Argument("predicate") is not null || KnownElementCount(source) is not > 0))
+            {
+                return method.Name == "DefaultIfEmpty" ? InputOrigins(source, state).Union(ElementCollectionOrigins(defaultValue, state))
+                    : Origins(defaultValue, state).Add(call.Operation);
+            }
+
             if (AdditionalInput(call) is { } other)
             {
                 var inputs = InputOrigins(source, state).Union(Origins(other, state));
@@ -797,8 +805,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsWaitAll(IMethodSymbol method) => method is { Name: "WaitAll", IsStatic: true, ReturnsVoid: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
 
-    internal bool RunsCallbackAsTask(IMethodSymbol method) => method is { Name: "Run", IsStatic: true }
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+    internal bool IsTaskContinuation(IMethodSymbol method) => method is { Name: "ContinueWith", IsStatic: false }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task`1")));
+
+    internal bool RunsCallbackAsTask(IMethodSymbol method) =>
+        (method is { Name: "Run", IsStatic: true }
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))) || IsTaskContinuation(method);
 
     internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
     {
@@ -990,7 +1003,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
-        var source = call.Source;
+        var count = KnownElementCount(call.Source);
+        return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
+            ? Math.Max(0, length - 1) : count;
+    }
+
+    private int? KnownElementCount(IOperation? source)
+    {
         if (source is IArgumentOperation argument)
         {
             source = argument.Value;
@@ -1001,7 +1020,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             source = conversion.Operand;
         }
 
-        var count = source switch
+        return source switch
         {
             IArrayCreationOperation { DimensionSizes.Length: 1 } array
                 when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
@@ -1016,8 +1035,6 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => list.Initializer?.Expressions.Count ?? 0,
             _ => null
         };
-        return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
-            ? Math.Max(0, length - 1) : count;
     }
 
     private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
@@ -1061,6 +1078,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || CallbackSignature(callbackParameter.Type) is not { } signature)
         {
             return [];
+        }
+
+        if (IsTaskContinuation(call.Method))
+        {
+            return [.. signature.Parameters.Select(parameter =>
+            {
+                var input = parameter.Ordinal == 0 ? call.Receiver : call.Argument("state");
+                return input is null ? new CallbackArgument(QueryEvidence.None, [])
+                    : new CallbackArgument(InputEvidence(input, state), InputOrigins(input, state));
+            })];
         }
 
         if (callbackParameter.Name == "resultSelector" && IsSupportedAggregate(call.Method))

@@ -532,11 +532,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (task is IInvocationOperation call && state.TakeAsyncCallbacks(task))
         {
             var invocation = new QueryValue.InvocationTarget(call);
-            if (evaluator.RunsCallbackAsTask(invocation.Method) && !suppressThrowing)
+            if (evaluator.RunsCallbackAsTask(invocation.Method))
             {
-                CompleteScheduledCallback(invocation, state);
+                CompleteScheduledCallback(invocation, state, suppressThrowing);
             }
-            else if (evaluator.IsAsyncSequenceTerminal(invocation.Method) || evaluator.RunsCallbackAsTask(invocation.Method))
+            else if (evaluator.IsAsyncSequenceTerminal(invocation.Method))
             {
                 ApplyCallbackEffects(invocation, state, count: null);
             }
@@ -547,9 +547,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 {
                     var path = state.Copy();
                     var bound = BindMethodGroup(call, reference);
-                    if (evaluator.RunsCallbackAsTask(reference.Method) && !suppressThrowing)
+                    if (evaluator.RunsCallbackAsTask(reference.Method))
                     {
-                        CompleteScheduledCallback(bound, path);
+                        CompleteScheduledCallback(bound, path, suppressThrowing);
                     }
                     else
                     {
@@ -565,8 +565,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.CompleteTask(task, suppressThrowing);
     }
 
-    private void CompleteScheduledCallback(QueryValue.InvocationTarget call, QueryState state)
+    private void CompleteScheduledCallback(QueryValue.InvocationTarget call, QueryState state, bool suppressThrowing)
     {
+        if (evaluator.IsTaskContinuation(call.Method) && call.Receiver is { } antecedent)
+        {
+            CompleteTasks([.. evaluator.AwaitableOrigins(antecedent, state)], state, suppressThrowing: true);
+        }
+
+        if (suppressThrowing)
+        {
+            ApplyCallbackEffects(call, state, count: null);
+            return;
+        }
+
         var pending = state.Get(call.Operation);
         var origins = state.GetOrigins(call.Operation);
         if (ApplyCallbackEffects(call, state, count: 1) && call.Method.IsGenericMethod)
@@ -1193,7 +1204,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var targets = callbacks.SelectMany(argument =>
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
-                    returnsResult || argument == valueSelector, aggregates: aggregates, returnsKey: argument == keySelector);
+                    returnsResult || argument == valueSelector, aggregates: aggregates, returnsKey: argument == keySelector,
+                    preservesTaskResult: evaluator.IsTaskContinuation(call.Method));
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)
@@ -1345,7 +1357,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             var observed = enumerate ? state.Copy() : null;
-            var deferredCompletion = method.IsAsync && !evaluator.IsAwaited(call);
+            var deferredCompletion = method.IsAsync && (callback.PreservesTaskResult || !evaluator.IsAwaited(call));
             var possibleCompletion = deferredCompletion && !enumerate ? state.Copy() : null;
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, evaluator, cancellationToken, functions)
@@ -1367,7 +1379,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var possible = state.Copy();
                 possible.Intersect(completion ?? new QueryState());
-                possible.RecordCompletion(call, state, completion, possibleCompletion);
+                if (!callback.PreservesTaskResult)
+                {
+                    possible.RecordCompletion(call, state, completion, possibleCompletion);
+                }
+
                 completion = possible;
             }
 
@@ -1553,7 +1569,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
-        bool isInitialInvocation = false, bool aggregates = false, bool returnsKey = false)
+        bool isInitialInvocation = false, bool aggregates = false, bool returnsKey = false, bool preservesTaskResult = false)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
@@ -1561,8 +1577,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal bool IsInitialInvocation { get; } = isInitialInvocation;
         internal bool Aggregates { get; } = aggregates;
         internal bool ReturnsKey { get; } = returnsKey;
+        internal bool PreservesTaskResult { get; } = preservesTaskResult;
 
-        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey);
+        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey, PreservesTaskResult);
     }
 
     internal sealed class Functions

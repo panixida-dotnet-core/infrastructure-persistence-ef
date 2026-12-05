@@ -793,6 +793,22 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Explicit fallback values keep their reference origins when read from a sequence")]
+    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).First()", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().AsQueryable().DefaultIfEmpty(defaultValue: items[0]).First()", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().FirstOrDefault(defaultValue: items[0])", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().LastOrDefault(items[0])", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().SingleOrDefault(items[0])", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).ToArray()[0]", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.FirstOrDefault(item => false, defaultValue: items[0])", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(new HeroReadModel()).First()", "")]
+    [InlineData("new[] { new HeroReadModel() }.DefaultIfEmpty(items[0]).First()", "")]
+    public async Task ExplicitFallbackOrigins(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); var item = {expression}; item.SortKey++; return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "In-memory queryable callbacks affect shared elements when the query is executed")]
     [InlineData("_ = items.AsQueryable().Where(item => Change(item)).ToArray();", "PANEF143")]
     [InlineData("var query = items.AsQueryable().Where(item => Change(item)); _ = query.Any();", "PANEF143")]
@@ -2138,6 +2154,28 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "Continuations observe captured assignments when their own task completes")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("var next = Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; }); await next.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("Task.FromResult(0).ContinueWith(_ => { query = " + Project + "; }).Wait();", "PANEF143")]
+    [InlineData("query = " + Project + "; await Task.CompletedTask.ContinueWith(_ => { query = " + Sorted + "; });", "")]
+    [InlineData("var parent = Task.Run(() => { query = " + Project + "; }); await parent.ContinueWith(_ => { });", "PANEF143")]
+    [InlineData("query = " + Project + "; _ = await Task.CompletedTask.ContinueWith(async _ => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; }).ContinueWith(_ => { query = " + Sorted + "; });", "")]
+    public async Task TaskContinuationEffects(string consume, string expected)
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel[]> Read() {{ var query = {Sorted}; {consume} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "Task continuations preserve mapped values from the delegate and antecedent")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => " + Project + ".First())", "")]
+    [InlineData("await Task.FromResult(" + Project + ".First()).ContinueWith(task => task.Result)", "")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => new HeroReadModel())", "PANEF145")]
+    public async Task TaskContinuationResults(string expression, string expected)
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel> Read() => {expression};", expected);
     }
 
     [Theory(DisplayName = "The result of Task.Run keeps the callback's projection and ordering evidence")]
