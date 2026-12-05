@@ -819,6 +819,28 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Eager collection operations observe effects of their deferred inputs")]
+    [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Project + "; return true; }));", "PANEF143")]
+    [InlineData("new List<int>().InsertRange(collection: sequence, index: 0);", "PANEF143")]
+    [InlineData("Action<IEnumerable<int>> append = new List<int>().AddRange; append(sequence);", "PANEF143")]
+    [InlineData("ISet<int> set = new HashSet<int>(); set.UnionWith(sequence);", "PANEF143")]
+    [InlineData("_ = new SortedSet<int>(sequence);", "PANEF143")]
+    [InlineData("_ = new List<int>(sequence);", "PANEF143")]
+    [InlineData("_ = sequence;", "")]
+    [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Sorted + "; return true; }));", "")]
+    public async Task DeferredCollectionInputs(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var sequence = new[] { 0 }.Where(item => { query = {{Project}}; return true; });
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
     [InlineData("_ = items.ToArray();", "PANEF143")]

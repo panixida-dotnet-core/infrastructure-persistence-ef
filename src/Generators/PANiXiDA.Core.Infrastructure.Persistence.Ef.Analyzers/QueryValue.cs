@@ -49,6 +49,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "RemoveAll", "ConvertAll", "Sort", "BinarySearch"
     };
 
+    private static readonly HashSet<string> s_eagerSetOperators = new(StringComparer.Ordinal)
+    {
+        "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith", "IsSubsetOf", "IsProperSubsetOf",
+        "IsSupersetOf", "IsProperSupersetOf", "Overlaps", "SetEquals"
+    };
+
     private static readonly HashSet<string> s_deferredCallbackOperators = new(StringComparer.Ordinal)
     {
         "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "ExceptBy", "IntersectBy", "GroupBy", "Join", "GroupJoin", "Zip"
@@ -194,10 +200,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return collection is null ? QueryEvidence.Both : Evaluate(collection, state);
     }
 
-    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) => IsList(creation.Type)
-        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection") : null;
+    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) => IsList(creation.Type) || IsSet(creation.Type)
+        ? creation.Arguments.FirstOrDefault(argument =>
+            argument.Parameter is { Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T }) : null;
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
+
+    private bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.ISet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlySet`1"));
 
     internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
 
@@ -531,6 +543,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (name is "MoveNext" or "MoveNextAsync")
         {
             return IsEnumerator(owner) ? call.Receiver : null;
+        }
+
+        if (name is "AddRange" or "InsertRange" && IsList(owner))
+        {
+            return call.Argument("collection");
+        }
+
+        if (s_eagerSetOperators.Contains(name) && IsSet(owner))
+        {
+            return call.Argument("other");
         }
 
         return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
