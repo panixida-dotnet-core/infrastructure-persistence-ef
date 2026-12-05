@@ -687,6 +687,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
+    internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
+        call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
+
     private bool IsEnumerator(INamedTypeSymbol type)
     {
         return PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IEnumerator"))

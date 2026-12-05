@@ -1018,6 +1018,30 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "SelectMany enumerates the deferred sequence returned by its collection selector")]
+    [InlineData("_ = values.SelectMany(_ => values.Where(item => { query = " + Project + "; return true; })).ToArray();", "PANEF143")]
+    [InlineData("_ = values.SelectMany(_ => sequence).ToArray();", "PANEF143")]
+    [InlineData("_ = values.SelectMany((item, index) => sequence, (outer, inner) => inner).ToArray();", "PANEF143")]
+    [InlineData("IEnumerable<int> Items(int item) => sequence; _ = values.SelectMany(Items).ToArray();", "PANEF143")]
+    [InlineData("IEnumerable<int> Items(int item) { foreach (var element in sequence) yield return element; } _ = values.SelectMany(Items).ToArray();", "PANEF143")]
+    [InlineData("_ = await values.ToAsyncEnumerable().SelectMany(_ => sequence.ToAsyncEnumerable()).ToArrayAsync();", "PANEF143")]
+    [InlineData("_ = values.SelectMany(_ => sequence);", "")]
+    [InlineData("_ = values.SelectMany(_ => values, (outer, inner) => sequence).ToArray();", "")]
+    public async Task FlattenedCallbackSequences(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                await Task.Yield();
+                var query = {{Sorted}};
+                var values = new[] { 0 };
+                var sequence = values.Where(item => { query = {{Project}}; return true; });
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Collection callbacks receive mapping evidence for source elements")]
     [InlineData(Project + ".ToList().ForEach(item => result = item);", "")]
     [InlineData("Array.ForEach(" + Project + ".ToArray(), item => result = item);", "")]

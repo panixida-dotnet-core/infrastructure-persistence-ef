@@ -18,7 +18,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private (QueryEvidence? Returns, QueryState? Completed, ImmutableHashSet<IOperation> Origins, ImmutableHashSet<object> Storage) AnalyzeRegion(
-        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedSequences = false, bool returnsReference = false)
+        ControlFlowRegion region, QueryState entry, QueryState? observed = null, bool validateReturnedSequences = false,
+        bool returnsReference = false, bool consumeReturnedSequences = false)
     {
         entry = entry.Copy();
         entry.UseScope(graph);
@@ -122,7 +123,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            if (validateReturnedSequences && IsValueReturn(branch))
+            if (consumeReturnedSequences && IsValueReturn(branch))
+            {
+                ApplyDeferredEffects(completedOutput.GetOrigins(branch), completedOutput);
+            }
+            else if (validateReturnedSequences && IsValueReturn(branch))
             {
                 var returnedOrigins = completedOutput.GetOrigins(branch);
                 var consumed = completedOutput.Copy();
@@ -551,10 +556,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.InvalidateContents(evaluator.Origins(target, state), invalidated);
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
-        ImmutableArray<QueryEvidence> callbackArguments = default)
+        Callback callback = default)
     {
         var function = LocalFunctionGraph(method);
-        return function is null ? null : AnalyzeFunction(function, method, call, state, bindArguments: bindArguments, callbackArguments: callbackArguments);
+        return function is null ? null : AnalyzeFunction(function, method, call, state, bindArguments: bindArguments, callback: callback);
     }
 
     private ControlFlowGraph? LocalFunctionGraph(IMethodSymbol method)
@@ -583,15 +588,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments,
-        ImmutableArray<QueryEvidence> callbackArguments = default)
+        Callback callback = default)
     {
         return target switch
         {
             IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
                 AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state,
-                    bindArguments: bindArguments, callbackArguments: callbackArguments),
+                    bindArguments: bindArguments, callback: callback),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
-                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callbackArguments),
+                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments, callback),
             IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments),
             _ => null
         };
@@ -738,8 +743,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
     {
         var targets = call.Operation.Arguments.Where(argument => call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate)
-            .SelectMany(argument => evaluator.CallableOrigins(argument, state)
-                .Select(target => (Target: target, Parameters: evaluator.CallbackArguments(call, argument, state)))).ToArray();
+            .SelectMany(argument =>
+            {
+                var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument));
+                return evaluator.CallableOrigins(argument, state).Select(target => (Target: target, Callback: callback));
+            }).ToArray();
         if (targets.Length == 0)
         {
             return false;
@@ -765,16 +773,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return true;
 
         QueryState? Invoke(QueryState input) => Merge(targets.Select(target =>
-            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callbackArguments: target.Parameters) ?? input));
+            AnalyzeDelegateTarget(target.Target, call.Operation, input, bindArguments: false, callback: target.Callback) ?? input));
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
-        bool enumerate = false, bool bindArguments = true, ImmutableArray<QueryEvidence> callbackArguments = default)
+        bool enumerate = false, bool bindArguments = true, Callback callback = default)
     {
         var declaration = function.OriginalOperation.Syntax;
         var deferred = declaration.DescendantNodes(node => node == declaration
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
         var arguments = bindArguments ? call.Arguments : [];
+        enumerate |= deferred && callback.EnumeratesResult;
         if (deferred && !enumerate)
         {
             var captured = state.Copy();
@@ -809,8 +818,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 foreach (var parameter in method.Parameters)
                 {
                     entry.UnbindStorage(parameter);
-                    var evidence = !callbackArguments.IsDefault && parameter.Ordinal < callbackArguments.Length
-                        ? callbackArguments[parameter.Ordinal] : QueryEvidence.None;
+                    var evidence = !callback.Arguments.IsDefault && parameter.Ordinal < callback.Arguments.Length
+                        ? callback.Arguments[parameter.Ordinal] : QueryEvidence.None;
                     entry.Assign(parameter, evidence, []);
                 }
             }
@@ -845,7 +854,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var observed = enumerate ? state.Copy() : null;
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, evaluator, cancellationToken, functions)
-                .AnalyzeRegion(function.Root, entry, observed, returnsReference: returnsReference);
+                .AnalyzeRegion(function.Root, entry, observed, returnsReference: returnsReference, consumeReturnedSequences: callback.EnumeratesResult);
             var completion = result.Completed;
             if (observed is not null)
             {
@@ -1014,6 +1023,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Invalidate(state, argument, invalidated);
             }
         }
+    }
+
+    private readonly struct Callback(ImmutableArray<QueryEvidence> arguments, bool enumeratesResult)
+    {
+        internal ImmutableArray<QueryEvidence> Arguments { get; } = arguments;
+        internal bool EnumeratesResult { get; } = enumeratesResult;
     }
 
     internal sealed class Functions
