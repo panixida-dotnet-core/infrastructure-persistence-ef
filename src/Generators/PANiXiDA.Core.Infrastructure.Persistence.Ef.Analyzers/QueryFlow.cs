@@ -951,7 +951,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (evaluator.CollectionLookupOutput(call) is { } actual && WrittenArgument(actual) is { } element)
         {
-            state.AssignStorage(element, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create<IOperation>(call.Operation));
+            var origin = call.Receiver is IMethodReferenceOperation reference ? (IOperation)reference : call.Operation;
+            state.AssignStorage(element, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(origin));
         }
 
         if (evaluator.SetsListCount(call.Method) && call.Argument(0) is { } list && call.Argument(1) is { } requestedCount
@@ -1402,7 +1403,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         if (method is { Name: "SetValue", IsStatic: false, ContainingType.SpecialType: SpecialType.System_Array }
             || (method.Name is "Fill" or "Clear" && evaluator.IsWritableSpan(method.ContainingType))
-            || (method.Name == "TryAdd" && evaluator.IsDictionary(method.ContainingType)))
+            || (method.Name == "TryAdd" && evaluator.IsDictionary(method.ContainingType))
+            || evaluator.IsQueueStackInsertion(method))
         {
             return QueryEvidence.Both;
         }

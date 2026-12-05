@@ -244,28 +244,31 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var list = IsList(creation.Type);
-        if ((!list && !IsSet(creation.Type) && !IsDictionary(creation.Type))
+        var queue = IsQueue(creation.Type);
+        if ((!list && !queue && !IsStack(creation.Type) && !IsSet(creation.Type) && !IsDictionary(creation.Type))
             || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
             return QueryEvidence.None;
         }
 
         var collection = CollectionConstructorSource(creation);
-        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list ? QueryEvidence.Both : QueryEvidence.Mapped);
+        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list || queue ? QueryEvidence.Both : QueryEvidence.Mapped);
     }
 
     internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)
     {
         var dictionary = IsDictionary(creation.Type);
-        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type)
-            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Queue`1"))
-            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.Stack`1"));
+        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsQueue(creation.Type) || IsStack(creation.Type);
         return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
             && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
     }
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
+
+    private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
+
+    private bool IsStack(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Stack`1"));
 
     private bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
@@ -300,6 +303,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
+        if (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation reference)
+        {
+            return ImmutableHashSet.Create<IOperation>(reference);
+        }
+
         if (method.IsGenericMethod && RunsCallbackAsTask(method))
         {
             return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
@@ -397,6 +405,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         if (IsSetFilter(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsQueueStackElementOperator(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
@@ -536,7 +549,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsCollectionElementOperator(IMethodSymbol method) =>
         (IsElementOperator(method) && IsLinq(method.ContainingType))
-        || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method);
+        || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method)
+        || IsQueueStackElementOperator(method);
+
+    private bool IsQueueStackElementOperator(IMethodSymbol method) => method.Parameters.Length == 0 && method.Name switch
+    {
+        "Peek" => IsQueue(method.ContainingType) || IsStack(method.ContainingType),
+        "Dequeue" => IsQueue(method.ContainingType),
+        "Pop" => IsStack(method.ContainingType),
+        _ => false
+    };
 
     internal bool CanRepresentElement(ITypeSymbol? type)
     {
@@ -621,7 +643,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
         || (method.Name == "FindAll" && IsCollectionSearch(method))
-        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)))
+        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)
+            || IsQueue(method.ContainingType) || IsStack(method.ContainingType)))
         || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
         || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
             module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));
@@ -645,6 +668,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return method.Name switch
         {
             "Add" or "TryAdd" when method.Parameters.Length == 2 && IsDictionary(owner) => (call.Argument(1), null),
+            "Enqueue" or "Push" when IsQueueStackInsertion(method) => (call.Argument(0), null),
             "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
             "Insert" when IsList(owner) || IsNonGenericList(owner)
@@ -657,6 +681,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         };
     }
 
+    internal bool IsQueueStackInsertion(IMethodSymbol method) => method.Parameters.Length == 1 && method.Name switch
+    {
+        "Enqueue" => IsQueue(method.ContainingType),
+        "Push" => IsStack(method.ContainingType),
+        _ => false
+    };
+
     internal bool IsMaterializedCollection(ITypeSymbol? type)
     {
         if (type is INamedTypeSymbol { TypeArguments.Length: 1 } named && IsAwaitable(named))
@@ -665,7 +696,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
-            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsReadOnlyCollection(type) || IsStorageViewType(type);
+            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsQueue(type) || IsStack(type)
+            || IsReadOnlyCollection(type) || IsStorageViewType(type);
     }
 
     private static bool IsArrayElementRead(IMethodSymbol method) =>
@@ -998,12 +1030,26 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
         call.Method.Name == "SelectMany" && IsDeferredCallbackApi(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
 
-    private bool IsCollectionLookup(IMethodSymbol method) =>
-        method is { Name: "TryGetValue", IsStatic: false, Parameters.Length: 2 }
-        && (IsSet(method.ContainingType) || IsDictionary(method.ContainingType))
-        && method.Parameters[1].RefKind == RefKind.Out && !HasUnmappedDefault(method.Parameters[1].Type);
+    private bool IsCollectionLookup(IMethodSymbol method)
+    {
+        if (method.IsStatic || method.Parameters.LastOrDefault() is not { RefKind: RefKind.Out } result || HasUnmappedDefault(result.Type))
+        {
+            return false;
+        }
 
-    internal IArgumentOperation? CollectionLookupOutput(InvocationTarget call) => IsCollectionLookup(call.Method) ? call.Argument(1) : null;
+        var owner = method.ContainingType;
+        return method.Name switch
+        {
+            "TryGetValue" => method.Parameters.Length == 2 && (IsSet(owner) || IsDictionary(owner)),
+            "TryPeek" => method.Parameters.Length == 1 && (IsQueue(owner) || IsStack(owner)),
+            "TryDequeue" => method.Parameters.Length == 1 && IsQueue(owner),
+            "TryPop" => method.Parameters.Length == 1 && IsStack(owner),
+            _ => false
+        };
+    }
+
+    internal IArgumentOperation? CollectionLookupOutput(InvocationTarget call) => IsCollectionLookup(call.Method)
+        ? call.Argument(call.Method.Parameters.Length - 1) : null;
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {

@@ -632,6 +632,38 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Queue and stack retrieval operations retain the stored reference origins")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.Peek().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); var item = copy.Dequeue(); item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Peek().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Pop().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryDequeue(out var item)) item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPop(out var item)) item.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(); copy.Enqueue(items[0]); copy.Dequeue().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(); copy.Push(items[0]); copy.Peek().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); Func<HeroReadModel> pop = copy.Pop; pop().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.ToArray()[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Pop();", "")]
+    [InlineData("var copy = new Queue<HeroReadModel>(); copy.Enqueue(new()); copy.Dequeue().SortKey++;", "")]
+    public async Task QueueStackElementOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Queue and stack retrieval preserve mapping evidence from their actual contents")]
+    [InlineData("return new Queue<HeroReadModel>(" + Project + ").Peek();", "")]
+    [InlineData("return new Stack<HeroReadModel>(" + Project + ").Pop();", "")]
+    [InlineData("var copy = new Stack<HeroReadModel>(" + Project + "); return copy.TryPop(out var value) ? value : null;", "")]
+    [InlineData("var copy = new Queue<HeroReadModel>(" + Project + "); copy.Enqueue(new()); return copy.Peek();", "PANEF145")]
+    [InlineData("var copy = new Stack<HeroReadModel>(new[] { new HeroReadModel() }); return copy.Peek();", "PANEF145")]
+    public async Task QueueStackElementMapping(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read() {{ {statements} }}", expected);
+    }
+
     [Theory(DisplayName = "Dictionary values retain references returned during materialization")]
     [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
     [InlineData("IReadOnlyDictionary<int, HeroReadModel> copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
