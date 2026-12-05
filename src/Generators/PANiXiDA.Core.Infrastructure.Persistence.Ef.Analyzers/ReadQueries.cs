@@ -1,4 +1,6 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -43,7 +45,8 @@ internal static class ReadQueries
             var evaluator = new QueryValue(module, result.Model, result.SortModel, repository);
             var evidence = QueryFlow.Analyze(graph, evaluator, context.CancellationToken);
             var location = method.Locations.FirstOrDefault(item => item.SourceTree == tree) ?? body.Syntax.GetLocation();
-            if (result.SortModel is not null && !evidence.HasFlag(QueryEvidence.Sorted))
+            if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted)
+                || !PreservesIteratorOrder(body, context.CancellationToken)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.QuerySorting, location,
                     $"'{method.Name}' must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
@@ -55,6 +58,31 @@ internal static class ReadQueries
                     $"'{method.Name}' must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
             }
         }
+    }
+
+    private static bool PreservesIteratorOrder(IMethodBodyOperation body, CancellationToken cancellationToken)
+    {
+        var syntax = body.Syntax;
+        var yields = syntax.DescendantNodes(node => node == syntax
+                || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+            .OfType<YieldStatementSyntax>().Where(statement => statement.IsKind(SyntaxKind.YieldReturnStatement)).ToArray();
+        if (yields.Length == 0)
+        {
+            return true;
+        }
+
+        if (body.SemanticModel is not { } model
+            || yields[0].FirstAncestorOrSelf<CommonForEachStatementSyntax>() is not ForEachStatementSyntax loop
+            || loop.Ancestors().Any(node => node is CommonForEachStatementSyntax or ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax)
+            || model.GetDeclaredSymbol(loop, cancellationToken) is not { } item)
+        {
+            return false;
+        }
+
+        return yields.All(statement =>
+            statement.FirstAncestorOrSelf<CommonForEachStatementSyntax>() == loop
+            && statement.Expression is { } expression
+            && PersistenceSymbols.Equal(model.GetSymbolInfo(expression, cancellationToken).Symbol, item));
     }
 
     private static (ITypeSymbol Model, ITypeSymbol? SortModel)? ResultModel(ITypeSymbol type, PersistenceModule module)

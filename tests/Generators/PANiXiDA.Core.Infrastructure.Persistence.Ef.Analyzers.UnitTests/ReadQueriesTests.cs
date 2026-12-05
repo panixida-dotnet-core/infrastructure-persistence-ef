@@ -208,6 +208,12 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); ICollection<HeroReadModel> alias = list; alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var list = " + Sorted + ".ToList(); var alias = choice ? list : new List<HeroReadModel>(); alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel()); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(destinationArray: array, sourceArray: new HeroReadModel[1], length: 1); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Array.ConstrainedCopy(new HeroReadModel[1], 0, alias, 0, 1); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); new HeroReadModel[1].CopyTo(array, 0); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(array, new HeroReadModel[1], 1); return array;", "")]
     [InlineData("var list = " + Sorted + ".ToList(); list.Reverse(); return list;", "PANEF143")]
     [InlineData("var array = " + Sorted + ".ToArray(); array[0] = new HeroReadModel(); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); (array[0], choice) = (new HeroReadModel(), false); return array;", "PANEF143,PANEF145")]
@@ -510,6 +516,16 @@ public sealed class ReadQueriesTests
     public async Task ReadOnlyCollectionWrapper(string expression)
     {
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) => {expression};", "");
+    }
+
+    [Theory(DisplayName = "Iterator sorting must come from one ordered traversal")]
+    [InlineData("yield return query.Last(); yield return query.First();", "PANEF143")]
+    [InlineData("foreach (var item in query) if (choice) yield return item;", "")]
+    [InlineData("foreach (var item in query) yield return item; foreach (var item in query) yield return item;", "PANEF143")]
+    [InlineData("for (var count = 0; count < 2; count++) foreach (var item in query) yield return item;", "PANEF143")]
+    public async Task IteratorOrder(string body, string expected)
+    {
+        await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ var query = {Sorted}; {body} }}", expected);
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]

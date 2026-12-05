@@ -47,7 +47,7 @@ internal sealed partial class PersistenceDeclarations
 
         foreach (var sorter in sorters)
         {
-            var model = sorter.TypeArguments[0];
+            var model = PersistenceSymbols.UnwrapNullable(sorter.TypeArguments[0]);
             CheckComponent(declaration, model, "Sorting", mappers.Length + sorters.Length == 1);
             if (!module.HasMapperAt(_type, model, declaration.SyntaxTree.FilePath))
             {

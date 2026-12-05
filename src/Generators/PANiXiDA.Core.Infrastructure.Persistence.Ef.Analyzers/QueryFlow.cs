@@ -450,10 +450,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
     {
         var method = call.TargetMethod;
-        if (method.ContainingType.SpecialType == SpecialType.System_Array && method.Name is "Reverse" or "Sort"
-            && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0) is { } array)
+        if (method.ContainingType.SpecialType == SpecialType.System_Array)
         {
-            Invalidate(state, array.Value, QueryEvidence.Sorted);
+            foreach (var argument in call.Arguments)
+            {
+                var parameter = argument.Parameter?.Name;
+                var invalidated = method.Name switch
+                {
+                    "Reverse" or "Sort" when parameter is "array" or "keys" or "items" => QueryEvidence.Sorted,
+                    "Fill" or "Clear" or "CopyTo" when parameter == "array" => QueryEvidence.Both,
+                    "Copy" or "ConstrainedCopy" when parameter == "destinationArray" => QueryEvidence.Both,
+                    _ => QueryEvidence.None
+                };
+                if (invalidated != QueryEvidence.None)
+                {
+                    Invalidate(state, argument.Value, invalidated);
+                }
+            }
         }
         else if (call.Instance is { } collection && method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
         {

@@ -45,6 +45,10 @@ internal static class PersistenceSymbols
         return definition is not null && Equal(type?.OriginalDefinition, definition);
     }
 
+    internal static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0] : type;
+
     internal static IEnumerable<INamedTypeSymbol> Contracts(ITypeSymbol type, INamedTypeSymbol? definition)
     {
         if (definition is null)

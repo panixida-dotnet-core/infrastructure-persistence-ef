@@ -14,10 +14,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
-        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "FirstOrDefaultAsync", "SingleOrDefaultAsync",
-        "FirstAsync", "SingleAsync", "First", "FirstOrDefault", "Single", "SingleOrDefault",
-        "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync", "ElementAt", "ElementAtAsync",
-        "ElementAtOrDefault", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync"
+        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
+    };
+
+    private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
+    {
+        "First", "FirstAsync", "FirstOrDefault", "FirstOrDefaultAsync", "Single", "SingleAsync", "SingleOrDefault",
+        "SingleOrDefaultAsync", "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync", "ElementAt",
+        "ElementAtAsync", "ElementAtOrDefault", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync"
     };
 
     private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
@@ -27,10 +31,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
-        "All", "Any", "Contains", "Count", "CountAsync", "ElementAt", "ElementAtOrDefault", "First", "FirstAsync",
-        "FirstOrDefault", "FirstOrDefaultAsync", "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync",
-        "LongCount", "LongCountAsync", "ElementAtAsync", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync",
-        "Single", "SingleAsync", "SingleOrDefault", "SingleOrDefaultAsync", "ToArray", "ToArrayAsync",
+        "All", "Any", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "ToArray", "ToArrayAsync",
         "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
     };
 
@@ -165,6 +166,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = Evaluate(Source(call), state);
+            if (s_elementOperators.Contains(name))
+            {
+                source &= QueryEvidence.Mapped;
+            }
+
             var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
             return fallback is null ? source : source & Evaluate(fallback.Value, state);
         }
@@ -240,11 +246,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable")))
         {
-            return s_sequenceOperators.Contains(name);
+            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name);
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
-            || (s_sequenceOperators.Contains(name) && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
+            || ((s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+                && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
             || (name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
     }
 
@@ -268,8 +275,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return IsEnumerator(owner) ? call.Instance : null;
         }
 
-        return s_eagerSequenceOperators.Contains(name)
+        return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
             && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable"))
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Queryable"))
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.AsyncEnumerable"))
                 || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
             ? Source(call) : null;

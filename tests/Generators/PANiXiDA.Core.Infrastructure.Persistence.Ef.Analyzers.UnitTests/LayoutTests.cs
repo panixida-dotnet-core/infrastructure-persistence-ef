@@ -280,6 +280,42 @@ public sealed class LayoutTests
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF082");
     }
 
+    [Fact(DisplayName = "Nullable struct sorters use the underlying mapper and Application slice")]
+    public async Task NullableSorterLayout()
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public readonly record struct HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [
+                ("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                    internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                    {
+                        public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                    }
+                    """),
+                ("Persistence/Features/Heroes/Read/Details/HeroReadModelSorting.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Application.Querying.Sorting;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed class HeroReadModelSorting : IReadModelSorting<HeroReadModel?>
+                    {
+                        public static SortingParameters DefaultSorting => SortingParameters.None;
+                        public static IQueryable<HeroReadModel?> ApplySorting(IQueryable<HeroReadModel?> query, SortingParameters sorting) => query;
+                    }
+                    """)
+            ], ["layout"], references: application);
+        Assert.Empty(diagnostics);
+    }
+
     [Theory(DisplayName = "Invalid component declarations are diagnosed even when they are non-concrete")]
     [InlineData("internal abstract class", "PANEF078")]
     [InlineData("internal readonly struct", "PANEF078")]
