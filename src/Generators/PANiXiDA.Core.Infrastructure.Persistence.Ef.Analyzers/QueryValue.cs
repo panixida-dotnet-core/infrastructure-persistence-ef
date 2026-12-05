@@ -207,7 +207,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = Evaluate(Source(call), state);
-            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name))
+            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name) || IsDeduplication(name))
             {
                 source &= QueryEvidence.Mapped;
             }
@@ -257,7 +257,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
             || IsIterationMember(method)
-            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name)
+            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
@@ -290,7 +290,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (IsLinq(type))
         {
-            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name) || IsLinqOrdering(name);
+            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name) || IsLinqOrdering(name) || IsDeduplication(name);
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
@@ -306,6 +306,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
+
+    private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
 
     private bool IsEfQueryOption(IMethodSymbol method)
     {

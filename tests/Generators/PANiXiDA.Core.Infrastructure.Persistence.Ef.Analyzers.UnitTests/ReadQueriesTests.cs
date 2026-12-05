@@ -70,6 +70,17 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Deduplication preserves mapper evidence and requires declared collection ordering afterward")]
+    [InlineData("HeroReadModel", Project + ".Distinct().First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().DistinctBy(item => 0).First()", "")]
+    [InlineData("HeroReadModel[]", Sorted + ".Distinct().ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".Distinct(), SortingParameters.None).ToArray()", "")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Distinct().First()", "PANEF145")]
+    public async Task LinqDeduplication(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
     [Theory(DisplayName = "Awaited and asynchronous materializers use the returned source")]
     [InlineData("await " + Sorted + ".ToArrayAsync().ConfigureAwait(false)", "")]
     [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PANEF143")]
@@ -676,6 +687,10 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Iterator sorting must come from one ordered traversal")]
     [InlineData("yield return query.Last(); yield return query.First();", "PANEF143")]
     [InlineData("foreach (var item in query) if (choice) yield return item;", "")]
+    [InlineData("var items = query.ToArray(); foreach (var item in items) yield return item;", "")]
+    [InlineData("var items = query.ToArray(); foreach (var item in items) if (choice) yield return item;", "")]
+    [InlineData("var items = query.ToArray(); Array.Reverse(items); foreach (var item in items) yield return item;", "PANEF143")]
+    [InlineData("var items = query.ToArray(); yield return items[1]; yield return items[0];", "PANEF143")]
     [InlineData("foreach (var item in query) yield return item; foreach (var item in query) yield return item;", "PANEF143")]
     [InlineData("for (var count = 0; count < 2; count++) foreach (var item in query) yield return item;", "PANEF143")]
     public async Task IteratorOrder(string body, string expected)
