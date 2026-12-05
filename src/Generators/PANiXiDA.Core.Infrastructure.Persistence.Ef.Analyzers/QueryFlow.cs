@@ -397,7 +397,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IArrayCreationOperation or ICollectionExpressionOperation:
                 if (operation is ICollectionExpressionOperation collectionExpression)
                 {
-                    RecordCopiedElements(collectionExpression, collectionExpression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand), state);
+                    RecordCopiedElements(collectionExpression, collectionExpression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand),
+                        state, collectionExpression.Elements.Where(element => element is not ISpreadOperation));
+                }
+                else if (operation is IArrayCreationOperation { Initializer: { } initializer })
+                {
+                    RecordCopiedElements(operation, [], state, ArrayElements(initializer));
                 }
 
                 var members = TaskMembers(operation, state);
@@ -662,15 +667,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => null
     };
 
-    private void RecordCopiedElements(IOperation copy, IEnumerable<IOperation> sources, QueryState state)
+    private void RecordCopiedElements(IOperation copy, IEnumerable<IOperation> sources, QueryState state, IEnumerable<IOperation>? elements = null)
     {
         if (evaluator.HasReferenceElements)
         {
             var origins = sources.SelectMany(source => evaluator.InputOrigins(source, state))
                 .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
+            if (elements is not null)
+            {
+                origins = origins.Concat(elements.SelectMany(element => evaluator.ElementCollectionOrigins(element, state)));
+            }
+
             state.RecordCopiedElements(copy, origins);
         }
     }
+
+    private static IEnumerable<IOperation> ArrayElements(IArrayInitializerOperation initializer) =>
+        initializer.ElementValues.SelectMany(element => element is IArrayInitializerOperation nested ? ArrayElements(nested) : [element]);
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
@@ -888,6 +901,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.HasReferenceElements && call.Operation is { IsImplicit: true, Arguments.Length: 1 }
+            && call.Method.Name == "Add" && evaluator.IsMaterializedCollection(call.Method.ContainingType)
+            && call.Receiver is { } initialized && call.Argument(0) is { } item)
+        {
+            var sources = evaluator.ElementCollectionOrigins(item, state);
+            foreach (var collection in evaluator.InputOrigins(initialized, state))
+            {
+                state.AddCopiedElements(collection, sources);
+            }
+        }
+
         if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
             && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
         {

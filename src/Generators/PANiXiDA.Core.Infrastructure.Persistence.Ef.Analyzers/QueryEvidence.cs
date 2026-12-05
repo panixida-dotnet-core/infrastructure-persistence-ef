@@ -242,6 +242,14 @@ internal sealed class QueryState
         }
     }
 
+    internal void AddCopiedElements(IOperation collection, ImmutableHashSet<IOperation> sources)
+    {
+        if (!sources.IsEmpty)
+        {
+            RecordCopiedElements(collection, ElementSources(collection).Union(sources));
+        }
+    }
+
     internal void InvalidateElementOrdering(ImmutableHashSet<IOperation> collections)
     {
         if (!collections.IsEmpty)
