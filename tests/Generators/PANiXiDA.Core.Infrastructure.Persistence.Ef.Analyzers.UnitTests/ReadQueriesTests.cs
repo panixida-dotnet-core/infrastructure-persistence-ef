@@ -1518,6 +1518,33 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "The result of Task.Run keeps the callback's projection and ordering evidence")]
+    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(() => " + Project + ".First());", "")]
+    [InlineData("public Task<HeroReadModel> Read(bool choice) => Task.Run(() => " + Project + ".First());", "")]
+    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(async () => { await Task.Yield(); return " + Project + ".First(); }).ConfigureAwait(false);", "")]
+    [InlineData("public Task<HeroReadModel[]> Read(bool choice) => Task.Run(() => " + Sorted + ".ToArray());", "")]
+    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(() => choice ? new HeroReadModel() : " + Project + ".First());", "PANEF145")]
+    public async Task TaskRunResults(string method, string expected)
+    {
+        await AnalyzeAsync(method, expected);
+    }
+
+    [Theory(DisplayName = "Span comparisons can mutate a captured query during sorting")]
+    [InlineData("new[] { 2, 1 }.AsSpan().Sort((left, right) => { query = " + Project + "; return left.CompareTo(right); });", "PANEF143")]
+    [InlineData("Comparison<int> compare = (left, right) => { query = " + Project + "; return left.CompareTo(right); }; MemoryExtensions.Sort(new[] { 2, 1 }.AsSpan(), comparison: compare);", "PANEF143")]
+    [InlineData("new[] { 2, 1 }.AsSpan().Sort((left, right) => left.CompareTo(right));", "")]
+    public async Task SpanSortCallbacks(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Synchronous task consumption applies completed effects")]
     [InlineData("Task", "_ = Sort().Result;", "")]
     [InlineData("Task", "var pending = Sort(); var alias = pending; _ = alias.Result;", "")]

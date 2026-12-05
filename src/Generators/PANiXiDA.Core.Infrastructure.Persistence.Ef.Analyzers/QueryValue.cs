@@ -245,6 +245,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
+        if (method.IsGenericMethod && RunsCallbackAsTask(method))
+        {
+            return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
+        }
+
         if (call.Source is { } source)
         {
             if (AdditionalInput(call) is { } other)
@@ -342,6 +347,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (method.IsGenericMethod && IsWhenAll(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (method.IsGenericMethod && RunsCallbackAsTask(method))
+        {
+            return state.Get(call.Operation);
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
@@ -484,7 +494,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }).OfType<IOperation>().SelectMany(collection => InputOrigins(collection, state)).ToImmutableHashSet();
     }
 
-    private bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol
+    private bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
 
     private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
@@ -718,7 +728,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsCollectionCallbackApi(IMethodSymbol method) =>
         (s_collectionCallbackOperators.Contains(method.Name)
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
-        || (method.Name == "RemoveWhere" && IsSet(method.ContainingType));
+        || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
+        || (method.Name == "Sort" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
