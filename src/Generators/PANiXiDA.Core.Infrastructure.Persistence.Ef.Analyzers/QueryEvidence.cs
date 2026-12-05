@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
@@ -16,6 +17,7 @@ internal enum QueryEvidence
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
+    private ControlFlowGraph? _scope;
 
     internal QueryState()
     {
@@ -25,16 +27,18 @@ internal sealed class QueryState
     private QueryState(QueryState state)
     {
         _values = new Dictionary<object, QueryValueState>(state._values);
+        _scope = state._scope;
     }
 
     internal QueryState Copy() => new(this);
-    internal QueryEvidence Get(object storage) => Read(storage).Evidence;
+    internal void UseScope(ControlFlowGraph scope) => _scope = scope;
+    internal QueryEvidence Get(object storage) => Read(Key(storage)).Evidence;
 
-    internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(storage).Origins;
+    internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(Key(storage)).Origins;
 
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
-        _values[target] = new QueryValueState(evidence, origins);
+        _values[Key(target)] = new QueryValueState(evidence, origins);
     }
 
     internal void ReplaceWith(QueryState? state)
@@ -51,7 +55,7 @@ internal sealed class QueryState
 
     internal void Forget(object target)
     {
-        _values.Remove(target);
+        _values.Remove(Key(target));
     }
 
     internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated)
@@ -79,6 +83,8 @@ internal sealed class QueryState
     internal bool SameAs(QueryState other) => _values.Count == other._values.Count
         && _values.All(pair => other._values.TryGetValue(pair.Key, out var value)
             && value.Evidence == pair.Value.Evidence && value.Origins.SetEquals(pair.Value.Origins));
+
+    private object Key(object storage) => storage is CaptureId capture ? (_scope, capture) : storage;
 
     private QueryValueState Read(object storage) =>
         _values.TryGetValue(storage, out var value) ? value : QueryValueState.Unknown;

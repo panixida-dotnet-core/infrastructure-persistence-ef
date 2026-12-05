@@ -9,7 +9,7 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
-internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, INamedTypeSymbol? repository)
+internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository)
 {
     private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
     {
@@ -38,6 +38,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
             IConversionOperation { OperatorMethod: null } conversion => Origins(conversion.Operand, state),
             IAwaitOperation awaited => Origins(awaited.Operation, state),
+            IDelegateCreationOperation creation => Origins(creation.Target, state),
             IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
                 => Origins(source, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
@@ -122,6 +123,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
         var method = call.TargetMethod;
         var type = method.ContainingType;
         var name = method.Name;
+        if (PaginationSource(call) is { } pageQuery)
+        {
+            return Evaluate(pageQuery, state);
+        }
+
         if (IsRepositoryHelper(method))
         {
             var result = MatchesMapper(method.TypeArguments[1]) ? QueryEvidence.Mapped : QueryEvidence.None;
@@ -177,6 +183,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
     private IOperation? AliasedSource(IInvocationOperation call)
     {
+        if (PaginationSource(call) is { } pageQuery)
+        {
+            return pageQuery;
+        }
+
         var method = call.TargetMethod;
         var owner = method.ContainingType;
         if (ReadQueries.IsPage(owner, module) && method.Name == "Create")
@@ -266,6 +277,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
         return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic";
     }
 
+    private IOperation? PaginationSource(IInvocationOperation call)
+    {
+        return repository is not null && call.TargetMethod.Name == "ApplyPagination"
+            && PersistenceSymbols.Equal(call.TargetMethod.ContainingType, repository)
+            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "query")?.Value : null;
+    }
+
     private bool IsRepositoryHelper(IMethodSymbol method)
     {
         if (repository is null || method.Name is not ("GetByIdAsync" or "GetPagedResultAsync")
@@ -287,7 +305,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
     }
 
     private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>
-        Matches(sorter, PersistenceSymbols.Sorting, method, contract => PersistenceSymbols.Equal(contract.TypeArguments[0], model));
+        Matches(sorter, PersistenceSymbols.Sorting, method, contract =>
+            PersistenceSymbols.Equal(contract.TypeArguments[0], sortModel ?? model));
 
     private bool Matches(ITypeSymbol type, string metadataName, IMethodSymbol? method, Func<INamedTypeSymbol, bool> arguments)
     {

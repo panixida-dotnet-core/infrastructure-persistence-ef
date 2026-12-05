@@ -5,16 +5,18 @@ using Microsoft.CodeAnalysis.Operations;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken,
-    HashSet<IMethodSymbol> activeFunctions)
+    HashSet<IMethodSymbol> activeFunctions, Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> anonymousOwners)
 {
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
     {
-        return new QueryFlow(graph, evaluator, cancellationToken, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default)).AnalyzeRegion(graph.Root, new QueryState()).Returns
+        return new QueryFlow(graph, evaluator, cancellationToken, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default), []).AnalyzeRegion(graph.Root, new QueryState()).Returns
             ?? QueryEvidence.Both;
     }
 
     private (QueryEvidence? Returns, QueryState? Completed) AnalyzeRegion(ControlFlowRegion region, QueryState entry)
     {
+        entry = entry.Copy();
+        entry.UseScope(graph);
         var outputs = new Dictionary<int, QueryState>();
         var edges = new Dictionary<ControlFlowBranch, QueryState>();
         var yields = new Dictionary<int, QueryEvidence>();
@@ -208,7 +210,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional)
     {
-        if (operation is IFlowAnonymousFunctionOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)
+        if (operation is IFlowAnonymousFunctionOperation anonymous)
+        {
+            anonymousOwners[anonymous] = graph;
+            return;
+        }
+
+        if (operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
         {
             return;
         }
@@ -239,7 +247,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
-                ApplyLocalFunction(localCall, state);
+                state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod.OriginalDefinition, localCall, state));
+                break;
+            case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } delegateCall:
+                ApplyDelegate(delegateCall, state);
                 break;
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
@@ -310,52 +321,72 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void Invalidate(QueryState state, IOperation target, QueryEvidence invalidated) =>
         state.InvalidateContents(evaluator.Origins(target, state), invalidated);
 
-    private void ApplyLocalFunction(IInvocationOperation call, QueryState state)
+    private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state)
     {
-        var method = call.TargetMethod.OriginalDefinition;
         for (ControlFlowGraph? scope = graph; scope is not null; scope = scope.Parent)
         {
-            if (!scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
-            {
-                continue;
-            }
-
-            if (!activeFunctions.Add(method))
-            {
-                break;
-            }
-
-            try
+            if (scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
             {
                 var function = scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
-                var entry = state.Copy();
-                foreach (var argument in call.Arguments)
-                {
-                    if (argument.Parameter is { Ordinal: var index })
-                    {
-                        Assign(entry, method.Parameters[index], argument.Value);
-                    }
-                }
-
-                var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions).AnalyzeRegion(function.Root, entry).Completed;
-                if (method.IsAsync && call.Parent is not IAwaitOperation)
-                {
-                    state.Intersect(completion ?? new QueryState());
-                }
-                else
-                {
-                    state.ReplaceWith(completion);
-                }
-
-                return;
-            }
-            finally
-            {
-                activeFunctions.Remove(method);
+                return AnalyzeFunction(function, method, call, state);
             }
         }
 
-        state.ReplaceWith(null);
+        return null;
+    }
+
+    private void ApplyDelegate(IInvocationOperation call, QueryState state)
+    {
+        if (call.Instance is not { } receiver)
+        {
+            return;
+        }
+
+        var origins = evaluator.Origins(receiver, state);
+        var effects = origins.Select(origin => origin switch
+        {
+            IFlowAnonymousFunctionOperation anonymous when anonymousOwners.TryGetValue(anonymous, out var owner) =>
+                AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state),
+            IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
+                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state),
+            _ => null
+        }).Select(effect => effect ?? new QueryState());
+        state.ReplaceWith(Merge(effects));
+    }
+
+    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state)
+    {
+        if (!activeFunctions.Add(method))
+        {
+            return null;
+        }
+
+        try
+        {
+            var entry = state.Copy();
+            foreach (var argument in call.Arguments)
+            {
+                if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
+                {
+                    Assign(entry, method.Parameters[index], argument.Value);
+                }
+            }
+
+            var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions, anonymousOwners)
+                .AnalyzeRegion(function.Root, entry).Completed;
+            if (method.IsAsync && call.Parent is not IAwaitOperation)
+            {
+                var possible = state.Copy();
+                possible.Intersect(completion ?? new QueryState());
+                return possible;
+            }
+
+            return completion;
+        }
+        finally
+        {
+            activeFunctions.Remove(method);
+        }
     }
 
     private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)

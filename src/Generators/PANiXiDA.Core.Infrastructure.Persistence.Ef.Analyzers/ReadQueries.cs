@@ -20,7 +20,7 @@ internal static class ReadQueries
         }
 
         var repository = module.BaseType(method.ContainingType, PersistenceSymbols.EfReadRepository);
-        if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && !result.Collection))
+        if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null))
         {
             return;
         }
@@ -40,13 +40,13 @@ internal static class ReadQueries
             }
 
             var graph = ControlFlowGraph.Create(body, context.CancellationToken);
-            var evaluator = new QueryValue(module, result.Model, repository);
+            var evaluator = new QueryValue(module, result.Model, result.SortModel, repository);
             var evidence = QueryFlow.Analyze(graph, evaluator, context.CancellationToken);
             var location = method.Locations.FirstOrDefault(item => item.SourceTree == tree) ?? body.Syntax.GetLocation();
-            if (result.Collection && !evidence.HasFlag(QueryEvidence.Sorted))
+            if (result.SortModel is not null && !evidence.HasFlag(QueryEvidence.Sorted))
             {
                 context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.QuerySorting, location,
-                    $"'{method.Name}' must return '{result.Model}' collections using the matching IReadModelSorting on every result path."));
+                    $"'{method.Name}' must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
             }
 
             if (repository is not null && !evidence.HasFlag(QueryEvidence.Mapped))
@@ -57,16 +57,15 @@ internal static class ReadQueries
         }
     }
 
-    private static (ITypeSymbol Model, bool Collection)? ResultModel(ITypeSymbol type, PersistenceModule module)
+    private static (ITypeSymbol Model, ITypeSymbol? SortModel)? ResultModel(ITypeSymbol type, PersistenceModule module)
     {
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         var collection = false;
         while (seen.Add(type))
         {
-            if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.ReadModel))
-                || module.Contracts(type, PersistenceSymbols.ReadModel).Any())
+            if (IsReadModel(type, module))
             {
-                return (type, collection);
+                return (type, collection ? type : null);
             }
 
             if (type is IArrayTypeSymbol array)
@@ -81,7 +80,18 @@ internal static class ReadQueries
                 break;
             }
 
-            if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T || IsWrapper(named, module))
+            if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            {
+                type = named.TypeArguments[0];
+                if (collection && IsReadModel(type, module))
+                {
+                    return (type, named);
+                }
+
+                continue;
+            }
+
+            if (IsWrapper(named, module))
             {
                 type = named.TypeArguments[0];
                 continue;
@@ -110,6 +120,10 @@ internal static class ReadQueries
 
         return null;
     }
+
+    private static bool IsReadModel(ITypeSymbol type, PersistenceModule module) =>
+        PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.ReadModel))
+        || module.Contracts(type, PersistenceSymbols.ReadModel).Any();
 
     private static bool IsWrapper(INamedTypeSymbol type, PersistenceModule module) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))

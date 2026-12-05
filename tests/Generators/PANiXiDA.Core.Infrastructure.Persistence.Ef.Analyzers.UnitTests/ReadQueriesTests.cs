@@ -313,6 +313,71 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Invoked delegates transfer captured writes and collection argument origins")]
+    [InlineData("Action change = () => query = " + Project + "; change();", "PANEF143")]
+    [InlineData("Action change = () => query = " + Project + ";", "")]
+    [InlineData("Action change = choice ? () => query = " + Project + " : () => query = " + Sorted + "; change();", "PANEF143")]
+    [InlineData("void Reset() => query = " + Project + "; Action change = Reset; change();", "PANEF143")]
+    [InlineData("Action change = () => { Action inner = () => query = " + Project + "; inner(); }; change();", "PANEF143")]
+    [InlineData("Action change = () => GC.KeepAlive(choice); change();", "")]
+    public async Task DelegateEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
+    }
+
+    [Fact(DisplayName = "A local delegate can mutate a list through a parameter")]
+    public async Task DelegateArgument()
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read(bool choice)
+            {
+                var list = {{Sorted}}.ToList();
+                Action<ICollection<HeroReadModel>> append = items => items.Add(new());
+                append(list);
+                return list;
+            }
+            """, "PANEF143,PANEF145");
+    }
+
+    [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
+    [InlineData(true, "")]
+    [InlineData(false, "PANEF143")]
+    public async Task NullableSortingElement(bool sort, string expected)
+    {
+        var expression = sort ? "NullableSorter.ApplySorting(query, SortingParameters.None).ToArray()" : "query.ToArray()";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Plain.cs", $$"""
+            using System.Linq;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Application.Persistence;
+            using PANiXiDA.Core.Application.Querying;
+            using PANiXiDA.Core.Application.Querying.Sorting;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+            namespace Sample.Game.Infrastructure;
+            internal readonly record struct HeroReadModel : IReadModel;
+            internal sealed class NullableSorter : IReadModelSorting<HeroReadModel?>
+            {
+                public static SortingParameters DefaultSorting => SortingParameters.None;
+                public static IQueryable<HeroReadModel?> ApplySorting(IQueryable<HeroReadModel?> query, SortingParameters sorting) => query;
+            }
+            internal sealed class Plain : IReadRepository<int>
+            {
+                public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                public HeroReadModel?[] Read(IQueryable<HeroReadModel?> query) => {{expression}};
+            }
+            """)], ["query"]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "The inherited EF pagination helper preserves the source evidence")]
+    [InlineData(Sorted, "")]
+    [InlineData(Project, "PANEF143")]
+    public async Task PaginationHelper(string query, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(PaginationParameters pagination) => ApplyPagination(paginationParameters: pagination, query: {query}).ToArray();", expected);
+    }
+
     [Theory(DisplayName = "Reading elements preserves mapping from the actual collection")]
     [InlineData("var items = " + Project + ".ToArray(); return items[0];", "")]
     [InlineData("IList<HeroReadModel> items = " + Project + ".ToList(); return items[0];", "")]
