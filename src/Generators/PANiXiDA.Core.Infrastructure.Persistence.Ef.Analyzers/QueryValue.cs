@@ -270,15 +270,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = InputEvidence(call.Source, state);
-            if (IsElementOperator(method) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
+            var searchesForElement = name is "Find" or "FindLast" && IsCollectionSearch(method);
+            if (searchesForElement || IsElementOperator(method) || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name == "ToHashSet")
             {
                 source &= QueryEvidence.Mapped;
             }
 
             var fallback = call.Argument("defaultValue");
-            if ((name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
-                && fallback is null && method.TypeArguments.Length == 1
-                && method.TypeArguments[0] is { IsValueType: true } element
+            var implicitDefault = searchesForElement ? method.ReturnType
+                : method.TypeArguments.Length == 1 && (name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
+                    ? method.TypeArguments[0] : null;
+            if (fallback is null && implicitDefault is { IsValueType: true } element
                 && element.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
             {
                 return source & QueryEvidence.Sorted;
@@ -354,10 +356,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
+            || IsCollectionSearch(method)
             || ((s_sequenceOperators.Contains(name) || IsElementOperator(method))
                 && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)))
             || (name == "ToArray" && (IsList(type) || IsArraySegment(type)));
     }
+
+    private bool IsCollectionSearch(IMethodSymbol method) => method.Name is "Find" or "FindLast" or "FindAll"
+        && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
     private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
 

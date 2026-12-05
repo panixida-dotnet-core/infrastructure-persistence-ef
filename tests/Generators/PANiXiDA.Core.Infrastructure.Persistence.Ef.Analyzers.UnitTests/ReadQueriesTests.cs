@@ -850,6 +850,23 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ {body} }}", expected);
     }
 
+    [Theory(DisplayName = "Array and list searches preserve source evidence and account for their implicit defaults")]
+    [InlineData("HeroReadModel?", "return " + Project + ".ToList().Find(item => true);", false, "")]
+    [InlineData("HeroReadModel?", "return " + Project + ".ToList().FindLast(item => true);", false, "")]
+    [InlineData("HeroReadModel?", "return Array.Find(" + Project + ".ToArray(), item => true);", false, "")]
+    [InlineData("HeroReadModel?", "return Array.FindLast(" + Project + ".ToArray(), item => true);", false, "")]
+    [InlineData("HeroReadModel", "return " + Project + ".ToList().Find(item => true);", true, "PANEF145")]
+    [InlineData("HeroReadModel", "return Array.FindLast(" + Project + ".ToArray(), item => true);", true, "PANEF145")]
+    [InlineData("HeroReadModel?", "var items = " + Project + ".ToList(); return items.Find(item => { items.Add(new()); return true; });", false, "PANEF145")]
+    [InlineData("HeroReadModel?", "return new List<HeroReadModel> { new() }.Find(item => true);", false, "PANEF145")]
+    [InlineData("List<HeroReadModel>", "return " + Sorted + ".ToList().FindAll(item => true);", false, "")]
+    [InlineData("HeroReadModel[]", "return Array.FindAll(" + Sorted + ".ToArray(), item => true);", false, "")]
+    [InlineData("List<HeroReadModel>", "var items = " + Sorted + ".ToList(); var filtered = items.FindAll(item => true); items.Add(new()); return filtered;", false, "")]
+    public async Task CollectionSearchResults(string type, string body, bool modelAsStruct, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) {{ {body} }}", expected, modelAsStruct: modelAsStruct);
+    }
+
     [Theory(DisplayName = "Invoked local functions update their captured query values")]
     [InlineData("void Reset() { query = " + Project + "; } Reset();", "PANEF143")]
     [InlineData("void Reset() { query = " + Project + "; }", "")]
