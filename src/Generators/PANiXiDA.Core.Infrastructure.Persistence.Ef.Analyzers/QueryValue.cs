@@ -597,9 +597,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    internal static int? ForEachCount(InvocationTarget call)
+    internal static int? EagerCallbackCount(InvocationTarget call)
     {
-        if (call.Method.Name != "ForEach")
+        if (call.Method.Name is not ("ForEach" or "RemoveWhere"))
         {
             return null;
         }
@@ -636,8 +636,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
         }
 
-        return s_collectionCallbackOperators.Contains(name)
-            && (type.SpecialType == SpecialType.System_Array || IsList(type));
+        return (s_collectionCallbackOperators.Contains(name) && (type.SpecialType == SpecialType.System_Array || IsList(type)))
+            || (name == "RemoveWhere" && IsSet(type));
     }
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => (s_deferredCallbackOperators.Contains(method.Name) || IsLinqOrdering(method.Name))
@@ -726,6 +726,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         method.IsStatic && method.Name is "Write" or "TryWrite" && IsMemoryMarshal(method);
 
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
+
+    internal bool ReplacesSpanContents(IMethodSymbol method) =>
+        method.Name is "Replace" or "ReplaceAny" or "ReplaceAnyExcept" && IsMemoryExtension(method);
 
     internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));

@@ -393,6 +393,10 @@ public sealed class ReadQueriesTests
     [InlineData("new Span<HeroReadModel>(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PANEF143,PANEF145")]
+    [InlineData("items.AsSpan().Replace(items[0], new HeroReadModel());", "PANEF143,PANEF145")]
+    [InlineData("MemoryExtensions.Replace(newValue: new HeroReadModel(), oldValue: items[0], span: alias.AsSpan());", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlySpan<HeroReadModel> source = new HeroReadModel[items.Length]; source.Replace(items.AsSpan(), new(), new());", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlySpan<HeroReadModel> source = items; source.Replace(new HeroReadModel[items.Length], items[0], new());", "")]
     [InlineData("new HeroReadModel[] { new() }.AsSpan().CopyTo(items);", "PANEF143,PANEF145")]
     [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsSpan());", "PANEF143,PANEF145")]
     [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsMemory());", "PANEF143,PANEF145")]
@@ -496,6 +500,10 @@ public sealed class ReadQueriesTests
     [InlineData("try { GC.KeepAlive(choice); } catch { return query.ToArray(); }", "")]
     [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "")]
+    [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { throw new Exception(); } catch (Exception) when (choice && (query = " + Project + ") == null) { throw; } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Sorted + ") == null) { throw; } catch { return query.ToArray(); }", "")]
+    [InlineData("try { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PANEF143")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Sorted + "; choice = false; } }", "")]
@@ -903,6 +911,25 @@ public sealed class ReadQueriesTests
                 var query = {{Sorted}};
                 var sequence = new[] { 0 }.Where(item => { query = {{Project}}; return true; });
                 {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Set predicates can change the query before it is returned")]
+    [InlineData("new HashSet<int> { 1 }.RemoveWhere(filter);", "PANEF143")]
+    [InlineData("new SortedSet<int> { 1 }.RemoveWhere(match: filter);", "PANEF143")]
+    [InlineData("Func<Predicate<int>, int> remove = new HashSet<int> { 1 }.RemoveWhere; _ = remove(filter);", "PANEF143")]
+    [InlineData("new HashSet<int> { 1 }.Remove(1);", "")]
+    [InlineData("new SortedSet<int> { 1 }.RemoveWhere(item => item == 1);", "")]
+    public async Task SetRemovalEffects(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                Predicate<int> filter = item => { query = {{Project}}; return true; };
+                {{statement}}
                 return query.ToArray();
             }
             """, expected);
