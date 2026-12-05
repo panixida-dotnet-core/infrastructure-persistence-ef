@@ -1,0 +1,1548 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
+
+internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
+    QueryEvidence pagination, QueryEvidence basePagination)
+{
+    private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
+    {
+        "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
+        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast",
+        "DefaultIfEmpty", "ToHashSet", "ToHashSetAsync"
+    };
+
+    private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
+    {
+        "First", "FirstAsync", "FirstOrDefault", "FirstOrDefaultAsync", "Single", "SingleAsync", "SingleOrDefault",
+        "SingleOrDefaultAsync", "Last", "LastAsync", "LastOrDefault", "LastOrDefaultAsync", "ElementAt",
+        "ElementAtAsync", "ElementAtOrDefault", "ElementAtOrDefaultAsync", "MinBy", "MaxBy", "MinByAsync", "MaxByAsync"
+    };
+
+    private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
+    {
+        "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable",
+        "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast", "DefaultIfEmpty"
+    };
+
+    private static readonly HashSet<string> s_primaryOrdering = new(StringComparer.Ordinal)
+    {
+        "Order", "OrderDescending", "OrderBy", "OrderByDescending", "Reverse"
+    };
+
+    private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
+    {
+        "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "MaxAsync",
+        "Min", "MinAsync", "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToHashSetAsync",
+        "ToList", "ToListAsync", "ToLookup"
+    };
+
+    private static readonly HashSet<string> s_collectionCallbackOperators = new(StringComparer.Ordinal)
+    {
+        "ForEach", "Exists", "Find", "FindAll", "FindIndex", "FindLast", "FindLastIndex", "TrueForAll",
+        "RemoveAll", "ConvertAll", "Sort", "BinarySearch"
+    };
+
+    private static readonly HashSet<string> s_eagerSetOperators = new(StringComparer.Ordinal)
+    {
+        "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith", "IsSubsetOf", "IsProperSubsetOf",
+        "IsSupersetOf", "IsProperSupersetOf", "Overlaps", "SetEquals"
+    };
+
+    private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
+    private const string CollectionsMarshal = "System.Runtime.InteropServices.CollectionsMarshal";
+
+    private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
+    {
+        "AsNoTracking", "AsNoTrackingWithIdentityResolution", "AsTracking", "IgnoreAutoIncludes",
+        "IgnoreQueryFilters", "Include", "ThenInclude", "TagWith", "TagWithCallSite"
+    };
+
+    internal void CaptureEvaluation(IOperation operation, QueryState state)
+    {
+        var value = operation is IArgumentOperation argument ? argument.Value : operation;
+        state.StoreEvaluation(operation, EvaluateCurrent(value, state), CurrentOrigins(value, state));
+    }
+
+    internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state) =>
+        state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
+
+    internal ImmutableHashSet<IOperation> CallableOrigins(IOperation operation, QueryState state)
+    {
+        var origins = Origins(operation, state);
+        return origins.Except(origins.OfType<IInvocationOperation>().Where(call => IsInvocationMarker(call, state)));
+    }
+
+    private bool IsInvocationMarker(IInvocationOperation call, QueryState state)
+    {
+        if (IsAnalyzedCall(call))
+        {
+            var result = state.GetOrigins(call);
+            return !result.IsEmpty && !result.Contains(call);
+        }
+
+        return call.TargetMethod.Name == "FromResult" && IsAwaitable(call.TargetMethod.ContainingType);
+    }
+
+    private ImmutableHashSet<IOperation> CurrentOrigins(IOperation operation, QueryState state)
+    {
+        return operation switch
+        {
+            IArgumentOperation argument => Origins(argument.Value, state),
+            ILocalReferenceOperation local => state.GetOrigins(local.Local),
+            IParameterReferenceOperation { Type.TypeKind: TypeKind.Delegate } parameter when state.GetOrigins(parameter.Parameter).IsEmpty
+                => ImmutableHashSet.Create<IOperation>(parameter),
+            IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
+            IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
+            ISimpleAssignmentOperation assignment => Origins(assignment.Value, state),
+            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+                => Origins(conversion.Operand, state),
+            IAwaitOperation awaited => Origins(awaited.Operation, state),
+            ITranslatedQueryOperation query => Origins(query.Operation, state),
+            IDelegateCreationOperation creation => Origins(creation.Target, state),
+            IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
+                => Origins(source, state),
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsStorageView(method)
+                => Origins(indexer.Instance, state),
+            IObjectCreationOperation creation when creation.Arguments.Length == 1
+                && (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation) || IsNullable(creation.Type))
+                => Origins(creation.Arguments[0], state),
+            IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
+            IInvocationOperation call when IsAnalyzedCall(call) => state.ForwardsTask(call) ? state.GetOrigins(call) : state.GetOrigins(call).Add(call),
+            IInvocationOperation call => InvocationOrigins(new InvocationTarget(call), state),
+            _ => ImmutableHashSet.Create(operation)
+        };
+    }
+
+    internal QueryEvidence Evaluate(IOperation? operation, QueryState state) =>
+        operation is null ? QueryEvidence.None : state.GetEvaluation(operation) ?? EvaluateCurrent(operation, state);
+
+    private QueryEvidence EvaluateCurrent(IOperation operation, QueryState state)
+    {
+        return operation switch
+        {
+            IArgumentOperation argument => Evaluate(argument.Value, state),
+            IAwaitOperation awaited => Evaluate(awaited.Operation, state),
+            ITranslatedQueryOperation query => Evaluate(query.Operation, state),
+            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+                => Evaluate(conversion.Operand, state),
+            ILocalReferenceOperation local => state.Get(local.Local),
+            IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
+            IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
+            ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
+            IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
+            IInvocationOperation call => Invocation(new InvocationTarget(call), state),
+            IObjectCreationOperation creation => Creation(creation, state),
+            IArrayElementReferenceOperation element when IsArraySlice(element) => Evaluate(element.ArrayReference, state),
+            IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
+            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
+                => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
+                => Evaluate(indexer.Instance, state) & QueryEvidence.Mapped,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsListSlice(method) || IsStorageView(method)
+                => Evaluate(indexer.Instance, state),
+            IPropertyReferenceOperation property when IsKeyProjection(property.Property) => KeyEvidence(state.GetOrigins(property), state),
+            IPropertyReferenceOperation property when IsValueProperty(property.Property)
+                => Evaluate(property.Instance, state),
+            IArrayCreationOperation array => ArrayCreation(array, state),
+            ICollectionExpressionOperation collection => Collection(collection.Elements, state, collection.Type),
+            ISpreadOperation spread => Evaluate(spread.Operand, state),
+            { ConstantValue: { HasValue: true, Value: null } } => QueryEvidence.Both,
+            _ => QueryEvidence.None
+        };
+    }
+
+    private bool IsAnalyzedCall(IInvocationOperation call) =>
+        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke || SourceHelper(call.TargetMethod) is not null;
+
+    internal IMethodSymbol? SourceHelper(IMethodSymbol method)
+    {
+        if (method is not { MethodKind: MethodKind.Ordinary, IsAbstract: false, IsExtern: false }
+            || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
+        {
+            return null;
+        }
+
+        var definition = (method.PartialImplementationPart ?? method).OriginalDefinition;
+        if (!definition.DeclaringSyntaxReferences.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
+                && module.Options.IsAuthorSource(reference.SyntaxTree))
+            || (method.Name == "ProjectTo" && MatchesMapper(method.ContainingType, method))
+            || (method.Name == "ApplySorting" && MatchesSorter(method.ContainingType, method)))
+        {
+            return null;
+        }
+
+        return definition;
+    }
+
+    internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
+    {
+        foreach (var reference in method.DeclaringSyntaxReferences)
+        {
+            if (module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
+                && reference.GetSyntax(cancellationToken) is MethodDeclarationSyntax declaration
+                && module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, cancellationToken) is IMethodBodyOperation body)
+            {
+                return ControlFlowGraph.Create(body, cancellationToken);
+            }
+        }
+
+        return null;
+    }
+
+    private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)
+    {
+        if (array.Initializer is { } initializer)
+        {
+            return Collection(initializer.ElementValues, state);
+        }
+
+        return array.DimensionSizes.Any(size => size.ConstantValue is { HasValue: true, Value: 0 })
+            ? QueryEvidence.Both : QueryEvidence.None;
+    }
+
+    private QueryEvidence Collection(IEnumerable<IOperation> elements, QueryState state, ITypeSymbol? targetType = null)
+    {
+        var values = elements.ToArray();
+        if (values.Length == 0)
+        {
+            return QueryEvidence.Both;
+        }
+
+        if (values.Length == 1 && values[0] is ISpreadOperation spread)
+        {
+            var evidence = Evaluate(spread.Operand, state);
+            return targetType is INamedTypeSymbol target && (IsSet(target) || target.AllInterfaces.Any(IsSet))
+                ? evidence & QueryEvidence.Mapped : evidence;
+        }
+
+        return values.All(value => Evaluate(value, state).HasFlag(QueryEvidence.Mapped))
+            ? QueryEvidence.Mapped : QueryEvidence.None;
+    }
+
+    private QueryEvidence Creation(IObjectCreationOperation creation, QueryState state)
+    {
+        if (IsNullable(creation.Type))
+        {
+            return creation.Arguments.Length == 0 ? QueryEvidence.Both : Evaluate(creation.Arguments[0], state);
+        }
+
+        if (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation))
+        {
+            return Evaluate(creation.Arguments.FirstOrDefault(), state);
+        }
+
+        if (BackingCollection(creation) is { } source)
+        {
+            return Evaluate(source, state);
+        }
+
+        var list = IsList(creation.Type);
+        var queue = IsQueue(creation.Type);
+        if ((!list && !queue && !IsStack(creation.Type) && !IsSet(creation.Type) && !IsDictionary(creation.Type))
+            || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
+        {
+            return QueryEvidence.None;
+        }
+
+        var collection = CollectionConstructorSource(creation);
+        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list || queue ? QueryEvidence.Both : QueryEvidence.Mapped);
+    }
+
+    internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)
+    {
+        var dictionary = IsDictionary(creation.Type);
+        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsQueue(creation.Type) || IsStack(creation.Type);
+        return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
+            && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                || (dictionary && IsDictionary(parameter.Type)))) : null;
+    }
+
+    private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
+
+    private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
+
+    private bool IsStack(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Stack`1"));
+
+    private bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.ISet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlySet`1"));
+
+    internal bool IsDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IDictionary`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2"));
+
+    private bool IsLookup(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.ILookup`2"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Lookup`2"));
+
+    internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
+
+    internal void StoreMethodGroupValue(InvocationTarget call, QueryState state) =>
+        state.Assign(call.Operation, Invocation(call, state), InvocationOrigins(call, state));
+
+    internal IOperation? ReducedMethodReceiver(IMethodReferenceOperation reference, CancellationToken cancellationToken)
+    {
+        if (!reference.Method.IsExtensionMethod || reference.Syntax is not MemberAccessExpressionSyntax member)
+        {
+            return null;
+        }
+
+        var semantic = module.Compilation.GetSemanticModel(member.SyntaxTree);
+        return semantic.GetSymbolInfo(member, cancellationToken).Symbol is IMethodSymbol { ReducedFrom: not null }
+            ? semantic.GetOperation(member.Expression, cancellationToken) : null;
+    }
+
+    private ImmutableHashSet<IOperation> InvocationOrigins(InvocationTarget call, QueryState state)
+    {
+        var method = call.Method;
+        if (IsRepeat(method))
+        {
+            var origins = RepeatCount(call) is not <= 0 && call.Argument("element") is { } element ? ElementCollectionOrigins(element, state) : [];
+            return origins.Add(call.Operation);
+        }
+
+        if (IsDeferredGrouping(method) || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
+        {
+            return ImmutableHashSet.Create<IOperation>(call.Operation);
+        }
+
+        var dictionaryRead = IsDictionaryRead(method);
+        if (dictionaryRead || (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation))
+        {
+            var origin = call.Receiver is IMethodReferenceOperation reference ? (IOperation)reference : call.Operation;
+            var origins = ImmutableHashSet.Create(origin);
+            return dictionaryRead && call.Argument("defaultValue") is { } fallback ? origins.Union(Origins(fallback, state)) : origins;
+        }
+
+        if (method.IsGenericMethod && RunsCallbackAsTask(method))
+        {
+            return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
+        }
+
+        if (IsSupportedAggregate(method))
+        {
+            var result = state.GetOrigins(call.Operation);
+            return IsTaskExpression(call.Operation) ? result.Add(call.Operation) : result;
+        }
+
+        if (call.Source is { } source)
+        {
+            if (IsLinq(method.ContainingType) && method.Name is "DefaultIfEmpty" or "FirstOrDefault" or "LastOrDefault" or "SingleOrDefault"
+                && call.Argument("defaultValue") is { } defaultValue
+                && (call.Argument("predicate") is not null || KnownElementCount(source) is not > 0))
+            {
+                return method.Name == "DefaultIfEmpty" ? InputOrigins(source, state).Union(ElementCollectionOrigins(defaultValue, state))
+                    : Origins(defaultValue, state).Add(call.Operation);
+            }
+
+            if (AdditionalInput(call) is { } other)
+            {
+                var otherOrigins = method.Name is "Append" or "Prepend" ? ElementCollectionOrigins(other, state) : InputOrigins(other, state);
+                var inputs = InputOrigins(source, state).Union(otherOrigins);
+                return IsDeferredCallbackApi(method) ? inputs.Add(call.Operation) : inputs;
+            }
+
+            if ((method.Name == "FromResult" && IsAwaitable(method.ContainingType)) || HasDeferredSecondarySources(method)
+                || IsDeferredCallbackApi(method) || (Selector(call) is not null && !IsCollectionConversion(method)))
+            {
+                return InputOrigins(source, state).Add(call.Operation);
+            }
+
+            if (IsDeferredLinqSequence(method))
+            {
+                return InputOrigins(source, state);
+            }
+        }
+
+        if (AliasedSource(call) is { } alias)
+        {
+            var origins = InputOrigins(alias, state);
+            return MaySuppressTaskExceptions(call) ? origins.Add(call.Operation) : origins;
+        }
+
+        return ImmutableHashSet.Create<IOperation>(call.Operation);
+    }
+
+    internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
+        input is IMethodReferenceOperation reference ? state.GetOrigins(reference) : Origins(input, state);
+
+    internal QueryEvidence InputEvidence(IOperation? input, QueryState state)
+    {
+        if (input is null)
+        {
+            return QueryEvidence.None;
+        }
+
+        var evidence = input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
+        return DeferredElementEvidence(evidence, InputOrigins(input, state), state);
+    }
+
+    internal QueryEvidence DeferredElementEvidence(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryState state) =>
+        !origins.IsEmpty && origins.All(origin => origin is IInvocationOperation call
+            && (IsDeferredGrouping(call.TargetMethod) || IsDeferredProjection(call.TargetMethod)))
+            ? (evidence & QueryEvidence.Sorted) | origins.Aggregate(QueryEvidence.Mapped, (mapped, origin) => mapped & state.Get(origin))
+            : evidence;
+
+    internal IOperation? ReferencedCollection(InvocationTarget call)
+    {
+        var method = call.Method;
+        return method.ReturnsByRef && method.Name is "GetArrayDataReference" or "GetReference"
+            && IsMemoryMarshal(method)
+            ? call.Source : null;
+    }
+
+    private QueryEvidence Invocation(InvocationTarget call, QueryState state)
+    {
+        var method = call.Method;
+        var type = method.ContainingType;
+        var name = method.Name;
+        if (IsRepeat(method))
+        {
+            return RepeatCount(call) is <= 0 ? QueryEvidence.Both : Evaluate(call.Argument("element"), state) & QueryEvidence.Mapped;
+        }
+
+        if (PaginationSource(call) is { } pageQuery)
+        {
+            var effective = call.UsesBaseReceiver ? basePagination : pagination;
+            return Evaluate(pageQuery, state) & effective;
+        }
+
+        if (IsRepositoryHelper(method))
+        {
+            if (name == "GetByIdAsync" && HasUnmappedDefault(method.TypeArguments[0]))
+            {
+                return QueryEvidence.None;
+            }
+
+            var result = MatchesMapper(method.TypeArguments[1]) ? QueryEvidence.Mapped : QueryEvidence.None;
+            if (name == "GetPagedResultAsync" && MatchesSorter(method.TypeArguments[2]))
+            {
+                result |= QueryEvidence.Sorted;
+            }
+
+            return name == "GetPagedResultAsync" ? result & pagination : result;
+        }
+
+        if (name == "ProjectTo" && MatchesMapper(type, method))
+        {
+            return QueryEvidence.Mapped;
+        }
+
+        if (name == "ApplySorting" && MatchesSorter(type, method))
+        {
+            return QueryEvidence.Sorted | InputEvidence(call.Source, state);
+        }
+
+        if (AdditionalInput(call) is { } other)
+        {
+            return InputEvidence(call.Source, state) & Evaluate(other, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsSetFilter(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsQueueStackElementOperator(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsDictionaryRead(method))
+        {
+            var fallback = call.Argument("defaultValue");
+            var fallbackEvidence = fallback is not null ? Evaluate(fallback, state)
+                : HasUnmappedDefault(method.ReturnType) ? QueryEvidence.None : QueryEvidence.Mapped;
+            return InputEvidence(call.Source, state) & fallbackEvidence & QueryEvidence.Mapped;
+        }
+
+        if (ReferencedCollection(call) is { } referenced)
+        {
+            return InputEvidence(referenced, state) & QueryEvidence.Mapped;
+        }
+
+        if (Selector(call) is not null || IsDeferredProjection(method) || IsKeyedMaterialization(method) || IsDeferredGrouping(method))
+        {
+            return state.Get(call.Operation);
+        }
+
+        if (method.IsGenericMethod && IsWhenAll(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if ((method.IsGenericMethod && RunsCallbackAsTask(method)) || IsSupportedAggregate(method))
+        {
+            return state.Get(call.Operation);
+        }
+
+        if (IsPassThrough(method) || IsIterationMember(method))
+        {
+            var source = InputEvidence(call.Source, state);
+            var searchesForElement = name is "Find" or "FindLast" && IsCollectionSearch(method);
+            if (searchesForElement || IsArrayElementRead(method) || IsElementOperator(method)
+                || s_primaryOrdering.Contains(name) || IsDeduplication(name) || name is "ToHashSet" or "ToHashSetAsync")
+            {
+                source &= QueryEvidence.Mapped;
+            }
+
+            var fallback = call.Argument("defaultValue");
+            var implicitDefault = searchesForElement ? method.ReturnType
+                : method.TypeArguments.Length == 1 && (name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
+                    ? method.TypeArguments[0] : null;
+            if (fallback is null && HasUnmappedDefault(implicitDefault))
+            {
+                return source & QueryEvidence.Sorted;
+            }
+
+            return fallback is null ? source : source & Evaluate(fallback, state);
+        }
+
+        if (ReadQueries.IsPage(type, module) && name == "Create")
+        {
+            return Evaluate(call.Argument("items"), state);
+        }
+
+        if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.Result)))
+        {
+            return name switch
+            {
+                "Success" => InputEvidence(call.Source, state),
+                "Failure" => QueryEvidence.Both,
+                _ => QueryEvidence.None
+            };
+        }
+
+        if (name == "Empty" && (ReadQueries.IsPage(type, module)
+            || type.SpecialType == SpecialType.System_Array
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))))
+        {
+            return QueryEvidence.Both;
+        }
+
+        return QueryEvidence.None;
+    }
+
+    private IOperation? AliasedSource(InvocationTarget call)
+    {
+        if (PaginationSource(call) is { } pageQuery)
+        {
+            return pageQuery;
+        }
+
+        var method = call.Method;
+        var owner = method.ContainingType;
+        if (ReadQueries.IsPage(owner, module) && method.Name == "Create")
+        {
+            return call.Argument("items");
+        }
+
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
+            || IsAwaiterAccess(method) || IsReinterpretedStorage(method)
+            || IsIterationMember(method)
+            || (IsCollectionElementOperator(method) && ReturnsGrouping(method.ReturnType))
+            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
+                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "WaitAsync"))
+            || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
+            || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
+            || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
+            ? call.Source : null;
+    }
+
+    private bool IsValueTask(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    private bool ReturnsGrouping(ITypeSymbol type) => IsGrouping(type is INamedTypeSymbol { TypeArguments.Length: 1 } awaited && IsAwaitable(awaited)
+        ? awaited.TypeArguments[0] : type);
+
+    private bool IsGrouping(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IGrouping`2"));
+
+    private bool IsTaskValueTaskWrapper(IObjectCreationOperation creation) =>
+        PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Threading.Tasks.ValueTask"))
+        && creation.Arguments.Length == 1 && creation.Arguments[0].Parameter?.Type is { } parameter
+        && PersistenceSymbols.IsDefinition(parameter, module.Type("System.Threading.Tasks.Task"));
+
+    private static bool IsNullable(ITypeSymbol? type) => type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
+
+    private static bool HasUnmappedDefault(ITypeSymbol? type) => type is { IsValueType: true } && !IsNullable(type);
+
+    private bool IsPassThrough(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        var name = method.Name;
+        if (IsAwaiterAccess(method))
+        {
+            return true;
+        }
+
+        if (IsAwaitable(type))
+        {
+            return name is "FromResult" or "ConfigureAwait" or "AsTask" or "WaitAsync";
+        }
+
+        if (IsLinq(type))
+        {
+            return s_sequenceOperators.Contains(name) || IsElementOperator(method) || IsLinqOrdering(name) || IsDeduplication(name);
+        }
+
+        return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
+            || IsCollectionSearch(method) || IsArrayElementRead(method) || IsCollectionCopy(method)
+            || ((s_sequenceOperators.Contains(name) || IsElementOperator(method))
+                && PersistenceSymbols.IsDefinition(type, module.Type(EfQueryableExtensions)));
+    }
+
+    private bool IsCollectionSearch(IMethodSymbol method) => method.Name is "Find" or "FindLast" or "FindAll"
+        && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
+
+    private bool IsCollectionElementOperator(IMethodSymbol method) =>
+        (IsElementOperator(method) && IsLinq(method.ContainingType))
+        || (method.Name is "Find" or "FindLast" && IsCollectionSearch(method)) || IsArrayElementRead(method)
+        || IsQueueStackElementOperator(method) || IsDictionaryRead(method);
+
+    private bool IsQueueStackElementOperator(IMethodSymbol method) => method.Parameters.Length == 0 && method.Name switch
+    {
+        "Peek" => IsQueue(method.ContainingType) || IsStack(method.ContainingType),
+        "Dequeue" => IsQueue(method.ContainingType),
+        "Pop" => IsStack(method.ContainingType),
+        _ => false
+    };
+
+    internal bool CanRepresentElement(ITypeSymbol? type)
+    {
+        var element = sortModel ?? model;
+        return PersistenceSymbols.Equal(type, element)
+            || (type?.IsReferenceType == true && element.IsReferenceType
+                && module.Compilation.ClassifyCommonConversion(element, type).IsReference);
+    }
+
+    internal bool HasReferenceElements => (sortModel ?? model).IsReferenceType;
+
+    internal bool IsArraySlice(IArrayElementReferenceOperation element) => element.Indices.Length == 1
+        && PersistenceSymbols.IsDefinition(element.Indices[0].Type, module.Type("System.Range"));
+
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IOperation element, QueryState state, bool requiresMember = false) =>
+        ElementCollectionOrigins(Origins(element, state), state, requiresMember);
+
+    internal ImmutableHashSet<IOperation> ElementCollectionOrigins(IEnumerable<IOperation> origins, QueryState state, bool requiresMember = false)
+    {
+        var pending = new Queue<(IOperation Origin, bool RequiresMember)>(origins.Select(origin => (origin, requiresMember)));
+        var visited = new HashSet<(IOperation Origin, bool RequiresMember)>();
+        var collections = ImmutableHashSet.CreateBuilder<IOperation>();
+        while (pending.Count > 0)
+        {
+            var entry = pending.Dequeue();
+            if (!visited.Add(entry))
+            {
+                continue;
+            }
+
+            var origin = entry.Origin;
+            if (origin is IPropertyReferenceOperation key && IsKeyProjection(key.Property))
+            {
+                if (!entry.RequiresMember)
+                {
+                    collections.UnionWith(KeyOrigins(state.GetOrigins(key), state));
+                }
+
+                continue;
+            }
+
+            var owner = origin switch
+            {
+                IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
+                IPropertyReferenceOperation { Type.IsReferenceType: true, Property.IsIndexer: false } property => property.Instance,
+                _ => null
+            };
+            if (owner is not null)
+            {
+                foreach (var parent in Origins(owner, state))
+                {
+                    pending.Enqueue((parent, false));
+                }
+
+                continue;
+            }
+
+            if (entry.RequiresMember)
+            {
+                continue;
+            }
+
+            var collection = origin switch
+            {
+                IArrayElementReferenceOperation array => array.ArrayReference,
+                IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
+                IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
+                    => indexer.Instance,
+                IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod)
+                    => new InvocationTarget(call).Source,
+                IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
+                IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
+                IOperation source when IsCollectionType(source.Type) => source,
+                _ => null
+            };
+            if (collection is null)
+            {
+                continue;
+            }
+
+            var sources = CollectionElementSources(InputOrigins(collection, state), state);
+            collections.UnionWith(origin is IInvocationOperation invocation && IsQueryable(invocation.TargetMethod.ContainingType)
+                ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources);
+        }
+
+        return collections.ToImmutable();
+    }
+
+    internal IEnumerable<IOperation> CollectionElementSources(IEnumerable<IOperation> origins, QueryState state) =>
+        origins.SelectMany(origin => origin is IPropertyReferenceOperation property && IsKeyProjection(property.Property)
+            ? KeyOrigins(state.GetOrigins(property), state) : [origin]);
+
+    internal bool IsKeyProjection(IPropertySymbol property)
+    {
+        var owner = property.ContainingType;
+        return (property.Name == "Keys" && IsDictionary(owner)) || (property.Name == "Key"
+            && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.KeyValuePair`2"))
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.IGrouping`2"))));
+    }
+
+    internal void CaptureKeyProjection(IPropertyReferenceOperation property, IOperation owner, QueryState state)
+    {
+        var origins = InputOrigins(owner, state);
+        if (property.Property.Name == "Key")
+        {
+            origins = origins.SelectMany(origin => origin is IInvocationOperation call && IsCollectionElementOperator(call.TargetMethod)
+                && new InvocationTarget(call).Source is { } collection ? InputOrigins(collection, state) : [origin]).ToImmutableHashSet();
+        }
+
+        state.Assign(property, QueryEvidence.None, origins);
+    }
+
+    internal QueryEvidence KeyEvidence(IEnumerable<IOperation> collections, QueryState state) =>
+        collections.Select(collection => state.Get(new KeyedCollectionKeys(collection))).DefaultIfEmpty(QueryEvidence.None)
+            .Aggregate((left, right) => left & right) & QueryEvidence.Mapped;
+
+    internal IEnumerable<IOperation> KeyOrigins(IEnumerable<IOperation> collections, QueryState state) =>
+        collections.SelectMany(collection => state.GetOrigins(new KeyedCollectionKeys(collection)));
+
+    internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
+        || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
+
+    private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
+        || (method.Name == "FindAll" && IsCollectionSearch(method))
+        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)
+            || IsQueue(method.ContainingType) || IsStack(method.ContainingType)))
+        || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
+        || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
+            module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));
+
+    internal bool IsListSlice(IMethodSymbol method) => method.Name is "GetRange" or "Slice" && IsList(method.ContainingType);
+
+    internal IOperation? CopiedCollectionSource(InvocationTarget call)
+    {
+        var method = call.Method;
+        var owner = method.ContainingType;
+        var materializes = method.Name is "ToArray" or "ToArrayAsync" or "ToList" or "ToListAsync" or "ToHashSet" or "ToHashSetAsync"
+            && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)));
+        return materializes || IsCollectionCopy(method) || (IsKeyedMaterialization(method) && call.Argument("elementSelector") is null)
+            ? call.Source : null;
+    }
+
+    internal (IArgumentOperation? Element, IArgumentOperation? Sequence) WrittenElements(InvocationTarget call)
+    {
+        var method = call.Method;
+        var owner = method.ContainingType;
+        return method.Name switch
+        {
+            "Add" or "TryAdd" when method.Parameters.Length == 2 && IsDictionary(owner) => (call.Argument(1), null),
+            "Enqueue" or "Push" when IsQueueStackInsertion(method) => (call.Argument(0), null),
+            "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
+            "Insert" when IsList(owner) || IsNonGenericList(owner)
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1")) => (call.Argument(1), null),
+            "AddRange" or "InsertRange" when IsList(owner) => (null, call.Argument("collection")),
+            "UnionWith" or "SymmetricExceptWith" when IsSet(owner) => (null, call.Argument("other")),
+            "SetValue" when owner.SpecialType == SpecialType.System_Array => (call.Argument("value"), null),
+            "Fill" when IsWritableSpan(owner) => (call.Argument("value"), null),
+            _ => default
+        };
+    }
+
+    internal bool IsQueueStackInsertion(IMethodSymbol method) => method.Parameters.Length == 1 && method.Name switch
+    {
+        "Enqueue" => IsQueue(method.ContainingType),
+        "Push" => IsStack(method.ContainingType),
+        _ => false
+    };
+
+    internal IArgumentOperation? WrittenDictionaryKey(InvocationTarget call) =>
+        call.Method is { Name: "Add" or "TryAdd", Parameters.Length: 2 } && IsDictionary(call.Method.ContainingType) ? call.Argument(0) : null;
+
+    internal bool IsMaterializedCollection(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { TypeArguments.Length: 1 } named && IsAwaitable(named))
+        {
+            type = named.TypeArguments[0];
+        }
+
+        return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
+            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsQueue(type) || IsStack(type)
+            || IsReadOnlyCollection(type) || IsStorageViewType(type);
+    }
+
+    private static bool IsArrayElementRead(IMethodSymbol method) =>
+        method is { Name: "GetValue", ContainingType.SpecialType: SpecialType.System_Array };
+
+    private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
+
+    private bool IsAwaitable(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.Task`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    internal IEnumerable<IOperation> AwaitableOrigins(IOperation operation, QueryState state) =>
+        InputOrigins(operation, state).Where(IsTaskExpression);
+
+    internal bool IsTaskExpression(IOperation? operation) => operation?.Type is INamedTypeSymbol type && IsAwaitable(type);
+
+    internal bool IsWhenAll(IMethodSymbol method) => method is { Name: "WhenAll", IsStatic: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+
+    internal bool IsWaitAll(IMethodSymbol method) => method is { Name: "WaitAll", IsStatic: true, ReturnsVoid: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"));
+
+    internal bool IsTaskContinuation(IMethodSymbol method) => method is { Name: "ContinueWith", IsStatic: false }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task`1")));
+
+    internal bool RunsCallbackAsTask(IMethodSymbol method) =>
+        (method is { Name: "Run", IsStatic: true }
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))) || IsTaskContinuation(method);
+
+    internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
+    {
+        IArgumentOperation argument => TaskComponents(argument.Value),
+        IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
+            => TaskComponents(conversion.Operand),
+        IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues.SelectMany(TaskComponents),
+        ICollectionExpressionOperation collection => collection.Elements.SelectMany(TaskComponents),
+        ISpreadOperation spread => TaskComponents(spread.Operand),
+        { } when IsTaskExpression(operation) => [operation],
+        _ => []
+    };
+
+    internal bool IsTaskResult(IPropertySymbol property)
+    {
+        var owner = property.ContainingType;
+        return property.Name == "Result" && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task`1"))
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.ValueTask`1")));
+    }
+
+    internal IOperation? TaskCompletionSource(InvocationTarget call)
+    {
+        var method = call.Method;
+        return ((method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType))
+            || (method is { Name: "Wait", ReturnsVoid: true }
+                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))))
+            ? call.Receiver : null;
+    }
+
+    private bool IsAwaiterAccess(IMethodSymbol method) =>
+        (method.Name == "GetAwaiter" && (IsAwaitable(method.ContainingType) || IsConfiguredAwaitable(method.ContainingType)))
+        || (method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType));
+
+    private bool IsTaskAwaiter(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ValueTaskAwaiter"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ValueTaskAwaiter`1"))
+        || (type.Name is "ConfiguredTaskAwaiter" or "ConfiguredValueTaskAwaiter" && IsConfiguredAwaitable(type.ContainingType));
+
+    private bool IsConfiguredAwaitable(INamedTypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredTaskAwaitable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1"));
+
+    internal bool IsAwaited(IInvocationOperation call)
+    {
+        IOperation current = call;
+        while (current.Parent is { } parent)
+        {
+            switch (parent)
+            {
+                case IAwaitOperation:
+                    return true;
+                case IConversionOperation { OperatorMethod: null }:
+                    current = parent;
+                    break;
+                case IInvocationOperation wrapper when wrapper.Instance == current && IsAwaitable(wrapper.TargetMethod.ContainingType)
+                    && wrapper.TargetMethod.Name is "ConfigureAwait" or "AsTask":
+                    if (MaySuppressTaskExceptions(new InvocationTarget(wrapper)))
+                    {
+                        return false;
+                    }
+
+                    current = parent;
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return false;
+    }
+
+    internal bool MaySuppressTaskExceptions(IOperation operation, QueryState state) => Origins(operation, state)
+        .OfType<IInvocationOperation>().Any(call => MaySuppressTaskExceptions(new InvocationTarget(call)));
+
+    private bool MaySuppressTaskExceptions(InvocationTarget call)
+    {
+        if (call.Method.Name != "ConfigureAwait" || !PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Threading.Tasks.Task")))
+        {
+            return false;
+        }
+
+        var options = module.Type("System.Threading.Tasks.ConfigureAwaitOptions");
+        return call.Argument("options") is { Parameter.Type: { } type } argument && PersistenceSymbols.IsDefinition(type, options)
+            && (argument.Value.ConstantValue is not { HasValue: true, Value: int flags }
+                || options?.GetMembers("SuppressThrowing").FirstOrDefault() is IFieldSymbol { ConstantValue: int mask } && (flags & mask) != 0);
+    }
+
+    private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
+        || IsQueryable(type) || IsAsyncLinq(type);
+
+    private bool IsQueryable(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"));
+
+    private bool IsAsyncLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
+
+    private bool IsRepeat(IMethodSymbol method) => method is { Name: "Repeat", IsStatic: true, Parameters.Length: 2 }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+
+    private static int? RepeatCount(InvocationTarget call) => call.Argument("count")?.Value.ConstantValue is { HasValue: true, Value: int count }
+        ? count : null;
+
+    private bool IsEfAsyncAction(IMethodSymbol method) => method.Name == "ForEachAsync"
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
+
+    internal bool IsAsyncSequenceTerminal(IMethodSymbol method) =>
+        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method) || IsKeyedMaterialization(method))
+        && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
+
+    internal IArgumentOperation? Selector(InvocationTarget call) => call.Method.Name switch
+    {
+        "Select" when IsLinq(call.Method.ContainingType) => call.Argument("selector"),
+        "ConvertAll" when IsCollectionConversion(call.Method) => call.Argument("converter"),
+        _ => null
+    };
+
+    internal bool IsCollectionConversion(IMethodSymbol method) => method.Name == "ConvertAll"
+        && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
+
+    internal bool IsKeyedMaterialization(IMethodSymbol method) => method.Name switch
+    {
+        "ToDictionary" or "ToLookup" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")),
+        "ToDictionaryAsync" => IsAsyncLinq(method.ContainingType)
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions)),
+        "ToLookupAsync" => IsAsyncLinq(method.ContainingType),
+        _ => false
+    };
+
+    internal bool IsDeferredGrouping(IMethodSymbol method) => method.Name == "GroupBy"
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+
+    internal bool IsDeferredProjection(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && (method.Name is "Select" or "SelectMany" || (method.Name is "Zip" or "Join" or "GroupJoin"
+            && method.Parameters.Any(parameter => parameter.Name == "resultSelector")));
+
+    internal bool IsFlatteningProjection(IMethodSymbol method) => method.Name == "SelectMany" && IsLinq(method.ContainingType);
+
+    private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
+
+    private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
+
+    private static bool IsElementOperator(IMethodSymbol method) => s_elementOperators.Contains(method.Name)
+        || (method.Name is "Min" or "MinAsync" or "Max" or "MaxAsync"
+            && method.Parameters.All(parameter => parameter.Name != "selector" && parameter.Type.TypeKind != TypeKind.Delegate));
+
+    private bool IsEfQueryOption(IMethodSymbol method)
+    {
+        return (s_efQueryOptions.Contains(method.Name)
+                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions)))
+            || (method.Name is "AsSplitQuery" or "AsSingleQuery"
+                && PersistenceSymbols.IsDefinition(method.ContainingType,
+                    module.Type("Microsoft.EntityFrameworkCore.RelationalQueryableExtensions")));
+    }
+
+    internal IEnumerable<IOperation> EnumerationSources(InvocationTarget call)
+    {
+        var owner = call.Method.ContainingType;
+        var name = call.Method.Name;
+        if (name is "SequenceEqual" or "SequenceEqualAsync" && IsLinq(owner))
+        {
+            if (call.Source is { } first)
+            {
+                yield return first;
+            }
+
+            if (call.SecondInput is { } second)
+            {
+                yield return second;
+            }
+
+            yield break;
+        }
+
+        var source = name switch
+        {
+            "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
+            "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
+            "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
+                && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                => call.Argument(0),
+            _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
+            _ when IsAsyncSequenceTerminal(call.Method) => call.Source,
+            _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+                && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
+            _ => null
+        };
+
+        if (source is not null)
+        {
+            yield return source;
+        }
+    }
+
+    internal int? EagerCallbackCount(InvocationTarget call)
+    {
+        if (call.Method.Name is not ("ForEach" or "RemoveWhere" or "ConvertAll") && !IsAggregate(call.Method))
+        {
+            return null;
+        }
+
+        var count = KnownElementCount(call.Source);
+        return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
+            ? Math.Max(0, length - 1) : count;
+    }
+
+    private int? KnownElementCount(IOperation? source)
+    {
+        if (source is IArgumentOperation argument)
+        {
+            source = argument.Value;
+        }
+
+        while (source is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            source = conversion.Operand;
+        }
+
+        return source switch
+        {
+            IArrayCreationOperation { DimensionSizes.Length: 1 } array
+                when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
+            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType: { } owner } }
+                when owner.SpecialType == SpecialType.System_Array
+                    || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
+            IInvocationOperation repeat when IsRepeat(repeat.TargetMethod) => RepeatCount(new InvocationTarget(repeat)),
+            IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
+                when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
+                => list.Initializer?.Expressions.Count ?? 0,
+            IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list } capture
+                when (IsList(capture.Type) || IsSet(capture.Type)) && list.ArgumentList is null or { Arguments.Count: 0 }
+                => list.Initializer?.Expressions.Count ?? 0,
+            _ => null
+        };
+    }
+
+    private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
+
+    internal bool IsSupportedAggregate(IMethodSymbol method) => IsAggregate(method)
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+
+    internal void StoreAggregateSeed(InvocationTarget call, QueryState state)
+    {
+        if (call.Argument("seed") is { } seed)
+        {
+            state.Assign(call.Operation, Evaluate(seed, state), Origins(seed, state));
+        }
+        else if (call.Source is { } source)
+        {
+            state.Assign(call.Operation, InputEvidence(source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(source));
+        }
+    }
+
+    internal bool IsEagerCallbackApi(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        var name = method.Name;
+        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")) || IsQueryable(type))
+        {
+            return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
+        }
+
+        return IsCollectionCallbackApi(method);
+    }
+
+    private bool IsCollectionCallbackApi(IMethodSymbol method) =>
+        (s_collectionCallbackOperators.Contains(method.Name)
+            && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
+        || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
+        || (method.Name == "Sort" && IsMemoryExtension(method));
+
+    internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
+    {
+        if (call.Parameter(argument)?.OriginalDefinition is not { } callbackParameter
+            || CallbackSignature(callbackParameter.Type) is not { } signature)
+        {
+            return [];
+        }
+
+        if (IsTaskContinuation(call.Method))
+        {
+            return [.. signature.Parameters.Select(parameter =>
+            {
+                var input = parameter.Ordinal == 0 ? call.Receiver : call.Argument("state");
+                return input is null ? new CallbackArgument(QueryEvidence.None, [])
+                    : new CallbackArgument(InputEvidence(input, state), InputOrigins(input, state));
+            })];
+        }
+
+        if (callbackParameter.Name == "resultSelector" && IsSupportedAggregate(call.Method))
+        {
+            return [new CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation))];
+        }
+
+        if (callbackParameter.Name == "resultSelector" && (IsFlatteningProjection(call.Method) || IsDeferredGrouping(call.Method)))
+        {
+            var selection = (call.Operation, argument);
+            var inner = new CallbackArgument(state.Get(selection) & QueryEvidence.Mapped, state.GetOrigins(selection));
+            if (IsDeferredGrouping(call.Method))
+            {
+                var keys = new KeyedCollectionKeys(call.Operation);
+                return [new CallbackArgument(state.Get(keys) & QueryEvidence.Mapped, state.GetOrigins(keys)), inner];
+            }
+
+            var outer = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
+                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
+            return [outer, inner];
+        }
+
+        if (IsCollectionCallbackApi(call.Method) || IsEfAsyncAction(call.Method))
+        {
+            var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
+                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
+            return [.. signature.Parameters.Select(_ => element)];
+        }
+
+        var method = call.Method.OriginalDefinition;
+        if (!IsLinq(method.ContainingType) && !IsKeyedMaterialization(method))
+        {
+            return [];
+        }
+
+        var inputs = method.Parameters.Where(parameter => IsLinqSequence(parameter.Type))
+            .Select(parameter => (Type: (INamedTypeSymbol)parameter.Type, Source: parameter.Ordinal == 0 ? call.Source : call.Argument(parameter.Name)))
+            .ToArray();
+        return [.. signature.Parameters.Select(Bind)];
+
+        CallbackArgument Bind(IParameterSymbol parameter)
+        {
+            var isAccumulator = parameter.Ordinal == 0 && IsAggregate(method) && callbackParameter.Name == "func";
+            if (isAccumulator && call.Argument("seed") is { } seed)
+            {
+                return new CallbackArgument(QueryEvidence.None, Origins(seed, state), Evaluate(seed, state));
+            }
+
+            var matches = inputs.Where(input => input.Source is not null && (PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
+                || PersistenceSymbols.Equal(input.Type, parameter.Type))).ToArray();
+            var evidence = matches.Select(input => InputEvidence(input.Source, state) & QueryEvidence.Mapped)
+                .DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right);
+            var origins = matches.SelectMany(input => PersistenceSymbols.Equal(input.Type, parameter.Type)
+                ? InputOrigins(input.Source!, state) : ImmutableHashSet.Create(input.Source!)).ToImmutableHashSet();
+            return isAccumulator ? new CallbackArgument(QueryEvidence.None, origins, evidence) : new CallbackArgument(evidence, origins);
+        }
+    }
+
+    internal bool IsCallbackParameter(IParameterSymbol? parameter) => CallbackSignature(parameter?.Type) is not null;
+
+    private IMethodSymbol? CallbackSignature(ITypeSymbol? type)
+    {
+        if (type is INamedTypeSymbol { TypeArguments.Length: 1 } expression
+            && PersistenceSymbols.IsDefinition(expression, module.Type("System.Linq.Expressions.Expression`1")))
+        {
+            type = expression.TypeArguments[0];
+        }
+
+        return (type as INamedTypeSymbol)?.DelegateInvokeMethod;
+    }
+
+    internal bool IsDeferredCallbackApi(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method) && method.Parameters.Any(IsCallbackParameter)));
+
+    internal bool ExecutesCallbacksLocally(InvocationTarget call, QueryState state)
+    {
+        if (!IsQueryable(call.Method.ContainingType))
+        {
+            return true;
+        }
+
+        if (call.Source is not { } source)
+        {
+            return false;
+        }
+
+        var pending = new Queue<IOperation>(InputOrigins(source, state));
+        var visited = new HashSet<IOperation>();
+        var materialized = false;
+        while (pending.Count > 0)
+        {
+            var origin = pending.Dequeue();
+            if (!visited.Add(origin))
+            {
+                continue;
+            }
+
+            if (IsMaterializedCollection(origin.Type) || (origin is IInvocationOperation repeat && IsRepeat(repeat.TargetMethod)))
+            {
+                materialized = true;
+                continue;
+            }
+
+            if (origin is not IInvocationOperation invocation || !IsDeferredCallbackApi(invocation.TargetMethod))
+            {
+                return false;
+            }
+
+            if (IsDeferredProjection(invocation.TargetMethod) && new InvocationTarget(invocation).Source is { } projected)
+            {
+                foreach (var input in InputOrigins(projected, state))
+                {
+                    pending.Enqueue(input);
+                }
+            }
+        }
+
+        return materialized;
+    }
+
+    internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
+        IsFlatteningProjection(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
+
+    private bool IsDictionaryExtension(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.CollectionExtensions"));
+
+    private bool IsDictionaryRead(IMethodSymbol method) => method.Name == "GetValueOrDefault" && IsDictionaryExtension(method);
+
+    private bool IsCollectionLookup(IMethodSymbol method)
+    {
+        var dictionaryExtension = IsDictionaryExtension(method);
+        if ((method.IsStatic && !dictionaryExtension) || method.Parameters.LastOrDefault() is not { RefKind: RefKind.Out } result
+            || HasUnmappedDefault(result.Type))
+        {
+            return false;
+        }
+
+        var owner = method.ContainingType;
+        return method.Name switch
+        {
+            "TryGetValue" => method.Parameters.Length == 2 && (IsSet(owner) || IsDictionary(owner)),
+            "Remove" => dictionaryExtension || (method.Parameters.Length == 2 && IsDictionary(owner)),
+            "TryPeek" => method.Parameters.Length == 1 && (IsQueue(owner) || IsStack(owner)),
+            "TryDequeue" => method.Parameters.Length == 1 && IsQueue(owner),
+            "TryPop" => method.Parameters.Length == 1 && IsStack(owner),
+            _ => false
+        };
+    }
+
+    internal IArgumentOperation? CollectionLookupOutput(InvocationTarget call) => IsCollectionLookup(call.Method)
+        ? call.Argument(call.Method.Parameters.Last().Name) : null;
+
+    private bool IsEnumerator(INamedTypeSymbol type)
+    {
+        return PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IEnumerator"))
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IEnumerator`1"))
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerator`1"))
+            || IsSpan(type.ContainingType)
+            || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
+    }
+
+    private bool IsAsyncSequenceWrapper(IMethodSymbol method)
+    {
+        return method.Name is "WithCancellation" or "ConfigureAwait"
+            && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.TaskAsyncEnumerableExtensions"))
+                || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(ConfiguredAsyncEnumerable)));
+    }
+
+    private bool IsReadOnlyWrapper(IMethodSymbol method)
+    {
+        return method.Name == "AsReadOnly" && (method.ContainingType.SpecialType == SpecialType.System_Array
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.List`1")));
+    }
+
+    private IArgumentOperation? BackingCollection(IObjectCreationOperation creation)
+    {
+        if (IsReadOnlyCollection(creation.Type))
+        {
+            return creation.Arguments.FirstOrDefault(argument =>
+                argument.Parameter is { Ordinal: 0, Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IList_T });
+        }
+
+        return IsStorageViewType(creation.Type)
+            ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
+    }
+
+    private bool IsReadOnlyCollection(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1"));
+
+    private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
+        || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal)))
+        || (IsMemoryMarshal(method) && (method.Name == "AsMemory"
+            || (method.Name == "Cast" && method.TypeArguments.Length == 2
+                && PersistenceSymbols.Equal(method.TypeArguments[0], method.TypeArguments[1]))))
+        || (method.Name == "Slice" && IsStorageViewType(method.ContainingType));
+
+    private bool IsReinterpretedStorage(IMethodSymbol method) => method.Name is "AsBytes" or "Cast" && IsMemoryMarshal(method);
+
+    internal bool SetsListCount(IMethodSymbol method) => method is { Name: "SetCount", IsStatic: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal));
+
+    internal bool IsListCount(IPropertySymbol property) => property.Name == "Count" && IsList(property.ContainingType);
+
+    private bool IsStorageViewConversion(IConversionOperation conversion) => IsStorageViewType(conversion.Type)
+        && IsStorageViewType(conversion.OperatorMethod?.ContainingType);
+
+    private bool IsStorageViewType(ITypeSymbol? type) => IsSpan(type) || IsMemory(type) || IsArraySegment(type);
+
+    private bool IsArraySegment(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.ArraySegment`1"));
+
+    private bool IsSpan(ITypeSymbol? type) => IsWritableSpan(type)
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlySpan`1"));
+
+    internal bool IsWritableSpan(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Span`1"));
+
+    internal bool IsWritableView(ITypeSymbol? type) => IsWritableSpan(type) || IsWritableMemory(type) || IsArraySegment(type);
+
+    private bool IsWritableMemory(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Memory`1"));
+
+    private bool IsMemory(ITypeSymbol? type) => IsWritableMemory(type)
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlyMemory`1"));
+
+    private bool IsMemoryExtension(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.MemoryExtensions"));
+
+    private bool IsMemoryMarshal(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"));
+
+    internal bool RecoversBackingArray(IMethodSymbol method) => method is { Name: "TryGetArray", IsStatic: true } && IsMemoryMarshal(method);
+
+    internal bool WritesStorage(IMethodSymbol method) =>
+        method.IsStatic && method.Name is "Write" or "TryWrite" && IsMemoryMarshal(method);
+
+    internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
+
+    internal bool ReplacesSpanContents(IMethodSymbol method) =>
+        method.Name is "Replace" or "ReplaceAny" or "ReplaceAnyExcept" && IsMemoryExtension(method);
+
+    internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
+
+    private IArgumentOperation? AdditionalInput(InvocationTarget call)
+    {
+        return call.Method.Name is "Concat" or "Union" or "UnionBy" or "Append" or "Prepend" && IsLinq(call.Method.ContainingType)
+            ? call.SecondInput : null;
+    }
+
+    private bool IsDeferredLinqSequence(IMethodSymbol method)
+    {
+        var definition = method.OriginalDefinition;
+        return IsLinq(definition.ContainingType) && IsLinqSequence(definition.ReturnType)
+            && definition.Parameters.FirstOrDefault() is { } source && IsLinqSequence(source.Type);
+    }
+
+    internal bool HasDeferredSecondarySources(IMethodSymbol method) => IsDeferredLinqSequence(method)
+        && method.OriginalDefinition.Parameters.Skip(1).Any(parameter => IsLinqSequence(parameter.Type));
+
+    internal IEnumerable<IArgumentOperation> DeferredSecondarySources(InvocationTarget call) => HasDeferredSecondarySources(call.Method)
+        ? call.Operation.Arguments.Where(argument => call.Parameter(argument) is { Ordinal: > 0 } parameter
+            && IsLinqSequence(parameter.OriginalDefinition.Type))
+        : [];
+
+    private bool IsLinqSequence(ITypeSymbol type) => type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IQueryable`1"));
+
+    private bool IsSetFilter(IMethodSymbol method) => method.Name is "Except" or "ExceptBy" or "Intersect" or "IntersectBy"
+        && IsLinq(method.ContainingType);
+
+    private bool IsCollectionIndexer(IPropertySymbol property)
+    {
+        var owner = property.ContainingType.OriginalDefinition;
+        return property.IsIndexer && (owner.SpecialType is SpecialType.System_Collections_Generic_IList_T
+            or SpecialType.System_Collections_Generic_IReadOnlyList_T
+            || IsNonGenericList(owner)
+            || IsSpan(owner)
+            || IsArraySegment(owner)
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
+            || IsDictionary(owner)
+            || IsReadOnlyCollection(owner));
+    }
+
+    private bool IsValueProperty(IPropertySymbol property)
+    {
+        var owner = property.ContainingType;
+        return IsIterationMember(property)
+            || (property.Name == "Span" && IsMemory(owner))
+            || (property.Name == "Array" && IsArraySegment(owner))
+            || (property.Name == "Value" && IsNullable(owner))
+            || (property.Name == "Value" && PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.KeyValuePair`2")))
+            || (property.Name == "Values" && IsDictionary(owner))
+            || (property.IsIndexer && IsLookup(owner))
+            || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
+            || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
+            || IsTaskResult(property);
+    }
+
+    private bool IsIterationMember(ISymbol member)
+    {
+        if (member.Name is not ("GetEnumerator" or "GetAsyncEnumerator" or "Current"))
+        {
+            return false;
+        }
+
+        var type = member.ContainingType;
+        return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic"
+            || IsReadOnlyCollection(type) || IsArraySegment(type) || IsArraySegment(type.ContainingType)
+            || IsSpan(type) || IsSpan(type.ContainingType)
+            || PersistenceSymbols.IsDefinition(type, module.Type(ConfiguredAsyncEnumerable))
+            || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
+    }
+
+    internal bool IsSpanEnumeratorCurrent(IPropertySymbol property) =>
+        property.Name == "Current" && IsSpan(property.ContainingType.ContainingType);
+
+    private IOperation? PaginationSource(InvocationTarget call) =>
+        IsPaginationMethod(call.Method, repository) ? call.Argument(0) : null;
+
+    internal static bool IsPaginationMethod(IMethodSymbol method, INamedTypeSymbol? repository)
+    {
+        if (repository is null || method is not { Name: "ApplyPagination", Arity: 1, Parameters.Length: 2 })
+        {
+            return false;
+        }
+
+        method = method.OriginalDefinition;
+        while (method.OverriddenMethod is { } parent)
+        {
+            method = parent.OriginalDefinition;
+        }
+
+        return PersistenceSymbols.Equal(method.ContainingType.OriginalDefinition, repository.OriginalDefinition);
+    }
+
+    internal bool CopiesToCollection(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        if (method.Name is "CopyTo" or "TryCopyTo" && (IsStorageViewType(type) || IsMemoryExtension(method)))
+        {
+            return true;
+        }
+
+        return method is { Name: "CopyTo", IsStatic: false }
+            && (type.SpecialType == SpecialType.System_Array
+                || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"))
+                || type.AllInterfaces.Prepend(type).Any(contract =>
+                    contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_ICollection_T
+                    || PersistenceSymbols.IsDefinition(contract, module.Type("System.Collections.ICollection"))));
+    }
+
+    internal bool IsCopyDestination(IMethodSymbol method, IParameterSymbol? parameter) =>
+        parameter is not null && (!IsMemoryExtension(method) || parameter.Ordinal == 1)
+        && (parameter.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } || IsWritableView(parameter.Type));
+
+    private bool IsRepositoryHelper(IMethodSymbol method)
+    {
+        if (repository is null || method.Name is not ("GetByIdAsync" or "GetPagedResultAsync")
+            || method.TypeArguments.Length != (method.Name == "GetByIdAsync" ? 2 : 3)
+            || !PersistenceSymbols.Equal(method.TypeArguments[0], model))
+        {
+            return false;
+        }
+
+        return PersistenceSymbols.Equal(method.ContainingType, repository);
+    }
+
+    private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
+    {
+        return repository is not null && Matches(mapper, PersistenceSymbols.Mapper, method, contract =>
+            PersistenceSymbols.Equal(contract.TypeArguments[0], repository.TypeArguments[1])
+            && PersistenceSymbols.Equal(contract.TypeArguments[1], repository.TypeArguments[2])
+            && PersistenceSymbols.Equal(contract.TypeArguments[2], model));
+    }
+
+    private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>
+        Matches(sorter, PersistenceSymbols.Sorting, method, contract =>
+            PersistenceSymbols.Equal(contract.TypeArguments[0], sortModel ?? model));
+
+    private bool Matches(ITypeSymbol type, string metadataName, IMethodSymbol? method, Func<INamedTypeSymbol, bool> arguments)
+    {
+        var contracts = module.Contracts(type, metadataName);
+        if (type is INamedTypeSymbol named && PersistenceSymbols.IsDefinition(named, module.Type(metadataName)))
+        {
+            contracts = contracts.Prepend(named);
+        }
+
+        return contracts.Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
+            || contract.GetMembers(method.Name).Any(member => PersistenceSymbols.Equal(
+                type.FindImplementationForInterfaceMember(member), method))));
+    }
+
+    internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryEvidence? initialEvidence = null)
+    {
+        internal QueryEvidence Evidence { get; } = evidence;
+        internal ImmutableHashSet<IOperation> Origins { get; } = origins;
+        internal QueryEvidence InitialEvidence { get; } = initialEvidence ?? evidence;
+    }
+
+    internal readonly struct InvocationTarget(IInvocationOperation operation, IMethodReferenceOperation? reference = null, bool reducedExtension = false)
+    {
+        internal IInvocationOperation Operation { get; } = operation;
+
+        internal IMethodSymbol Method => reference?.Method ?? Operation.TargetMethod;
+
+        internal IOperation? Receiver => reference is null ? Operation.Instance : reference.Instance is not null || reducedExtension ? reference : null;
+
+        internal IOperation? Source => Receiver ?? Argument(0);
+
+        internal IArgumentOperation? SecondInput => Argument(Receiver is null ? 1 : 0);
+
+        internal bool UsesBaseReceiver => (reference?.Syntax ?? Operation.Syntax) is
+            MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax }
+            or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } };
+
+        internal IArgumentOperation? Argument(int ordinal) =>
+            Operation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);
+
+        internal IArgumentOperation? Argument(string name) => Method.Parameters.FirstOrDefault(parameter => parameter.Name == name) is { } parameter
+            ? Argument(parameter.Ordinal - (reducedExtension ? 1 : 0)) : null;
+
+        internal IParameterSymbol? Parameter(IArgumentOperation argument)
+        {
+            if (argument.Parameter is not { Ordinal: var ordinal })
+            {
+                return null;
+            }
+
+            var position = ordinal + (reducedExtension ? 1 : 0);
+            return position < Method.Parameters.Length ? Method.Parameters[position] : null;
+        }
+    }
+}

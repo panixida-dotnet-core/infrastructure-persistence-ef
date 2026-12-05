@@ -1,0 +1,504 @@
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+
+public sealed class LayoutTests
+{
+    private static readonly Lazy<Microsoft.CodeAnalysis.MetadataReference> s_domain = new(() =>
+        PersistenceWorkspace.CompileReference("Sample.Game.Domain", """
+            using PANiXiDA.Core.Domain.AggregateRoots;
+            using PANiXiDA.Core.Domain.Identifiers;
+            namespace Sample.Game.Domain;
+            public readonly record struct HeroId(System.Guid Value) : IStronglyTypedId;
+            public sealed class Hero() : AggregateRoot<HeroId>(default);
+            public sealed class Child() : AggregateRoot<HeroId>(default);
+            public static class HeroName { public const int MaxLength = 40; }
+            """));
+
+    [Fact(DisplayName = "Navigation checking leaves cross-module lookalikes outside the sibling domain")]
+    public async Task MissingSiblingDomain()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Child.cs", """
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            {
+                public int HeroId { get; init; }
+            }
+            """)], ["ef_mapping"]);
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "Repository names preserve irregular plurals and layout checks the project-relative path")]
+    [InlineData("Child", "Children", "ChildrenRepository", "Children", true, "")]
+    [InlineData("Hero", "Heroes", "HeroRepository", "Hero", false, "PANEF073,PANEF075,PANEF091")]
+    [InlineData("Hero", "Heroes", "HeroesRepository", "Hero", true, "PANEF075")]
+    public async Task Repositories(string aggregate, string feature, string name, string folder, bool seal, string expected)
+    {
+        var source = $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Domain.Abstractions;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure.Persistence.Features.{{feature}}.Write;
+            internal {{(seal ? "sealed" : "")}} class {{name}} : IRepository<HeroId, {{aggregate}}>
+            {
+                public void Add({{aggregate}} entity) { }
+                public void Update({{aggregate}} entity) { }
+                public void Delete({{aggregate}} entity) { }
+                public Task<{{aggregate}}?> GetByIdAsync(HeroId id, CancellationToken ct) => throw new System.Exception();
+            }
+            """;
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [($"Persistence/Features/{folder}/Write/{name}.cs", source)], ["layout"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Read adapter names follow the sibling domain and closed repository contract")]
+    [InlineData("HeroesReadRepository", "Heroes", "IHeroesReadRepository", true, "")]
+    [InlineData("LegacyReadRepository", "Heroes", "IHeroesReadRepository", true, "PANEF074")]
+    [InlineData("HeroesReadRepository", "Characters", "IHeroesReadRepository", true, "PANEF076")]
+    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", true, "PANEF074")]
+    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", false, "")]
+    public async Task ReadRepository(string typeName, string feature, string contract, bool domain, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [($"Persistence/Features/{feature}/Read/{typeName}.cs", $$"""
+                using System.Threading;
+                using System.Threading.Tasks;
+                using PANiXiDA.Core.Application.Persistence;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
+                internal interface IHeroesReadRepository<T> : IReadRepository<T> where T : struct;
+                internal sealed class {{typeName}} : {{contract}}<int>
+                {
+                    public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                    public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                }
+                """)], ["layout"], references: domain ? [s_domain.Value] : []);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "The database model identifies the aggregate of an EF read repository")]
+    [InlineData("HeroReadDbModel", "", "")]
+    [InlineData("Hero", "PANEF081", "")]
+    [InlineData("RenamedDbModel", "PANEF081", "PANEF074")]
+    public async Task RepositoryDatabaseFeature(string type, string suffix, string adapter)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/HeroesReadRepository.cs", $$"""
+                using Microsoft.EntityFrameworkCore;
+                using Sample.Game.Infrastructure.Persistence.Core;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
+                internal sealed class {{type}} : ReadDbModel<int>;
+                internal sealed class HeroesReadRepository(GameReadDbContext context)
+                    : EfReadRepository<GameReadDbContext, int, {{type}}>(context);
+                """),
+             ("Persistence/Core/GameReadDbContext.cs", """
+                using Microsoft.EntityFrameworkCore;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+                namespace Sample.Game.Infrastructure.Persistence.Core;
+                internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                    : ReadDbContext<GameReadDbContext>(options);
+                """)], ["layout"], references: s_domain.Value);
+        Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PANEF074" or "PANEF076").Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(suffix, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id == "PANEF081").Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "DbContext class names and namespaces are checked against the project module")]
+    [InlineData("GameReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "")]
+    [InlineData("OldReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "PANEF088")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence", "Persistence.Core", "PANEF089")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence/Core", "Persistence.Setup", "PANEF089")]
+    public async Task Contexts(string typeName, string mode, string folder, string @namespace, string expected)
+    {
+        var interceptors = mode == "Write" ? ", System.Collections.Generic.IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor> interceptors" : "";
+        var arguments = mode == "Write" ? "options, interceptors" : "options";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [($"{folder}/{typeName}.cs", $$"""
+                using Microsoft.EntityFrameworkCore;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+                namespace Sample.Game.Infrastructure.{{@namespace}};
+                internal sealed class {{typeName}}(DbContextOptions<{{typeName}}> options{{interceptors}})
+                    : {{mode}}DbContext<{{typeName}}>({{arguments}});
+                """)], ["layout"]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Auditable and plain entity configurations have distinct diagnostics")]
+    [InlineData(true, "Outside/Config.cs", "PANEF084,PANEF086")]
+    [InlineData(false, "Outside/Config.cs", "PANEF085,PANEF087")]
+    [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PANEF086")]
+    [InlineData(false, "Outside/Config.Designer.cs", "")]
+    public async Task ConfigurationPlacement(bool auditable, string path, string expected)
+    {
+        var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
+        var method = auditable ? "protected override void ConfigureEntity" : "public void Configure";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(path, $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Write;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal sealed class Config : {{contract}}
+            {
+                {{method}}(EntityTypeBuilder<Hero> builder) => builder.ToTable("heroes");
+            }
+            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Fact(DisplayName = "Read database model suffix and unresolved local references are diagnosed independently")]
+    public async Task ReadDatabaseModelNaming()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Model.cs", """
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class LegacyChild : AuditableReadDbModel<int>
+            {
+                public int HeroId { get; init; }
+            }
+            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+        Assert.Equal(["PANEF081", "PANEF082", "PANEF130"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Fact(DisplayName = "A non-module project and an opt-out module do not enforce persistence layout")]
+    public async Task OptInAndModuleScope()
+    {
+        const string source = """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            internal sealed class NotNamedForModule(DbContextOptions<NotNamedForModule> options)
+                : ReadDbContext<NotNamedForModule>(options);
+            """;
+        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], ["layout"], "Sample.Game.Worker"));
+        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], []));
+    }
+
+    [Fact(DisplayName = "Namespace checking remains available without project directory metadata")]
+    public async Task MetadataOnlyLayout()
+    {
+        const string source = """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            namespace Sample.Game.Infrastructure.Persistence.Core;
+            internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                : ReadDbContext<GameReadDbContext>(options);
+            """;
+        var files = new[] { ("/workspace/linked/GameReadDbContext.cs", source) };
+        var withProjectRoot = await PersistenceWorkspace.AnalyzeAsync(files, ["layout"]);
+        Assert.Equal(["PANEF088"], withProjectRoot.Select(diagnostic => diagnostic.Id));
+
+        var metadataOnly = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false);
+        Assert.Empty(await PersistenceWorkspace.AnalyzeConfiguredAsync(files, metadataOnly));
+    }
+
+    [Fact(DisplayName = "A source-specific option overrides the global convention group")]
+    public async Task OptionOverride()
+    {
+        var options = new PersistenceWorkspace.Configuration(["layout"], forSource: new Dictionary<string, string>
+        {
+            ["panixida_ef.layout"] = "false"
+        });
+        var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync([("Context.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            internal sealed class Incorrect(DbContextOptions<Incorrect> options) : ReadDbContext<Incorrect>(options);
+            """)], options);
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "Migration placement checks generated source and snapshots")]
+    [InlineData("Persistence/Core/Migrations", true, "")]
+    [InlineData("Obsolete/Migrations", true, "PANEF090,PANEF090")]
+    [InlineData("Obsolete/Migrations", false, "")]
+    public async Task Migrations(string directory, bool enabled, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [
+                ($"{directory}/OldMigration.Designer.cs", """
+                    // <auto-generated />
+                    using Microsoft.EntityFrameworkCore.Migrations;
+                    namespace Sample.Game.Infrastructure.Persistence.Core.Migrations;
+                    internal sealed class OldMigration : Migration
+                    {
+                        protected override void Up(MigrationBuilder builder) { }
+                    }
+                    """),
+                ($"{directory}/ContextModelSnapshot.cs", """
+                    using Microsoft.EntityFrameworkCore;
+                    using Microsoft.EntityFrameworkCore.Infrastructure;
+                    namespace Sample.Game.Infrastructure.Persistence.Core.Migrations;
+                    internal sealed class ContextModelSnapshot : ModelSnapshot
+                    {
+                        protected override void BuildModel(ModelBuilder builder) { }
+                    }
+                    """)
+            ], enabled ? ["layout"] : []);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "A common Application model uses Read Common and sorters require a colocated matching mapper")]
+    [InlineData("Common", false, "")]
+    [InlineData("Common", true, "PANEF080")]
+    [InlineData("Details", false, "PANEF079,PANEF079")]
+    public async Task Components(string folder, bool wrongMapper, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Common.ReadModels;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            public sealed record OtherReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var mapperModel = wrongMapper ? "OtherReadModel" : "HeroReadModel";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [
+                ($"Persistence/Features/Heroes/Read/{folder}/{mapperModel}Mapper.cs", $$"""
+                    using System.Linq;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                    using Sample.Game.Application.Heroes.Common.ReadModels;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.{{folder}};
+                    internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                    internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel, {{mapperModel}}>
+                    {
+                        public static IQueryable<{{mapperModel}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+                    }
+                    """),
+                ($"Persistence/Features/Heroes/Read/{folder}/HeroReadModelSorting.cs", $$"""
+                    using System.Linq;
+                    using PANiXiDA.Core.Application.Querying.Sorting;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+                    using Sample.Game.Application.Heroes.Common.ReadModels;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.{{folder}};
+                    internal sealed class HeroReadModelSorting : IReadModelSorting<HeroReadModel>
+                    {
+                        public static SortingParameters DefaultSorting => SortingParameters.None;
+                        public static IQueryable<HeroReadModel> ApplySorting(IQueryable<HeroReadModel> query, SortingParameters sorting) => query;
+                    }
+                    """)
+            ], ["layout"], references: [application, s_domain.Value]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PANEF082").Select(diagnostic => diagnostic.Id)));
+        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF082");
+    }
+
+    [Fact(DisplayName = "Nullable struct sorters use the underlying mapper and Application slice")]
+    public async Task NullableSorterLayout()
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public readonly record struct HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [
+                ("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                    internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                    {
+                        public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                    }
+                    """),
+                ("Persistence/Features/Heroes/Read/Details/HeroReadModelSorting.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Application.Querying.Sorting;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed class HeroReadModelSorting : IReadModelSorting<HeroReadModel?>
+                    {
+                        public static SortingParameters DefaultSorting => SortingParameters.None;
+                        public static IQueryable<HeroReadModel?> ApplySorting(IQueryable<HeroReadModel?> query, SortingParameters sorting) => query;
+                    }
+                    """)
+            ], ["layout"], references: application);
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "Invalid component declarations are diagnosed even when they are non-concrete")]
+    [InlineData("internal abstract class", "PANEF078")]
+    [InlineData("internal readonly struct", "PANEF078")]
+    [InlineData("internal class", "PANEF078")]
+    public async Task ComponentShape(string declaration, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", $$"""
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using Sample.Game.Application.Heroes.Read.Details;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                {{declaration}} HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Mapper placement checks the Application model and mapped database aggregate")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "HeroReadDbModel", "")]
+    [InlineData("Sample.Game.Application.Heroes", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "OrphanReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "ChildReadDbModel", "PANEF079")]
+    public async Task MapperSliceAndAggregate(string modelNamespace, string databaseType, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", $$"""
+            namespace {{modelNamespace}};
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", $$"""
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using {{modelNamespace}};
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class {{databaseType}} : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                internal sealed class HeroReadModelMapper : IReadModelMapper<int, {{databaseType}}, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{databaseType}}> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application, s_domain.Value]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PANEF082").Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "A model with a matching namespace must also belong to the sibling Application assembly")]
+    [InlineData("Sample.Game.Application", "")]
+    [InlineData("Sample.Other.Application", "PANEF079")]
+    public async Task MapperModelAssembly(string assembly, string expected)
+    {
+        var application = PersistenceWorkspace.CompileReference(assembly, """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", """
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using Sample.Game.Application.Heroes.Read.Details;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                {
+                    public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
+                }
+                """)], ["layout"], references: [application]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Length constants in another module must belong to the same product")]
+    [InlineData("Sample.Other.Domain", "")]
+    [InlineData("External.Other.Domain", "PANEF129")]
+    [InlineData("Sample.Other.Shared", "PANEF129")]
+    public async Task LengthConstantAssembly(string assembly, string expected)
+    {
+        var domain = PersistenceWorkspace.CompileReference(assembly, """
+            namespace Other;
+            public sealed class Label { public const int MaxLength = 40; }
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Config.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Other;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Item { public string Name { get; set; } = ""; }
+            internal sealed class Config : IEntityTypeConfiguration<Item>
+            {
+                public void Configure(EntityTypeBuilder<Item> builder) => builder.Property(item => item.Name).HasMaxLength(Label.MaxLength);
+            }
+            """)], ["ef_mapping"], references: domain);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "EF naming and length checks bind actual methods and public domain constants")]
+    [InlineData("HeroName.MaxLength", true, "PANEF087,PANEF087,PANEF087")]
+    [InlineData("Other.MaxLength", true, "PANEF087,PANEF087,PANEF087,PANEF129")]
+    [InlineData("40", false, "PANEF129")]
+    public async Task Configuration(string limit, bool explicitNames, string expected)
+    {
+        var storeNames = explicitNames ? """
+            builder.ToTable("table");
+            builder.ToView(name: "view");
+            builder.Property(item => item.Name).HasColumnName("name");
+            """ : "builder.ToTable(table => { });";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Item { public string Name { get; set; } = ""; }
+            internal static class Other { public const int MaxLength = 40; }
+            internal sealed class Configuration : IEntityTypeConfiguration<Item>
+            {
+                public void Configure(EntityTypeBuilder<Item> builder)
+                {
+                    {{storeNames}}
+                    builder.Property(item => item.Name).HasMaxLength({{limit}});
+                    HasMaxLength(100);
+                }
+
+                private static void HasMaxLength(int value) { }
+            }
+            """)], ["ef_mapping"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Fact(DisplayName = "A configured store name and a domain length are checked only inside an entity configuration")]
+    public async Task ConfigurationMethodScope()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal abstract class BaseConfiguration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder) => builder.ToTable("example");
+            }
+            internal static class Unrelated
+            {
+                internal static void Name(EntityTypeBuilder<Hero> builder) => builder.ToTable("outside");
+            }
+            internal sealed class Configuration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder)
+                {
+                    builder.ToTable(table => { });
+                    builder.Property<string>("Name").HasColumnName(null);
+                    builder.Property<string>("Name").HasMaxLength((int)HeroName.MaxLength);
+                }
+            }
+            """)], ["ef_mapping"], references: s_domain.Value);
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "An intra-module aggregate foreign key requires nullable and inverse navigations")]
+    [InlineData("HeroReadDbModel?", "ICollection<ChildReadDbModel>", "")]
+    [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PANEF130,PANEF130")]
+    public async Task Navigations(string reference, string collection, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""
+            using System.Collections.Generic;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            {
+                public {{collection}} Children { get; } = new List<{{(collection.Contains("Other", StringComparison.Ordinal) ? "Other" : "Child")}}ReadDbModel>();
+            }
+            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            {
+                public int HeroId { get; }
+                public int UnrelatedModuleId { get; }
+                public {{reference}} Hero { get; } = null!;
+            }
+            internal sealed class OtherReadDbModel : ReadDbModel<int>;
+            """)], ["ef_mapping"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+}
