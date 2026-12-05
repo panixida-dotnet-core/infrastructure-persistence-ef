@@ -577,7 +577,7 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
-    [Theory(DisplayName = "Identity converters share elements and keep collection storage independent")]
+    [Theory(DisplayName = "Converters share returned references and keep collection storage independent")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0] = new(); return items;", "")]
@@ -588,6 +588,14 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel Identity(HeroReadModel item) => item; return items.ConvertAll(Identity);", "")]
     [InlineData("Func<Converter<HeroReadModel, HeroReadModel>, List<HeroReadModel>> convert = items.ConvertAll; var copy = convert(item => item); copy[0].SortKey++; return items;", "PANEF143")]
     [InlineData("Converter<HeroReadModel, HeroReadModel> converter = choice ? item => item : item => new(); var copy = items.ConvertAll(converter); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var copy = items.ConvertAll(item => choice ? item : new HeroReadModel()); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => choice ? new HeroReadModel() : item); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("HeroReadModel Select(HeroReadModel item) => choice ? item : new HeroReadModel(); var copy = items.ConvertAll(Select); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var other = new List<HeroReadModel> { new() }; var copy = other.ConvertAll(item => items[0]); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var copy = items.ConvertAll(item => choice ? item : new HeroReadModel()); copy[0] = new(); return items;", "")]
+    [InlineData("var copy = items.ConvertAll(item => choice ? new HeroReadModel() : item with { }); copy[0].SortKey++; return items;", "")]
+    [InlineData("return items.ConvertAll(item => choice ? item : " + Project + ".First());", "PANEF143")]
+    [InlineData("return new List<HeroReadModel>().ConvertAll(item => new HeroReadModel());", "")]
     [InlineData("return items.ConvertAll(item => new HeroReadModel());", "PANEF143,PANEF145")]
     public async Task CollectionConversionAliases(string statements, string expected)
     {

@@ -777,7 +777,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal int? EagerCallbackCount(InvocationTarget call)
     {
-        if (call.Method.Name is not ("ForEach" or "RemoveWhere") && !IsAggregate(call.Method))
+        if (call.Method.Name is not ("ForEach" or "RemoveWhere" or "ConvertAll") && !IsAggregate(call.Method))
         {
             return null;
         }
