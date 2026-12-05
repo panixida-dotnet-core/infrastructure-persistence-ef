@@ -31,6 +31,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel", Project + ".ElementAt(0)", "")]
     [InlineData("HeroReadModel?", Project + ".ElementAtOrDefault(0)", "")]
     [InlineData("HeroReadModel?", Project + ".AsEnumerable().MaxBy(item => item.GetHashCode())", "")]
+    [InlineData("HeroReadModel", Project + ".OfType<HeroReadModel>().First()", "")]
+    [InlineData("HeroReadModel[]", Sorted + ".AsEnumerable().OfType<HeroReadModel>().Cast<HeroReadModel>().ToArray()", "")]
     [InlineData("Task<HeroReadModel>", Project + ".FirstAsync()", "")]
     [InlineData("HeroReadModel[]", Sorted + ".AsEnumerable().ToList().ToArray()", "")]
     [InlineData("IQueryable<HeroReadModel>", Sorted + ".AsEnumerable().AsQueryable()", "")]
@@ -240,6 +242,10 @@ public sealed class ReadQueriesTests
     [InlineData("var array = " + Sorted + ".ToArray(); new HeroReadModel[1].CopyTo(array, 0); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(array, new HeroReadModel[1], 1); return array;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; new List<HeroReadModel> { new() }.CopyTo(array); return alias;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); ICollection<HeroReadModel> values = new List<HeroReadModel> { new() }; values.CopyTo(array, 0); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> copy = new List<HeroReadModel> { new() }.CopyTo; copy(array); return array;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); list.CopyTo(new HeroReadModel[10]); return list.ToArray();", "")]
     [InlineData("var list = " + Sorted + ".ToList(); list.Reverse(); return list;", "PANEF143")]
     [InlineData("var array = " + Sorted + ".ToArray(); array[0] = new HeroReadModel(); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); (array[0], choice) = (new HeroReadModel(), false); return array;", "PANEF143,PANEF145")]
@@ -575,6 +581,24 @@ public sealed class ReadQueriesTests
     public async Task PaginationHelper(string query, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(PaginationParameters pagination) => ApplyPagination(paginationParameters: pagination, query: {query}).ToArray();", expected);
+    }
+
+    [Theory(DisplayName = "Virtual pagination uses the effective override's return evidence")]
+    [InlineData("query.Reverse()", true, "PANEF143")]
+    [InlineData("query.Select(item => default(T)!)", true, "PANEF143,PANEF145")]
+    [InlineData("query.Skip(page.Skip).Take(page.Take)", true, "")]
+    [InlineData("base.ApplyPagination(query, page)", true, "")]
+    [InlineData("query.Reverse()", false, "PANEF143")]
+    [InlineData("query.Skip(page.Skip).Take(page.Take)", false, "")]
+    public async Task OverriddenPagination(string body, bool paged, string expected)
+    {
+        var method = paged
+            ? "public Task<PaginationResult<HeroReadModel>> Read(PaginationParameters page) => base.GetPagedResultAsync<HeroReadModel, HeroMapper, HeroSorter>(Query, page, SortingParameters.None, default);"
+            : $"public HeroReadModel[] Read(PaginationParameters page) => ApplyPagination({Sorted}, page).ToArray();";
+        await AnalyzeAsync($$"""
+            {{method}}
+            protected override IQueryable<T> ApplyPagination<T>(IQueryable<T> query, PaginationParameters page) => {{body}};
+            """, expected);
     }
 
     [Theory(DisplayName = "Reading elements preserves mapping from the actual collection")]

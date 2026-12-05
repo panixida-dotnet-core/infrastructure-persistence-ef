@@ -10,9 +10,9 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken,
     QueryFlow.Functions functions)
 {
-    internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
+    internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
     {
-        return new QueryFlow(graph, evaluator, cancellationToken, new Functions()).AnalyzeRegion(graph.Root, new QueryState()).Returns
+        return new QueryFlow(graph, evaluator, cancellationToken, new Functions()).AnalyzeRegion(graph.Root, initial ?? new QueryState()).Returns
             ?? QueryEvidence.Both;
     }
 
@@ -630,20 +630,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyArrayMutation(IMethodSymbol method, IInvocationOperation call, QueryState state)
     {
-        if (method.ContainingType.SpecialType != SpecialType.System_Array)
+        var copies = evaluator.CopiesToArray(method);
+        if (!copies && method.ContainingType.SpecialType != SpecialType.System_Array)
         {
             return;
         }
 
         foreach (var argument in call.Arguments)
         {
-            var parameter = argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length
-                ? method.Parameters[index].Name : null;
+            var parameter = argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length ? method.Parameters[index] : null;
             var invalidated = method.Name switch
             {
-                "Reverse" or "Sort" when parameter is "array" or "keys" or "items" => QueryEvidence.Sorted,
-                "Fill" or "Clear" or "CopyTo" when parameter == "array" => QueryEvidence.Both,
-                "Copy" or "ConstrainedCopy" when parameter == "destinationArray" => QueryEvidence.Both,
+                "CopyTo" when copies && parameter?.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } => QueryEvidence.Both,
+                "Reverse" or "Sort" when parameter?.Name is "array" or "keys" or "items" => QueryEvidence.Sorted,
+                "Fill" or "Clear" when parameter?.Name == "array" => QueryEvidence.Both,
+                "Copy" or "ConstrainedCopy" when parameter?.Name == "destinationArray" => QueryEvidence.Both,
                 _ => QueryEvidence.None
             };
             if (invalidated != QueryEvidence.None)

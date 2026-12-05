@@ -9,12 +9,13 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
-internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository)
+internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
+    QueryEvidence pagination, QueryEvidence basePagination)
 {
     private static readonly HashSet<string> s_sequenceOperators = new(StringComparer.Ordinal)
     {
         "ToListAsync", "ToArrayAsync", "ToList", "ToArray", "Where", "Take", "Skip", "AsQueryable",
-        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
+        "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable", "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast"
     };
 
     private static readonly HashSet<string> s_elementOperators = new(StringComparer.Ordinal)
@@ -26,7 +27,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_deferredOperators = new(StringComparer.Ordinal)
     {
-        "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
+        "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable",
+        "OfType", "Cast", "TakeWhile", "SkipWhile", "TakeLast", "SkipLast"
     };
 
     private static readonly HashSet<string> s_primaryOrdering = new(StringComparer.Ordinal)
@@ -180,7 +182,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var name = method.Name;
         if (PaginationSource(call) is { } pageQuery)
         {
-            return Evaluate(pageQuery, state);
+            var effective = call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } }
+                ? basePagination : pagination;
+            return Evaluate(pageQuery, state) & effective;
         }
 
         if (IsRepositoryHelper(method))
@@ -191,7 +195,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 result |= QueryEvidence.Sorted;
             }
 
-            return result;
+            return name == "GetPagedResultAsync" ? result & pagination : result;
         }
 
         if (name == "ProjectTo" && MatchesMapper(type, method))
@@ -438,9 +442,35 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private IOperation? PaginationSource(IInvocationOperation call)
     {
-        return repository is not null && call.TargetMethod.Name == "ApplyPagination"
-            && PersistenceSymbols.Equal(call.TargetMethod.ContainingType, repository)
-            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "query") : null;
+        return IsPaginationMethod(call.TargetMethod, repository)
+            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0) : null;
+    }
+
+    internal static bool IsPaginationMethod(IMethodSymbol method, INamedTypeSymbol? repository)
+    {
+        if (repository is null || method is not { Name: "ApplyPagination", Arity: 1, Parameters.Length: 2 })
+        {
+            return false;
+        }
+
+        method = method.OriginalDefinition;
+        while (method.OverriddenMethod is { } parent)
+        {
+            method = parent.OriginalDefinition;
+        }
+
+        return PersistenceSymbols.Equal(method.ContainingType.OriginalDefinition, repository.OriginalDefinition);
+    }
+
+    internal bool CopiesToArray(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        return method is { Name: "CopyTo", IsStatic: false }
+            && (type.SpecialType == SpecialType.System_Array
+                || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"))
+                || type.AllInterfaces.Prepend(type).Any(contract =>
+                    contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_ICollection_T
+                    || PersistenceSymbols.IsDefinition(contract, module.Type("System.Collections.ICollection"))));
     }
 
     private bool IsRepositoryHelper(IMethodSymbol method)

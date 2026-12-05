@@ -42,7 +42,8 @@ internal static class ReadQueries
             }
 
             var graph = ControlFlowGraph.Create(body, context.CancellationToken);
-            var evaluator = new QueryValue(module, result.Model, result.SortModel, repository);
+            var (pagination, basePagination) = PaginationEvidence(method.ContainingType, repository, module, context.CancellationToken);
+            var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination, basePagination);
             var evidence = QueryFlow.Analyze(graph, evaluator, context.CancellationToken);
             var location = method.Locations.FirstOrDefault(item => item.SourceTree == tree) ?? body.Syntax.GetLocation();
             if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted)
@@ -58,6 +59,53 @@ internal static class ReadQueries
                     $"'{method.Name}' must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
             }
         }
+    }
+
+    private static (QueryEvidence Current, QueryEvidence Base) PaginationEvidence(INamedTypeSymbol owner, INamedTypeSymbol? repository,
+        PersistenceModule module, CancellationToken cancellationToken)
+    {
+        for (INamedTypeSymbol? type = owner; repository is not null && type is not null && !PersistenceSymbols.Equal(type, repository); type = type.BaseType)
+        {
+            var method = type.GetMembers("ApplyPagination").OfType<IMethodSymbol>()
+                .FirstOrDefault(candidate => candidate.IsOverride && QueryValue.IsPaginationMethod(candidate, repository));
+            if (method is not null)
+            {
+                var (current, inherited) = AnalyzePagination(method, repository, module, cancellationToken);
+                return (current, PersistenceSymbols.Equal(type, owner) ? inherited : current);
+            }
+        }
+
+        return (QueryEvidence.Both, QueryEvidence.Both);
+    }
+
+    private static (QueryEvidence Current, QueryEvidence Base) AnalyzePagination(IMethodSymbol method, INamedTypeSymbol repository,
+        PersistenceModule module, CancellationToken cancellationToken)
+    {
+        if (method.OverriddenMethod is not { } parent)
+        {
+            return (QueryEvidence.Both, QueryEvidence.Both);
+        }
+
+        var (inherited, _) = AnalyzePagination(parent, repository, module, cancellationToken);
+        var syntax = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
+        if (syntax is not MethodDeclarationSyntax declaration || !module.Compilation.ContainsSyntaxTree(declaration.SyntaxTree))
+        {
+            return (QueryEvidence.None, inherited);
+        }
+
+        var semantic = module.Compilation.GetSemanticModel(declaration.SyntaxTree);
+        if (semantic.GetOperation(declaration, cancellationToken) is not IMethodBodyOperation body
+            || semantic.GetDeclaredSymbol(declaration, cancellationToken) is not { } symbol)
+        {
+            return (QueryEvidence.None, inherited);
+        }
+
+        var graph = ControlFlowGraph.Create(body, cancellationToken);
+        var model = symbol.TypeParameters[0];
+        var evaluator = new QueryValue(module, model, model, repository, QueryEvidence.None, inherited);
+        var initial = new QueryState();
+        initial.Assign(symbol.Parameters[0], QueryEvidence.Both, []);
+        return (QueryFlow.Analyze(graph, evaluator, cancellationToken, initial), inherited);
     }
 
     private static bool PreservesIteratorOrder(IMethodBodyOperation body, CancellationToken cancellationToken)
