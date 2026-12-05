@@ -1145,6 +1145,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector && evaluator.IsCallbackParameter(call.Parameter(argument)));
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
         var projectsElements = evaluator.IsDeferredProjection(call.Method);
+        var projectionSelector = projectsElements && !flattensElements ? call.Argument("resultSelector") : null;
         var groupsElements = evaluator.IsDeferredGrouping(call.Method);
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
@@ -1157,7 +1158,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var usesCallbackValues = convertsCollection || projectsElements || valueSelector is not null;
         var conversionSorting = QueryEvidence.None;
-        if (convertsCollection || (projectsElements && !flattensElements))
+        if (convertsCollection || (projectsElements && call.Method.Name == "Select"))
         {
             conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
         }
@@ -1171,8 +1172,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
         }
 
-        var returnsResult = convertsCollection || projectsElements || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
-        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector, keySelector);
+        var returnsResult = convertsCollection || (projectsElements && projectionSelector is null)
+            || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
+        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates,
+            valueSelector ?? projectionSelector, keySelector);
         if (flattensElements && resultSelector is not null && count != 0)
         {
             var selection = (call.Operation, resultSelector);
@@ -1472,7 +1475,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             foreach (var input in evaluator.DeferredSecondarySources(call)
                 .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
             {
-                pending.Enqueue(input);
+                if (localCallback)
+                {
+                    VisitOperation(input);
+                }
+                else
+                {
+                    pending.Enqueue(input);
+                }
             }
 
             if (localCallback)

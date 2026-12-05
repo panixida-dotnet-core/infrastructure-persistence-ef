@@ -943,7 +943,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && method.OriginalDefinition.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } sequence
         && IsGrouping(sequence.TypeArguments[0]);
 
-    internal bool IsDeferredProjection(IMethodSymbol method) => method.Name is "Select" or "SelectMany" && IsLinq(method.ContainingType);
+    internal bool IsDeferredProjection(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && (method.Name is "Select" or "SelectMany" || (method.Name is "Zip" or "Join" or "GroupJoin"
+            && method.Parameters.Any(parameter => parameter.Name == "resultSelector")));
 
     internal bool IsFlatteningProjection(IMethodSymbol method) => method.Name == "SelectMany" && IsLinq(method.ContainingType);
 

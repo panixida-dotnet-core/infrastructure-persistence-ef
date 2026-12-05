@@ -793,6 +793,33 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "Zip and join result selectors determine the exposed references")]
+    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.Zip(items, (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }.Select(_ => items[0]), (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.Zip(new[] { 0 }, (left, right) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = items.Join(new[] { 0 }, left => 0, right => 0, (left, right) => left).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.GroupJoin(items, left => 0, right => 0, (left, right) => right.First()).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.Join(new[] { 0 }, left => left, right => new HeroReadModel(), (left, right) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable(), (left, right) => right).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]);", "")]
+    public async Task ZippedReturnedElementOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Zip and join results use the result selector's projection evidence")]
+    [InlineData("new[] { 0 }.Zip(items, (left, right) => right).First()", "")]
+    [InlineData("items.Zip(new[] { 0 }, (left, right) => new HeroReadModel()).First()", "PANEF145")]
+    [InlineData("items.Join(new[] { 0 }, left => 0, right => 0, (left, right) => left).First()", "")]
+    [InlineData("new[] { 0 }.GroupJoin(items, left => 0, right => 0, (left, right) => right.First()).First()", "")]
+    public async Task ZippedReturnedElementMapping(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); return {expression}; }}", expected);
+    }
+
     [Theory(DisplayName = "SelectMany retains the actual references returned by its collection and result selectors")]
     [InlineData("var copy = new[] { 0 }.SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PANEF143")]
     [InlineData("var copy = new[] { 0 }.SelectMany(_ => new[] { items[0] }).ToArray(); copy[0].SortKey++;", "PANEF143")]
