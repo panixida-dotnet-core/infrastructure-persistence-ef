@@ -394,12 +394,18 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
     [InlineData("ref var first = ref items[0]; first = new();", "PANEF143,PANEF145")]
     [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PANEF143,PANEF145")]
+    [InlineData("ref var first = ref MemoryMarshal.GetArrayDataReference(items); first = new();", "PANEF143,PANEF145")]
+    [InlineData("ref var first = ref MemoryMarshal.GetReference(items.AsSpan()); first = new();", "PANEF143,PANEF145")]
+    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref MemoryMarshal.GetArrayDataReference(items));", "PANEF143,PANEF145")]
+    [InlineData("ArrayReference get = MemoryMarshal.GetArrayDataReference; ref var first = ref get(items); first = new();", "PANEF143,PANEF145")]
+    [InlineData("var other = new HeroReadModel[1]; ref var first = ref MemoryMarshal.GetArrayDataReference(other); first = new();", "")]
     [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref items[0]);", "PANEF143,PANEF145")]
     [InlineData("static ref HeroReadModel Element(HeroReadModel[] values) => ref values[0]; ref var first = ref Element(items); first = new();", "PANEF143,PANEF145")]
     [InlineData("var other = new HeroReadModel[1]; ref var first = ref other[0]; first = new();", "")]
     public async Task RefElements(string body, string expected)
     {
-        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {body} return alias; }}", expected);
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {body} return alias; }}",
+            expected, "internal delegate ref HeroReadModel ArrayReference(HeroReadModel[] items);");
     }
 
     [Theory(DisplayName = "Catch handlers preserve input evidence across possible exceptional paths")]
@@ -843,6 +849,7 @@ public sealed class ReadQueriesTests
     [InlineData("var items = " + Project + ".ToList(); return (HeroReadModel)((System.Collections.IList)items)[0]!;", "")]
     [InlineData("var items = " + Project + ".ToArray(); return items.AsSpan()[0];", "")]
     [InlineData("var items = " + Project + ".ToArray(); return (HeroReadModel)items.GetValue(0)!;", "")]
+    [InlineData("var items = " + Project + ".ToArray(); return MemoryMarshal.GetArrayDataReference(items);", "")]
     [InlineData("var items = " + Project + ".ToList(); return items[^1];", "")]
     [InlineData("var items = " + Project + ".ToArray(); ref var first = ref items[0]; return first;", "")]
     [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
@@ -1062,6 +1069,7 @@ public sealed class ReadQueriesTests
             using System.Collections.Generic;
             using System.Collections.ObjectModel;
             using System.Linq;
+            using System.Runtime.InteropServices;
             using System.Threading.Tasks;
             using Microsoft.EntityFrameworkCore;
             using PANiXiDA.Core.Application.Persistence;

@@ -301,7 +301,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
                 ForgetReferenceArguments(invocation.Arguments, state);
-                ApplyInvocationEffects(new QueryValue.InvocationTarget(invocation), state);
+                var target = new QueryValue.InvocationTarget(invocation);
+                ApplyInvocationEffects(target, state);
+                BindCollectionReference(target, state);
                 break;
             case IObjectCreationOperation creation:
                 ForgetReferenceArguments(creation.Arguments, state);
@@ -515,7 +517,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ForgetReferenceArguments(call.Arguments, effects);
             var invocation = BindMethodGroup(call, reference);
             ApplyInvocationEffects(invocation, effects);
-            evaluator.StoreMethodGroupValue(invocation, effects);
+            if (!BindCollectionReference(invocation, effects))
+            {
+                evaluator.StoreMethodGroupValue(invocation, effects);
+            }
+
             if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.SetComparisonSource(invocation) is not null)
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
@@ -533,6 +539,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryValue.InvocationTarget BindMethodGroup(IInvocationOperation call, IMethodReferenceOperation reference) =>
         new(call, reference, functions.ReducedReceivers.TryGetValue(reference, out var receiver) && receiver is not null);
+
+    private bool BindCollectionReference(QueryValue.InvocationTarget call, QueryState state)
+    {
+        if (evaluator.ReferencedCollection(call) is not { } source)
+        {
+            return false;
+        }
+
+        state.StoreElement(call.Operation, evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, evaluator.InputOrigins(source, state));
+        return true;
+    }
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {

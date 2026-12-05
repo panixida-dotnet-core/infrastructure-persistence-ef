@@ -230,8 +230,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
         input is IMethodReferenceOperation reference ? state.GetOrigins(reference) : Origins(input, state);
 
-    private QueryEvidence InputEvidence(IOperation? input, QueryState state) =>
+    internal QueryEvidence InputEvidence(IOperation? input, QueryState state) =>
         input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
+
+    internal IOperation? ReferencedCollection(InvocationTarget call)
+    {
+        var method = call.Method;
+        return method.ReturnsByRef && method.Name is "GetArrayDataReference" or "GetReference"
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"))
+            ? call.Source : null;
+    }
 
     private QueryEvidence Invocation(InvocationTarget call, QueryState state)
     {
@@ -273,6 +281,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsSetFilter(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (ReferencedCollection(call) is { } referenced)
+        {
+            return InputEvidence(referenced, state) & QueryEvidence.Mapped;
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
