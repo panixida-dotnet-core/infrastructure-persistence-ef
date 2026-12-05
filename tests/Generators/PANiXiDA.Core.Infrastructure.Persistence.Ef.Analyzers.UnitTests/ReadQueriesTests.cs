@@ -356,6 +356,31 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Source event subscriptions use the actual receiver and handler")]
+    [InlineData("items[0].Changed += Handler; return items;", "PANEF143")]
+    [InlineData("items[0].Changed -= Handler; return items;", "PANEF143")]
+    [InlineData("items[0].Observed += Handler; return items;", "")]
+    [InlineData("items[0].Observed += () => items.Reverse(); return items;", "")]
+    [InlineData("items[0].FieldEvent += () => items.Reverse(); return items;", "")]
+    [InlineData("Invoked += () => items.Reverse(); return items;", "PANEF143")]
+    [InlineData("Invoked -= () => items.Reverse(); return items;", "")]
+    public async Task SourceEventAccessors(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            private static event Action Invoked { add => value(); remove { } }
+            private static void Handler() { }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public event Action Changed { add => SortKey = int.MaxValue; remove => SortKey = int.MinValue; }
+                public event Action Observed { add => _ = value; remove { } }
+                public event Action? FieldEvent;
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

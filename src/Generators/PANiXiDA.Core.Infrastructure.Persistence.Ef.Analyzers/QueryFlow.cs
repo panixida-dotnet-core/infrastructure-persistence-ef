@@ -302,6 +302,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
             IPropertyReferenceOperation property => property.Instance,
+            IEventReferenceOperation eventReference => eventReference.Instance,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IBinaryOperation { OperatorMethod: not null } binary => binary.LeftOperand,
             ICompoundAssignmentOperation { OperatorMethod: not null } compound => compound.Target,
@@ -431,7 +432,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 CompleteTasks(task, state);
                 break;
             case IPropertyReferenceOperation property when ReadsProperty(property):
-                ApplyPropertyAccessor(property, property.Property.GetMethod, state);
+                ApplyAccessor(property, property.Property.GetMethod, property.Instance, state);
+                break;
+            case IEventAssignmentOperation { EventReference: IEventReferenceOperation eventReference } eventAssignment:
+                var accessor = eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod;
+                ApplyAccessor(eventAssignment, accessor, eventReference.Instance, state, eventAssignment.HandlerValue);
                 break;
             case IConversionOperation { OperatorMethod: { } conversionOperator } conversion when !evaluator.IsStorageViewConversion(conversion):
                 ApplyOperator(conversion, conversionOperator, state, [conversion.Operand]);
@@ -493,7 +498,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     _ => null
                 };
                 if (changed is IPropertyReferenceOperation changedProperty
-                    && ApplyPropertyAccessor(changedProperty, changedProperty.Property.SetMethod, state, operation))
+                    && ApplyAccessor(changedProperty, changedProperty.Property.SetMethod, changedProperty.Instance, state, operation))
                 {
                     break;
                 }
@@ -736,7 +741,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
     {
-        if (target is IPropertyReferenceOperation property && ApplyPropertyAccessor(property, property.Property.SetMethod, state, value))
+        if (target is IPropertyReferenceOperation property
+            && ApplyAccessor(property, property.Property.SetMethod, property.Instance, state, value))
         {
             return;
         }
@@ -916,20 +922,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return helper;
     }
 
-    private bool ApplyPropertyAccessor(IPropertyReferenceOperation property, IMethodSymbol? accessor, QueryState state,
-        IOperation? assignedValue = null)
+    private bool ApplyAccessor(IOperation call, IMethodSymbol? accessor, IOperation? receiver, QueryState state, IOperation? assignedValue = null)
     {
         if (evaluator.SourceHelper(accessor) is not { } method || SourceHelperGraph(method) is not { } body)
         {
             return false;
         }
 
-        var values = method.MethodKind == MethodKind.PropertySet ? ImmutableArray.Create(assignedValue) : [];
-        var result = AnalyzeFunction(body, method, property, state, receiver: property.Instance, valueArguments: values);
+        var values = method.MethodKind == MethodKind.PropertyGet ? [] : ImmutableArray.Create(assignedValue);
+        var result = AnalyzeFunction(body, method, call, state, receiver: receiver, valueArguments: values);
         if (result is null)
         {
-            result = UnknownCallEffects(property, state);
-            if (property.Instance is { } receiver)
+            result = UnknownCallEffects(call, state);
+            if (receiver is not null)
             {
                 InvalidateExposedValue(receiver, result);
             }
@@ -943,7 +948,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.ReplaceWith(result);
         if (method.MethodKind == MethodKind.PropertyGet)
         {
-            state.StoreSourceResult(property, state.Get(property), state.GetOrigins(property));
+            state.StoreSourceResult(call, state.Get(call), state.GetOrigins(call));
         }
 
         return true;

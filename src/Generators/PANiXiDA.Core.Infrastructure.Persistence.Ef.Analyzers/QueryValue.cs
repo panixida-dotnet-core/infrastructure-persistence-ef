@@ -180,7 +180,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (method is not
             {
                 MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet
-                    or MethodKind.Conversion or MethodKind.UserDefinedOperator,
+                    or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator,
                 IsAbstract: false, IsExtern: false
             }
             || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
