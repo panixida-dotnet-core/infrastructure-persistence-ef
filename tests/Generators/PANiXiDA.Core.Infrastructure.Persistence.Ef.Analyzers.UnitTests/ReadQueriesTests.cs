@@ -358,6 +358,9 @@ public sealed class ReadQueriesTests
     [InlineData("items.AsSpan()[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("var view = items.AsSpan().Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("items.AsMemory().Slice(0, 1).Span[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; MemoryMarshal.AsMemory(view).Span[0] = new();", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; var writable = MemoryMarshal.AsMemory(view).Slice(0, 1); writable.Span[0] = new();", "PANEF143,PANEF145")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = new HeroReadModel[1]; MemoryMarshal.AsMemory(view).Span[0] = new();", "")]
     [InlineData("new Span<HeroReadModel>(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
     [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PANEF143,PANEF145")]
@@ -377,6 +380,15 @@ public sealed class ReadQueriesTests
     public async Task SpanViews(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
+    }
+
+    [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
+    [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
+    [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
+    [InlineData("return MemoryMarshal.Cast<HeroReadModel, HeroReadModel>(items.AsSpan()).ToArray();", "")]
+    public async Task ReinterpretedSpans(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} }}", expected, modelAsStruct: true);
     }
 
     [Theory(DisplayName = "Array segments share the backing array and preserve evidence when copied")]
@@ -914,6 +926,7 @@ public sealed class ReadQueriesTests
     [InlineData("var array = " + Sorted + ".ToArray(); ReadOnlySpan<HeroReadModel> span = array; var copy = span.ToArray(); array[0] = new(); return copy;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); var copy = array.AsMemory().ToArray(); copy[0] = new(); return array;", "")]
     [InlineData("var array = " + Project + ".ToArray(); ReadOnlyMemory<HeroReadModel> view = array; return view.ToArray();", "PANEF143")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = " + Sorted + ".ToArray(); return MemoryMarshal.AsMemory(view).ToArray();", "")]
     [InlineData("var list = " + Sorted + ".ToList(); list[^1] = new(); return list;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); var slice = array.AsSpan()[1..]; slice[0] = new(); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); ref var last = ref array.AsSpan()[^1]; last = new(); return array;", "PANEF143,PANEF145")]

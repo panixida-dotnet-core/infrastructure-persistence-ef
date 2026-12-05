@@ -246,7 +246,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var method = call.Method;
         return method.ReturnsByRef && method.Name is "GetArrayDataReference" or "GetReference"
-            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"))
+            && IsMemoryMarshal(method)
             ? call.Source : null;
     }
 
@@ -365,7 +365,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method) || IsStorageView(method)
-            || IsAwaiterAccess(method)
+            || IsAwaiterAccess(method) || IsReinterpretedStorage(method)
             || IsIterationMember(method)
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
@@ -624,7 +624,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsStorageView(IMethodSymbol method) => (method.Name is "AsSpan" or "AsMemory" && IsMemoryExtension(method))
         || (method.Name == "AsSpan" && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal)))
+        || (IsMemoryMarshal(method) && (method.Name == "AsMemory"
+            || (method.Name == "Cast" && method.TypeArguments.Length == 2
+                && PersistenceSymbols.Equal(method.TypeArguments[0], method.TypeArguments[1]))))
         || (method.Name == "Slice" && IsStorageViewType(method.ContainingType));
+
+    private bool IsReinterpretedStorage(IMethodSymbol method) => method.Name is "AsBytes" or "Cast" && IsMemoryMarshal(method);
 
     internal bool SetsListCount(IMethodSymbol method) => method is { Name: "SetCount", IsStatic: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal));
@@ -652,6 +657,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsMemoryExtension(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.MemoryExtensions"));
+
+    private bool IsMemoryMarshal(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"));
 
     internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
 
