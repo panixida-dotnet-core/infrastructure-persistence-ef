@@ -29,6 +29,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "Where", "Take", "Skip", "AsQueryable", "AsAsyncEnumerable", "ToAsyncEnumerable", "AsEnumerable"
     };
 
+    private static readonly HashSet<string> s_primaryOrdering = new(StringComparer.Ordinal)
+    {
+        "Order", "OrderDescending", "OrderBy", "OrderByDescending", "Reverse"
+    };
+
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
         "All", "Any", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "ToArray", "ToArrayAsync",
@@ -166,7 +171,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsPassThrough(method) || IsIterationMember(method))
         {
             var source = Evaluate(Source(call), state);
-            if (s_elementOperators.Contains(name))
+            if (s_elementOperators.Contains(name) || s_primaryOrdering.Contains(name))
             {
                 source &= QueryEvidence.Mapped;
             }
@@ -216,7 +221,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
             || IsIterationMember(method)
-            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
+            || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name)
                 || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
@@ -242,11 +247,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return name is "ConfigureAwait" or "AsTask";
         }
 
-        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
-            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
-            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable")))
+        if (IsLinq(type))
         {
-            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name);
+            return s_sequenceOperators.Contains(name) || s_elementOperators.Contains(name) || IsLinqOrdering(name);
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
@@ -256,6 +259,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private const string EfQueryableExtensions = "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions";
+
+    private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
+
+    private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
     private bool IsEfQueryOption(IMethodSymbol method)
     {
@@ -276,10 +285,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
-            && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable"))
-                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Queryable"))
-                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.AsyncEnumerable"))
-                || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
+            && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
             ? Source(call) : null;
     }
 

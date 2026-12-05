@@ -55,6 +55,19 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "LINQ ordering preserves projection evidence without establishing model sorting")]
+    [InlineData("HeroReadModel", Project + ".OrderBy(item => 0).First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().OrderByDescending(item => 0).ThenBy(item => 0).ThenByDescending(item => 0).First()", "")]
+    [InlineData("HeroReadModel", Project + ".Reverse().First()", "")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.OrderBy(item => 0).First()", "PANEF145")]
+    [InlineData("HeroReadModel[]", Sorted + ".OrderByDescending(item => 0).ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel[]", "((IOrderedQueryable<HeroReadModel>)" + Sorted + ").ThenBy(item => 0).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".OrderBy(item => 0), SortingParameters.None).ToArray()", "")]
+    public async Task LinqOrdering(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
     [Theory(DisplayName = "Awaited and asynchronous materializers use the returned source")]
     [InlineData("await " + Sorted + ".ToArrayAsync().ConfigureAwait(false)", "")]
     [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PANEF143")]
@@ -337,6 +350,9 @@ public sealed class ReadQueriesTests
     [InlineData("void Reset() => query = " + Project + "; Action change = Reset; change();", "PANEF143")]
     [InlineData("Action change = () => { Action inner = () => query = " + Project + "; inner(); }; change();", "PANEF143")]
     [InlineData("Action change = () => GC.KeepAlive(choice); change();", "")]
+    [InlineData("Action log = Console.WriteLine; log();", "")]
+    [InlineData("Action change = choice ? Console.WriteLine : () => query = " + Project + "; change();", "PANEF143")]
+    [InlineData("Action change = choice ? Console.WriteLine : () => query = " + Sorted + "; change();", "")]
     public async Task DelegateEffects(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
@@ -354,6 +370,25 @@ public sealed class ReadQueriesTests
                 return list;
             }
             """, "PANEF143,PANEF145");
+    }
+
+    [Theory(DisplayName = "A collection mutation through a method group follows the bound receiver or argument")]
+    [InlineData("Action<HeroReadModel> add = list.Add; add(new());", "PANEF143,PANEF145", false)]
+    [InlineData("Action reverse = list.Reverse; reverse();", "PANEF143", false)]
+    [InlineData("var alias = list; Action<HeroReadModel> add = alias.Add; alias = []; add(new());", "PANEF143,PANEF145", false)]
+    [InlineData("var separate = new List<HeroReadModel>(); Action<HeroReadModel> add = separate.Add; add(new());", "", false)]
+    [InlineData("Action<HeroReadModel[], HeroReadModel> fill = Array.Fill; fill(array, new());", "PANEF143,PANEF145", true)]
+    public async Task DelegateCollectionMutation(string statement, string expected, bool useArray)
+    {
+        await AnalyzeAsync($$"""
+            public IEnumerable<HeroReadModel> Read(bool choice)
+            {
+                var list = {{Sorted}}.ToList();
+                var array = list.ToArray();
+                {{statement}}
+                return {{(useArray ? "array" : "list")}};
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]

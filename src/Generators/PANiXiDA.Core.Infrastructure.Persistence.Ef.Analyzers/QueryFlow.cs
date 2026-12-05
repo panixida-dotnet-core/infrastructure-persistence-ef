@@ -247,6 +247,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
+            case IMethodReferenceOperation { Instance: { } receiver } reference when CollectionMutation(reference.Method) != QueryEvidence.None:
+                Assign(state, reference, receiver);
+                break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
                 state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod.OriginalDefinition, localCall, state));
                 break;
@@ -359,9 +362,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
                 AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state),
+            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state),
             _ => null
         }).Select(effect => effect ?? new QueryState());
         state.ReplaceWith(Merge(effects));
+    }
+
+    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state)
+    {
+        var effects = state.Copy();
+        var mutation = CollectionMutation(reference.Method);
+        if (mutation != QueryEvidence.None)
+        {
+            effects.InvalidateContents(state.GetOrigins(reference), mutation);
+        }
+
+        ApplyArrayMutation(reference.Method, call, effects);
+        return effects;
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state, bool enumerate = false)
@@ -450,34 +467,48 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
     {
         var method = call.TargetMethod;
-        if (method.ContainingType.SpecialType == SpecialType.System_Array)
+        var mutation = CollectionMutation(method);
+        if (mutation != QueryEvidence.None && call.Instance is { } collection)
         {
-            foreach (var argument in call.Arguments)
-            {
-                var parameter = argument.Parameter?.Name;
-                var invalidated = method.Name switch
-                {
-                    "Reverse" or "Sort" when parameter is "array" or "keys" or "items" => QueryEvidence.Sorted,
-                    "Fill" or "Clear" or "CopyTo" when parameter == "array" => QueryEvidence.Both,
-                    "Copy" or "ConstrainedCopy" when parameter == "destinationArray" => QueryEvidence.Both,
-                    _ => QueryEvidence.None
-                };
-                if (invalidated != QueryEvidence.None)
-                {
-                    Invalidate(state, argument.Value, invalidated);
-                }
-            }
+            Invalidate(state, collection, mutation);
         }
-        else if (call.Instance is { } collection && method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
-        {
-            switch (method.Name)
+
+        ApplyArrayMutation(method, call, state);
+    }
+
+    private static QueryEvidence CollectionMutation(IMethodSymbol method)
+    {
+        return method.ContainingNamespace.ToDisplayString() == "System.Collections.Generic"
+            ? method.Name switch
             {
-                case "Add" or "AddRange" or "Insert" or "InsertRange":
-                    Invalidate(state, collection, QueryEvidence.Both);
-                    break;
-                case "Reverse" or "Sort":
-                    Invalidate(state, collection, QueryEvidence.Sorted);
-                    break;
+                "Add" or "AddRange" or "Insert" or "InsertRange" => QueryEvidence.Both,
+                "Reverse" or "Sort" => QueryEvidence.Sorted,
+                _ => QueryEvidence.None
+            }
+            : QueryEvidence.None;
+    }
+
+    private void ApplyArrayMutation(IMethodSymbol method, IInvocationOperation call, QueryState state)
+    {
+        if (method.ContainingType.SpecialType != SpecialType.System_Array)
+        {
+            return;
+        }
+
+        foreach (var argument in call.Arguments)
+        {
+            var parameter = argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length
+                ? method.Parameters[index].Name : null;
+            var invalidated = method.Name switch
+            {
+                "Reverse" or "Sort" when parameter is "array" or "keys" or "items" => QueryEvidence.Sorted,
+                "Fill" or "Clear" or "CopyTo" when parameter == "array" => QueryEvidence.Both,
+                "Copy" or "ConstrainedCopy" when parameter == "destinationArray" => QueryEvidence.Both,
+                _ => QueryEvidence.None
+            };
+            if (invalidated != QueryEvidence.None)
+            {
+                Invalidate(state, argument.Value, invalidated);
             }
         }
     }
