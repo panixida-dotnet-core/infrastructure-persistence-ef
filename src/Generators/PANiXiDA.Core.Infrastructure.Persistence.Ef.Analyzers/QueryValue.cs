@@ -89,7 +89,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Origins(source, state),
             IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsStorageView(method)
                 => Origins(indexer.Instance, state),
-            IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
+            IObjectCreationOperation creation when creation.Arguments.Length == 1 && (IsValueTask(creation.Type) || IsNullable(creation.Type))
                 => Origins(creation.Arguments[0], state),
             IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
             IInvocationOperation call when IsAnalyzedCall(call) => state.GetOrigins(call).Add(call),
@@ -169,6 +169,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private QueryEvidence Creation(IObjectCreationOperation creation, QueryState state)
     {
+        if (IsNullable(creation.Type))
+        {
+            return creation.Arguments.Length == 0 ? QueryEvidence.Both : Evaluate(creation.Arguments[0], state);
+        }
+
         if (IsValueTask(creation.Type))
         {
             return Evaluate(creation.Arguments.FirstOrDefault(), state);
@@ -371,6 +376,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsValueTask(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
+
+    private static bool IsNullable(ITypeSymbol? type) => type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
 
     private bool IsPassThrough(IMethodSymbol method)
     {
@@ -582,6 +589,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IEnumerator"))
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IEnumerator`1"))
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerator`1"))
+            || IsSpan(type.ContainingType)
             || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }
 
@@ -671,7 +679,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return IsIterationMember(property)
             || (property.Name == "Span" && IsMemory(owner))
             || (property.Name == "Array" && IsArraySegment(owner))
-            || (property.Name == "Value" && owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            || (property.Name == "Value" && IsNullable(owner))
             || (property.Name is "Value" or "ValueOrDefault" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.GenericResult)))
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || IsTaskResult(property);
@@ -687,9 +695,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var type = member.ContainingType;
         return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic"
             || IsReadOnlyCollection(type) || IsArraySegment(type) || IsArraySegment(type.ContainingType)
+            || IsSpan(type) || IsSpan(type.ContainingType)
             || PersistenceSymbols.IsDefinition(type, module.Type(ConfiguredAsyncEnumerable))
             || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }
+
+    internal bool IsSpanEnumeratorCurrent(IPropertySymbol property) =>
+        property.Name == "Current" && IsSpan(property.ContainingType.ContainingType);
 
     private IOperation? PaginationSource(InvocationTarget call) =>
         IsPaginationMethod(call.Method, repository) ? call.Argument(0) : null;

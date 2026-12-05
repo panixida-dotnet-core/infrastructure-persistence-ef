@@ -269,10 +269,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IArrayElementReferenceOperation element:
                 StoreElement(element, element.ArrayReference, state);
                 break;
-            case IPropertyReferenceOperation { Instance: { } instance } indexer when IsRefIndexer(indexer.Property):
-                StoreElement(indexer, instance, state);
+            case IPropertyReferenceOperation { Instance: { } instance } property when IsRefCollectionElement(property.Property):
+                StoreElement(property, instance, state);
                 break;
-            case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefIndexer(property):
+            case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
                 break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
@@ -421,21 +421,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private ImmutableArray<ImmutableHashSet<IOperation>> TaskMembers(IOperation operation, QueryState state) =>
         [.. evaluator.TaskComponents(operation).Select(member => evaluator.AwaitableOrigins(member, state).ToImmutableHashSet())];
 
-    private static object? Storage(IOperation? operation) => operation switch
+    private object? Storage(IOperation? operation) => operation switch
     {
         ILocalReferenceOperation local => local.Local,
         IParameterReferenceOperation parameter => parameter.Parameter,
         IFlowCaptureReferenceOperation capture => capture.Id,
         IArrayElementReferenceOperation element => element,
-        IPropertyReferenceOperation property when IsRefIndexer(property.Property) => property,
-        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefIndexer(property) => indexer,
+        IPropertyReferenceOperation property when IsRefCollectionElement(property.Property) => property,
+        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property) => indexer,
         IInvocationOperation call when call.TargetMethod.ReturnsByRef || call.TargetMethod.ReturnsByRefReadonly => call,
         IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
         IConversionOperation { OperatorMethod: null } conversion => Storage(conversion.Operand),
         _ => null
     };
 
-    private static bool IsRefIndexer(IPropertySymbol property) => property.IsIndexer && (property.ReturnsByRef || property.ReturnsByRefReadonly);
+    private bool IsRefCollectionElement(IPropertySymbol property) => (property.ReturnsByRef || property.ReturnsByRefReadonly)
+        && (property.IsIndexer || evaluator.IsSpanEnumeratorCurrent(property));
 
     private static IOperation? IndexerReceiver(IOperation operation) => operation switch
     {
@@ -444,10 +445,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => null
     };
 
-    private static object? WrittenArgument(IArgumentOperation argument) =>
+    private object? WrittenArgument(IArgumentOperation argument) =>
         argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out ? Storage(argument.Value) : null;
 
-    private static void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
+    private void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
     {
         foreach (var argument in arguments)
         {

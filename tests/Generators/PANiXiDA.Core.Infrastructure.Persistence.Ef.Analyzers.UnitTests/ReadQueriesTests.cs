@@ -394,6 +394,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
     [InlineData("ref var first = ref items[0]; first = new();", "PANEF143,PANEF145")]
     [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PANEF143,PANEF145")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); if (iterator.MoveNext()) { ref var first = ref iterator.Current; first = new(); }", "PANEF143,PANEF145")]
     [InlineData("ref var first = ref MemoryMarshal.GetArrayDataReference(items); first = new();", "PANEF143,PANEF145")]
     [InlineData("ref var first = ref MemoryMarshal.GetReference(items.AsSpan()); first = new();", "PANEF143,PANEF145")]
     [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref MemoryMarshal.GetArrayDataReference(items));", "PANEF143,PANEF145")]
@@ -859,6 +860,16 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ {body} }}", expected);
     }
 
+    [Theory(DisplayName = "Span enumerators preserve mapping and observe their backing storage")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
+    [InlineData("ReadOnlySpan<HeroReadModel> span = items; var iterator = span.GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); items[0] = new(); return iterator.MoveNext() ? iterator.Current : null;", "PANEF145")]
+    [InlineData("var iterator = new Span<HeroReadModel>(new HeroReadModel[] { new() }).GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "PANEF145")]
+    public async Task SpanEnumeration(string body, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read(bool choice) {{ var items = {Project}.ToArray(); {body} }}", expected);
+    }
+
     [Theory(DisplayName = "Copied ranges preserve order and mapping independently of the source collection")]
     [InlineData("var list = " + Sorted + ".ToList(); return list.GetRange(index: 0, count: 1);", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var copy = list.GetRange(0, 1); list.Add(new()); return copy;", "")]
@@ -1086,6 +1097,16 @@ public sealed class ReadQueriesTests
                 return mapped.Value;
             }
             """, "", modelAsStruct: true);
+    }
+
+    [Theory(DisplayName = "Nullable construction preserves evidence of the wrapped struct")]
+    [InlineData("new Nullable<HeroReadModel>(" + Project + ".First())", "")]
+    [InlineData("new HeroReadModel?(" + Project + ".First())", "")]
+    [InlineData("new Nullable<HeroReadModel>()", "")]
+    [InlineData("new Nullable<HeroReadModel>(new HeroReadModel())", "PANEF145")]
+    public async Task NullableConstruction(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {expression};", expected, modelAsStruct: true);
     }
 
     [Theory(DisplayName = "Creating an unused iterator does not apply its captured writes")]
