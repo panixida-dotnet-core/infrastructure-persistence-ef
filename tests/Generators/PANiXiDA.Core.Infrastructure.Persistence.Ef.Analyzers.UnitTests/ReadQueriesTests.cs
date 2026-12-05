@@ -475,6 +475,16 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel? Read(HeroReadModel candidate) {{ {body} }}", expected);
     }
 
+    [Theory(DisplayName = "A collection expression targeting a set retains mapping without inheriting ordering")]
+    [InlineData("SortedSet", Sorted, "PANEF143")]
+    [InlineData("HashSet", Sorted, "PANEF143")]
+    [InlineData("SortedSet", "new[] { new HeroReadModel() }", "PANEF143,PANEF145")]
+    [InlineData("List", Sorted, "")]
+    public async Task CollectionExpressionTargetOrdering(string type, string source, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ {type}<HeroReadModel> items = [.. {source}]; return items.ToArray(); }}", expected);
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
@@ -1174,6 +1184,23 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "EF ForEachAsync observes its action while allowing an empty input")]
+    [InlineData("await Query.ForEachAsync(item => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("var pending = Query.ForEachAsync(item => { query = " + Project + "; }); await pending.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("query = " + Project + "; await Query.ForEachAsync(item => { query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("await Query.ForEachAsync(item => GC.KeepAlive(item));", "")]
+    public async Task EfAsyncActions(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
     [InlineData("_ = items.ToArray();", "PANEF143")]
@@ -1496,6 +1523,54 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "Suppressing task exceptions retains the faulted execution path")]
+    [InlineData("await Sort();", "")]
+    [InlineData("await Sort().ConfigureAwait(ConfigureAwaitOptions.None);", "")]
+    [InlineData("await Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);", "PANEF143")]
+    [InlineData("var configured = Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); await configured;", "PANEF143")]
+    [InlineData("var pending = Sort(); await pending.ConfigureAwait(choice ? ConfigureAwaitOptions.SuppressThrowing : ConfigureAwaitOptions.None);", "PANEF143")]
+    public async Task SuppressedTaskFaults(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Project}};
+                async Task Sort()
+                {
+                    await Task.Yield();
+                    if (choice) throw new Exception();
+                    query = {{Sorted}};
+                }
+
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Fact(DisplayName = "A suppressed fault retains a query change from before the throw")]
+    public async Task EffectsBeforeSuppressedFault()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
+                async Task Change()
+                {
+                    await Task.Yield();
+                    if (choice)
+                    {
+                        query = {{Project}};
+                        throw new Exception();
+                    }
+                }
+
+                await Change().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                return query.ToArray();
+            }
+            """, "PANEF143");
     }
 
     [Theory(DisplayName = "Task.Run observes delegate effects when it completes")]

@@ -19,7 +19,7 @@ internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
     private readonly Dictionary<object, ImmutableHashSet<object>> _references;
-    private readonly Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>> _pendingTasks;
+    private readonly Dictionary<IOperation, TaskCompletion> _pendingTasks;
     private readonly HashSet<IOperation> _pendingAsyncCallbacks;
     private readonly Dictionary<IOperation, ImmutableHashSet<IOperation>> _copiedElements;
     private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
@@ -41,7 +41,7 @@ internal sealed class QueryState
     {
         _values = new Dictionary<object, QueryValueState>(state._values);
         _references = new Dictionary<object, ImmutableHashSet<object>>(state._references);
-        _pendingTasks = new Dictionary<IOperation, ImmutableDictionary<object, CompletionChange>>(state._pendingTasks);
+        _pendingTasks = new Dictionary<IOperation, TaskCompletion>(state._pendingTasks);
         _pendingAsyncCallbacks = new HashSet<IOperation>(state._pendingAsyncCallbacks);
         _copiedElements = new Dictionary<IOperation, ImmutableHashSet<IOperation>>(state._copiedElements);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
@@ -185,25 +185,30 @@ internal sealed class QueryState
 
     internal void ForgetStorage(object storage) => AssignStorage(storage, QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
 
-    internal void RecordCompletion(IOperation task, QueryState started, QueryState completed)
+    internal void RecordCompletion(IOperation task, QueryState started, QueryState? completed, QueryState? observed)
     {
-        var changes = started._values.Where(pair => !pair.Value.SameAs(completed.Read(pair.Key)))
-            .ToImmutableDictionary(pair => pair.Key, pair => new CompletionChange(Read(pair.Key), completed.Read(pair.Key)));
-        if (changes.Count > 0)
+        var successful = ChangesTo(completed);
+        var suppressing = ChangesTo(observed);
+        if (successful.Count > 0 || suppressing.Count > 0)
         {
-            _pendingTasks[task] = changes;
+            _pendingTasks[task] = new TaskCompletion(successful, suppressing);
         }
+
+        ImmutableDictionary<object, CompletionChange> ChangesTo(QueryState? result) => result is null
+            ? ImmutableDictionary<object, CompletionChange>.Empty
+            : started._values.Where(pair => !pair.Value.SameAs(result.Read(pair.Key)))
+                .ToImmutableDictionary(pair => pair.Key, pair => new CompletionChange(Read(pair.Key), result.Read(pair.Key)));
     }
 
-    internal void CompleteTask(IOperation task)
+    internal void CompleteTask(IOperation task, bool suppressThrowing)
     {
-        if (!_pendingTasks.TryGetValue(task, out var changes))
+        if (!_pendingTasks.TryGetValue(task, out var completion))
         {
             return;
         }
 
         _pendingTasks.Remove(task);
-        foreach (var pair in changes)
+        foreach (var pair in suppressThrowing ? completion.Suppressing : completion.Successful)
         {
             var current = Read(pair.Key);
             _values[pair.Key] = current.SameAs(pair.Value.Pending) ? pair.Value.Completed : current.Merge(pair.Value.Completed);
@@ -384,6 +389,9 @@ internal sealed class QueryState
         first == second || (first.Count == second.Count && first.All(pair => second.TryGetValue(pair.Key, out var change)
             && change.Pending.SameAs(pair.Value.Pending) && change.Completed.SameAs(pair.Value.Completed)));
 
+    private static bool SameChanges(TaskCompletion first, TaskCompletion second) =>
+        SameChanges(first.Successful, second.Successful) && SameChanges(first.Suppressing, second.Suppressing);
+
     private object Key(object storage) => storage is CaptureId capture ? (_scope, capture) : storage;
 
     private QueryValueState Read(object storage) =>
@@ -426,6 +434,12 @@ internal sealed class QueryState
         internal QueryValueState Merge(QueryValueState other) => new(Evidence & other.Evidence, Origins.Union(other.Origins));
 
         internal bool SameAs(QueryValueState other) => Evidence == other.Evidence && Origins.SetEquals(other.Origins);
+    }
+
+    private readonly struct TaskCompletion(ImmutableDictionary<object, CompletionChange> successful, ImmutableDictionary<object, CompletionChange> suppressing)
+    {
+        internal ImmutableDictionary<object, CompletionChange> Successful { get; } = successful;
+        internal ImmutableDictionary<object, CompletionChange> Suppressing { get; } = suppressing;
     }
 
     private readonly struct CompletionChange(QueryValueState pending, QueryValueState completed)

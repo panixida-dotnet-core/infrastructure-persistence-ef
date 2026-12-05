@@ -149,7 +149,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
             IArrayCreationOperation array => ArrayCreation(array, state),
-            ICollectionExpressionOperation collection => Collection(collection.Elements, state),
+            ICollectionExpressionOperation collection => Collection(collection.Elements, state, collection.Type),
             ISpreadOperation spread => Evaluate(spread.Operand, state),
             { ConstantValue: { HasValue: true, Value: null } } => QueryEvidence.Both,
             _ => QueryEvidence.None
@@ -170,7 +170,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? QueryEvidence.Both : QueryEvidence.None;
     }
 
-    private QueryEvidence Collection(IEnumerable<IOperation> elements, QueryState state)
+    private QueryEvidence Collection(IEnumerable<IOperation> elements, QueryState state, ITypeSymbol? targetType = null)
     {
         var values = elements.ToArray();
         if (values.Length == 0)
@@ -180,7 +180,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (values.Length == 1 && values[0] is ISpreadOperation spread)
         {
-            return Evaluate(spread.Operand, state);
+            var evidence = Evaluate(spread.Operand, state);
+            return targetType is INamedTypeSymbol target && (IsSet(target) || target.AllInterfaces.Any(IsSet))
+                ? evidence & QueryEvidence.Mapped : evidence;
         }
 
         return values.All(value => Evaluate(value, state).HasFlag(QueryEvidence.Mapped))
@@ -270,7 +272,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
         }
 
-        return AliasedSource(call) is { } alias ? InputOrigins(alias, state) : ImmutableHashSet.Create<IOperation>(call.Operation);
+        if (AliasedSource(call) is { } alias)
+        {
+            var origins = InputOrigins(alias, state);
+            return MaySuppressTaskExceptions(call) ? origins.Add(call.Operation) : origins;
+        }
+
+        return ImmutableHashSet.Create<IOperation>(call.Operation);
     }
 
     internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
@@ -603,8 +611,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 case IAwaitOperation:
                     return true;
                 case IConversionOperation { OperatorMethod: null }:
+                    current = parent;
+                    break;
                 case IInvocationOperation wrapper when wrapper.Instance == current && IsAwaitable(wrapper.TargetMethod.ContainingType)
                     && wrapper.TargetMethod.Name is "ConfigureAwait" or "AsTask":
+                    if (MaySuppressTaskExceptions(new InvocationTarget(wrapper)))
+                    {
+                        return false;
+                    }
+
                     current = parent;
                     break;
                 default:
@@ -615,14 +630,33 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return false;
     }
 
+    internal bool MaySuppressTaskExceptions(IOperation operation, QueryState state) => Origins(operation, state)
+        .OfType<IInvocationOperation>().Any(call => MaySuppressTaskExceptions(new InvocationTarget(call)));
+
+    private bool MaySuppressTaskExceptions(InvocationTarget call)
+    {
+        if (call.Method.Name != "ConfigureAwait" || !PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Threading.Tasks.Task")))
+        {
+            return false;
+        }
+
+        var options = module.Type("System.Threading.Tasks.ConfigureAwaitOptions");
+        return call.Argument("options") is { Parameter.Type: { } type } argument && PersistenceSymbols.IsDefinition(type, options)
+            && (argument.Value.ConstantValue is not { HasValue: true, Value: int flags }
+                || options?.GetMembers("SuppressThrowing").FirstOrDefault() is IFieldSymbol { ConstantValue: int mask } && (flags & mask) != 0);
+    }
+
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
         || IsAsyncLinq(type);
 
     private bool IsAsyncLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"));
 
-    internal bool IsAsyncLinqTerminal(IMethodSymbol method) =>
-        IsAsyncLinq(method.ContainingType) && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
+    private bool IsEfAsyncAction(IMethodSymbol method) => method.Name == "ForEachAsync"
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
+
+    internal bool IsAsyncSequenceTerminal(IMethodSymbol method) =>
+        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method)) && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
 
     internal IArgumentOperation? Selector(InvocationTarget call) =>
         call.Method.Name == "Select" && IsLinq(call.Method.ContainingType) ? call.Argument("selector") : null;
@@ -671,7 +705,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 => call.Argument(0),
             _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
-            _ when IsAsyncLinqTerminal(call.Method) => call.Source,
+            _ when IsAsyncSequenceTerminal(call.Method) => call.Source,
             _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
                 && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
             _ => null
@@ -738,7 +772,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [];
         }
 
-        if (IsCollectionCallbackApi(call.Method))
+        if (IsCollectionCallbackApi(call.Method) || IsEfAsyncAction(call.Method))
         {
             var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
                 call.Source is { } source ? ImmutableHashSet.Create(source) : []);
