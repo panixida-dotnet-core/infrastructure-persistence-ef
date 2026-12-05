@@ -781,7 +781,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
 
     internal bool IsAsyncSequenceTerminal(IMethodSymbol method) =>
-        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method)) && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
+        (IsAsyncLinq(method.ContainingType) || IsEfAsyncAction(method) || IsDictionaryMaterialization(method))
+        && method.ReturnType is INamedTypeSymbol result && IsAwaitable(result);
 
     internal IArgumentOperation? Selector(InvocationTarget call) => call.Method.Name switch
     {
@@ -793,8 +794,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsCollectionConversion(IMethodSymbol method) => method.Name == "ConvertAll"
         && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType));
 
-    internal bool IsDictionaryMaterialization(IMethodSymbol method) => method.Name == "ToDictionary"
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+    internal bool IsDictionaryMaterialization(IMethodSymbol method) => method.Name switch
+    {
+        "ToDictionary" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")),
+        "ToDictionaryAsync" => IsAsyncLinq(method.ContainingType)
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions)),
+        _ => false
+    };
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
@@ -945,7 +951,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var method = call.Method.OriginalDefinition;
-        if (!PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) && !IsAsyncLinq(method.ContainingType))
+        if (!PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) && !IsAsyncLinq(method.ContainingType)
+            && !IsDictionaryMaterialization(method))
         {
             return [];
         }

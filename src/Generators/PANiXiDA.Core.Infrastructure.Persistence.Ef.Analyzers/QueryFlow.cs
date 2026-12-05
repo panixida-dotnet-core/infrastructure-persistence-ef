@@ -1032,39 +1032,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var count = evaluator.EagerCallbackCount(call);
-        var createsDictionary = evaluator.IsDictionaryMaterialization(call.Method);
-        var valueSelector = createsDictionary ? call.Argument("elementSelector") : null;
-        if (createsDictionary && valueSelector is null)
-        {
-            state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
-        }
-
-        var conversionSorting = QueryEvidence.None;
-        var usesCallbackValues = convertsCollection || valueSelector is not null;
-        if (convertsCollection)
-        {
-            conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
-        }
-
-        if (usesCallbackValues)
-        {
-            state.Assign(call.Operation, QueryEvidence.Mapped, []);
-        }
-
-        if (ApplyCallbackEffects(call, state, count, valueSelector) && asyncTerminal)
+        if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
-        }
-
-        if (usesCallbackValues)
-        {
-            if (evaluator.HasReferenceElements)
-            {
-                state.RecordCopiedElements(call.Operation, evaluator.ElementCollectionOrigins(state.GetOrigins(call.Operation), state));
-            }
-
-            var evidence = conversionSorting | (state.Get(call.Operation) & QueryEvidence.Mapped);
-            state.Assign(call.Operation, evidence, ImmutableHashSet.Create<IOperation>(call.Operation));
         }
     }
 
@@ -1111,7 +1081,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => false
     };
 
-    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count, IArgumentOperation? valueSelector = null)
+    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
     {
         var aggregates = evaluator.IsSupportedAggregate(call.Method);
         if (aggregates)
@@ -1122,8 +1092,38 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var resultSelector = aggregates ? call.Argument("resultSelector") : null;
         var callbacks = call.Operation.Arguments.Where(argument => argument != resultSelector
             && call.Parameter(argument)?.Type.TypeKind == TypeKind.Delegate);
-        var returnsResult = evaluator.IsCollectionConversion(call.Method) || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
+        var convertsCollection = evaluator.IsCollectionConversion(call.Method);
+        var createsDictionary = evaluator.IsDictionaryMaterialization(call.Method);
+        var valueSelector = createsDictionary ? call.Argument("elementSelector") : null;
+        var usesCallbackValues = convertsCollection || valueSelector is not null;
+        var conversionSorting = QueryEvidence.None;
+        if (convertsCollection)
+        {
+            conversionSorting = count is 0 ? QueryEvidence.Sorted : state.Get(call.Operation) & QueryEvidence.Sorted;
+        }
+
+        if (usesCallbackValues)
+        {
+            state.Assign(call.Operation, QueryEvidence.Mapped, []);
+        }
+        else if (createsDictionary)
+        {
+            state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, []);
+        }
+
+        var returnsResult = convertsCollection || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector);
+        if (usesCallbackValues)
+        {
+            if (evaluator.HasReferenceElements)
+            {
+                state.RecordCopiedElements(call.Operation, evaluator.ElementCollectionOrigins(state.GetOrigins(call.Operation), state));
+            }
+
+            var evidence = conversionSorting | (state.Get(call.Operation) & QueryEvidence.Mapped);
+            state.Assign(call.Operation, evidence, ImmutableHashSet.Create<IOperation>(call.Operation));
+        }
+
         return resultSelector is null ? invoked : ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false);
     }
 
