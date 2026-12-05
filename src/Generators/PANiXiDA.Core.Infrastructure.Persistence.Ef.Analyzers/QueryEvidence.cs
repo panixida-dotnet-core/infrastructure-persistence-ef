@@ -40,6 +40,18 @@ internal sealed class QueryState
         _values[target] = new QueryValueState(evidence, origins);
     }
 
+    internal void ReplaceWith(QueryState? state)
+    {
+        _values.Clear();
+        if (state is not null)
+        {
+            foreach (var pair in state._values)
+            {
+                _values.Add(pair.Key, pair.Value);
+            }
+        }
+    }
+
     internal void Forget(object target)
     {
         _values.Remove(target);

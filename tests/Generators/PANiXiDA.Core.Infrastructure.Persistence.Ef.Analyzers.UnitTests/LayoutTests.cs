@@ -15,6 +15,20 @@ public sealed class LayoutTests
             public static class HeroName { public const int MaxLength = 40; }
             """));
 
+    [Fact(DisplayName = "Navigation checking leaves cross-module lookalikes outside the sibling domain")]
+    public async Task MissingSiblingDomain()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Child.cs", """
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            {
+                public int HeroId { get; init; }
+            }
+            """)], ["ef_mapping"]);
+        Assert.Empty(diagnostics);
+    }
+
     [Theory(DisplayName = "Repository names preserve irregular plurals and layout checks the project-relative path")]
     [InlineData("Child", "Children", "ChildrenRepository", "Children", true, "")]
     [InlineData("Hero", "Heroes", "HeroRepository", "Hero", false, "PANEF073,PANEF075,PANEF091")]
@@ -62,6 +76,34 @@ public sealed class LayoutTests
                 }
                 """)], ["layout"], references: domain ? [s_domain.Value] : []);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "The database model identifies the aggregate of an EF read repository")]
+    [InlineData("HeroReadDbModel", "", "")]
+    [InlineData("Hero", "PANEF081", "")]
+    [InlineData("RenamedDbModel", "PANEF081", "PANEF074")]
+    public async Task RepositoryDatabaseFeature(string type, string suffix, string adapter)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/HeroesReadRepository.cs", $$"""
+                using Microsoft.EntityFrameworkCore;
+                using Sample.Game.Infrastructure.Persistence.Core;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
+                internal sealed class {{type}} : ReadDbModel<int>;
+                internal sealed class HeroesReadRepository(GameReadDbContext context)
+                    : EfReadRepository<GameReadDbContext, int, {{type}}>(context);
+                """),
+             ("Persistence/Core/GameReadDbContext.cs", """
+                using Microsoft.EntityFrameworkCore;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+                namespace Sample.Game.Infrastructure.Persistence.Core;
+                internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                    : ReadDbContext<GameReadDbContext>(options);
+                """)], ["layout"], references: s_domain.Value);
+        Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PANEF074" or "PANEF076").Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(suffix, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id == "PANEF081").Select(diagnostic => diagnostic.Id)));
     }
 
     [Theory(DisplayName = "DbContext class names and namespaces are checked against the project module")]
@@ -131,6 +173,39 @@ public sealed class LayoutTests
             """;
         Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], ["layout"], "Sample.Game.Worker"));
         Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], []));
+    }
+
+    [Fact(DisplayName = "Namespace checking remains available without project directory metadata")]
+    public async Task MetadataOnlyLayout()
+    {
+        const string source = """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            namespace Sample.Game.Infrastructure.Persistence.Core;
+            internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                : ReadDbContext<GameReadDbContext>(options);
+            """;
+        var files = new[] { ("/workspace/linked/GameReadDbContext.cs", source) };
+        var withProjectRoot = await PersistenceWorkspace.AnalyzeAsync(files, ["layout"]);
+        Assert.Equal(["PANEF088"], withProjectRoot.Select(diagnostic => diagnostic.Id));
+
+        var metadataOnly = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false);
+        Assert.Empty(await PersistenceWorkspace.AnalyzeConfiguredAsync(files, metadataOnly));
+    }
+
+    [Fact(DisplayName = "A source-specific option overrides the global convention group")]
+    public async Task OptionOverride()
+    {
+        var options = new PersistenceWorkspace.Configuration(["layout"], forSource: new Dictionary<string, string>
+        {
+            ["panixida_ef.layout"] = "false"
+        });
+        var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync([("Context.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
+            internal sealed class Incorrect(DbContextOptions<Incorrect> options) : ReadDbContext<Incorrect>(options);
+            """)], options);
+        Assert.Empty(diagnostics);
     }
 
     [Theory(DisplayName = "Migration placement checks generated source and snapshots")]

@@ -51,6 +51,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
             ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
             IInvocationOperation call => Invocation(call, state),
             IObjectCreationOperation creation => Creation(creation, state),
+            IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
+            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
+                => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
             IArrayCreationOperation array => ArrayCreation(array, state),
@@ -174,7 +177,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
         }
 
         return (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name)
-                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult"))
+                || method.Name is "ConfigureAwait" or "AsTask" or "FromResult" or "TagWith" or "TagWithCallSite"))
             || (method.Name == "Success" && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceSymbols.Result)))
             || (method.Name == "ProjectTo" && MatchesMapper(owner, method))
             || (method.Name == "ApplySorting" && MatchesSorter(owner, method))
@@ -201,10 +204,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
         if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
             || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Queryable"))
-            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable"))
-            || PersistenceSymbols.IsDefinition(type, module.Type("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")))
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.AsyncEnumerable")))
         {
             return s_sequenceOperators.Contains(name);
+        }
+
+        if (PersistenceSymbols.IsDefinition(type, module.Type("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions")))
+        {
+            return s_sequenceOperators.Contains(name) || name is "TagWith" or "TagWithCallSite";
         }
 
         return name == "ToArray" && PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
@@ -212,6 +219,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IN
 
     private static IOperation? Source(IInvocationOperation call) =>
         call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value;
+
+    private bool IsCollectionIndexer(IPropertySymbol property)
+    {
+        var owner = property.ContainingType.OriginalDefinition;
+        return property.IsIndexer && (owner.SpecialType is SpecialType.System_Collections_Generic_IList_T
+            or SpecialType.System_Collections_Generic_IReadOnlyList_T
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1")));
+    }
 
     private bool IsValueProperty(IPropertySymbol property)
     {

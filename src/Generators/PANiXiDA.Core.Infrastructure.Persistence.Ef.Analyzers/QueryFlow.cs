@@ -4,11 +4,12 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
-internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
+internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken,
+    HashSet<IMethodSymbol> activeFunctions)
 {
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken)
     {
-        return new QueryFlow(graph, evaluator, cancellationToken).AnalyzeRegion(graph.Root, new QueryState()).Returns
+        return new QueryFlow(graph, evaluator, cancellationToken, new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default)).AnalyzeRegion(graph.Root, new QueryState()).Returns
             ?? QueryEvidence.Both;
     }
 
@@ -69,8 +70,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var results = returned.Concat(yields.Values).ToArray();
         QueryEvidence? result = results.Length > 0
             ? results.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
-        var completed = Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
-            .Select(pair => pair.Value));
+        var completed = region.Kind == ControlFlowRegionKind.Root
+            ? (outputs.TryGetValue(region.LastBlockOrdinal, out var exit) ? exit : null)
+            : Merge(edges.Where(pair => pair.Key.Semantics == ControlFlowBranchSemantics.StructuredExceptionHandling)
+                .Select(pair => pair.Value));
         return (result, completed);
 
         void Propagate(ControlFlowBranch? branch, QueryState output)
@@ -145,7 +148,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static ControlFlowRegion ExecutingRegion(BasicBlock block)
     {
         var region = block.EnclosingRegion;
-        while (region.Kind != ControlFlowRegionKind.Finally && region.EnclosingRegion is { } parent)
+        while (region.Kind is not (ControlFlowRegionKind.Root or ControlFlowRegionKind.Finally) && region.EnclosingRegion is { } parent)
         {
             region = parent;
         }
@@ -232,6 +235,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
+            case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
+                ApplyLocalFunction(localCall, state);
+                break;
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
                 break;
@@ -300,6 +306,45 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Invalidate(QueryState state, IOperation target, QueryEvidence invalidated) =>
         state.InvalidateContents(evaluator.Origins(target, state), invalidated);
+
+    private void ApplyLocalFunction(IInvocationOperation call, QueryState state)
+    {
+        var method = call.TargetMethod.OriginalDefinition;
+        for (ControlFlowGraph? scope = graph; scope is not null; scope = scope.Parent)
+        {
+            if (!scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
+            {
+                continue;
+            }
+
+            if (!activeFunctions.Add(method))
+            {
+                break;
+            }
+
+            try
+            {
+                var function = scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
+                var completion = new QueryFlow(function, evaluator, cancellationToken, activeFunctions).AnalyzeRegion(function.Root, state).Completed;
+                if (method.IsAsync && call.Parent is not IAwaitOperation)
+                {
+                    state.Intersect(completion ?? new QueryState());
+                }
+                else
+                {
+                    state.ReplaceWith(completion);
+                }
+
+                return;
+            }
+            finally
+            {
+                activeFunctions.Remove(method);
+            }
+        }
+
+        state.ReplaceWith(null);
+    }
 
     private void ApplyCollectionMutation(IInvocationOperation call, QueryState state)
     {

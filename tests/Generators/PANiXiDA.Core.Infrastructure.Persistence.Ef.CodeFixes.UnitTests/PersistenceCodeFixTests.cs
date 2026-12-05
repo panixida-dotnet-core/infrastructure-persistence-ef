@@ -223,6 +223,28 @@ public sealed class PersistenceCodeFixTests
         Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
     }
 
+    [Fact(DisplayName = "A rename cannot introduce a type that collides with an existing namespace")]
+    public async Task RenameNamespaceCollision()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var otherId = DocumentId.CreateNewId(document.Project.Id);
+        var solution = document.Project.Solution.AddDocument(otherId, "Extension.cs", SourceText.From("""
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.HeroesRepository;
+            internal sealed class Extension;
+            """), filePath: PersistenceWorkspace.Root + "Extension.cs");
+        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073"));
+    }
+
+    [Fact(DisplayName = "File-local repositories are left for manual correction")]
+    public async Task FileLocalRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs",
+            ReadRepository.Replace("internal class Adapter", "file class Adapter", StringComparison.Ordinal));
+        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+    }
+
     [Fact(DisplayName = "A correct type name in the wrong file remains a path diagnostic")]
     public async Task FileOnlyViolation()
     {
@@ -230,6 +252,47 @@ public sealed class PersistenceCodeFixTests
         var source = WriteRepository.Replace("class OldRepository", "class HeroesRepository", StringComparison.Ordinal);
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "OldRepository.cs", source);
         Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
+    [Theory(DisplayName = "A stale ILIKE diagnostic does not edit a changed invocation")]
+    [InlineData("""EF.Functions.ILike(matchExpression: value, pattern: $"%{value.Trim()}%")""")]
+    [InlineData("""EF.Functions.ILike(value, $"%{value.Trim()}%", "!")""")]
+    [InlineData("string.Equals(value, value)")]
+    [InlineData("Unknown(value)")]
+    public async Task StaleInvocation(string expression)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ILike.Replace("""EF.Functions.ILike(value, $"%{value.Trim()}%")""", expression, StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
+        var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
+        var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().First();
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target, "PANEF146", "NameArguments", "true"));
+    }
+
+    [Theory(DisplayName = "A stale type diagnostic is checked against the current declaration")]
+    [InlineData("PANEF091", "SealType", "true")]
+    [InlineData("PANEF073", "ExpectedName", "Adapter")]
+    [InlineData("PANEF073", "ExpectedName", "Invalid Name")]
+    public async Task StaleDeclaration(string id, string key, string value)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("internal class Adapter", "internal sealed class Adapter", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
+        var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>().Single();
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target, id, key, value));
+    }
+
+    private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, SyntaxNode node, string id,
+        string property, string value)
+    {
+        var descriptor = new PersistenceArchitectureAnalyzer().SupportedDiagnostics.Single(rule => rule.Id == id);
+        var diagnostic = Diagnostic.Create(descriptor, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(property, value),
+            "Stale diagnostic");
+        var actions = new List<CodeAction>();
+        var provider = new PersistenceConventionCodeFixProvider();
+        await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), TestContext.Current.CancellationToken));
+        return actions;
     }
 
     [Fact(DisplayName = "A substring violation with named arguments and a SQL null guard has no safe fix")]
