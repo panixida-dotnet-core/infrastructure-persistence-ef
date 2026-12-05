@@ -630,7 +630,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
-        if (evaluator.EnumerationSource(call) is { } source)
+        foreach (var source in evaluator.EnumerationSources(call))
         {
             ApplyDeferredEffects(source, state);
         }

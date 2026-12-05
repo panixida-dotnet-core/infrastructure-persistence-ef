@@ -560,28 +560,39 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     module.Type("Microsoft.EntityFrameworkCore.RelationalQueryableExtensions")));
     }
 
-    internal IOperation? EnumerationSource(InvocationTarget call)
+    internal IEnumerable<IOperation> EnumerationSources(InvocationTarget call)
     {
         var owner = call.Method.ContainingType;
         var name = call.Method.Name;
-        if (name is "MoveNext" or "MoveNextAsync")
+        if (name is "SequenceEqual" or "SequenceEqualAsync" && IsLinq(owner))
         {
-            return IsEnumerator(owner) ? call.Receiver : null;
+            if (call.Source is { } first)
+            {
+                yield return first;
+            }
+
+            if (call.SecondInput is { } second)
+            {
+                yield return second;
+            }
+
+            yield break;
         }
 
-        if (name is "AddRange" or "InsertRange" && IsList(owner))
+        var source = name switch
         {
-            return call.Argument("collection");
-        }
+            "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
+            "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
+            _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
+            _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+                && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
+            _ => null
+        };
 
-        if (s_eagerSetOperators.Contains(name) && IsSet(owner))
+        if (source is not null)
         {
-            return call.Argument("other");
+            yield return source;
         }
-
-        return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
-            && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
-            ? call.Source : null;
     }
 
     internal static int? ForEachCount(InvocationTarget call)

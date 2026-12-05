@@ -906,6 +906,25 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "SequenceEqual consumes deferred callbacks from either input")]
+    [InlineData("_ = sequence.SequenceEqual(new[] { 0 });", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.SequenceEqual(sequence);", "PANEF143")]
+    [InlineData("_ = Enumerable.SequenceEqual(second: sequence, first: new[] { 0 });", "PANEF143")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, bool> compare = Enumerable.SequenceEqual; _ = compare(new[] { 0 }, sequence);", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.SequenceEqual(new[] { 0 });", "")]
+    public async Task SequenceComparisonEffects(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var sequence = new[] { 0 }.Where(item => { query = {{Project}}; return true; });
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
     [InlineData("_ = items.ToArray();", "PANEF143")]
