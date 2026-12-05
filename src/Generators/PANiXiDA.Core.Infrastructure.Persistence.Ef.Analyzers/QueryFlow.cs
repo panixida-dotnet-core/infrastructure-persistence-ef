@@ -301,8 +301,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var receiver = operation switch
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
-            IPropertyReferenceOperation { Arguments.Length: > 0 } property => property.Instance,
-            IPropertyReferenceOperation { Type.IsReferenceType: true } property => property.Instance,
+            IPropertyReferenceOperation property => property.Instance,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
@@ -429,6 +428,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
                 CompleteTasks(task, state);
                 break;
+            case IPropertyReferenceOperation property when ReadsProperty(property):
+                ApplyPropertyAccessor(property, property.Property.GetMethod, state);
+                break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
                 break;
@@ -464,6 +466,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     IIncrementOrDecrementOperation increment => increment.Target,
                     _ => null
                 };
+                if (changed is IPropertyReferenceOperation changedProperty
+                    && ApplyPropertyAccessor(changedProperty, changedProperty.Property.SetMethod, state, operation))
+                {
+                    break;
+                }
+
                 if (Storage(changed) is { } changedStorage)
                 {
                     state.ForgetStorage(changedStorage);
@@ -702,6 +710,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
     {
+        if (target is IPropertyReferenceOperation property && ApplyPropertyAccessor(property, property.Property.SetMethod, state, value))
+        {
+            return;
+        }
+
         var storage = Storage(target);
         if (QueryValue.TupleVariable(target) is { } tupleVariable)
         {
@@ -861,14 +874,64 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default, IOperation? receiver = null)
     {
+        var helper = SourceHelperGraph(method);
+        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
+            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance);
+    }
+
+    private ControlFlowGraph? SourceHelperGraph(IMethodSymbol method)
+    {
         if (!functions.SourceHelpers.TryGetValue(method, out var helper))
         {
             helper = evaluator.SourceHelperGraph(method, cancellationToken);
             functions.SourceHelpers.Add(method, helper);
         }
 
-        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
-            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance);
+        return helper;
+    }
+
+    private bool ApplyPropertyAccessor(IPropertyReferenceOperation property, IMethodSymbol? accessor, QueryState state,
+        IOperation? assignedValue = null)
+    {
+        if (evaluator.SourceHelper(accessor) is not { } method || SourceHelperGraph(method) is not { } body)
+        {
+            return false;
+        }
+
+        var result = AnalyzeFunction(body, method, property, state, receiver: property.Instance, assignedValue: assignedValue);
+        if (result is null)
+        {
+            result = UnknownCallEffects(property, state);
+            if (property.Instance is { } receiver)
+            {
+                InvalidateExposedValue(receiver, result);
+            }
+
+            if (assignedValue is not null)
+            {
+                InvalidateExposedValue(assignedValue, result);
+            }
+        }
+
+        state.ReplaceWith(result);
+        if (method.MethodKind == MethodKind.PropertyGet)
+        {
+            state.StoreEvaluation(property, state.Get(property), state.GetOrigins(property));
+        }
+
+        return true;
+    }
+
+    private static bool ReadsProperty(IPropertyReferenceOperation property)
+    {
+        IOperation target = property;
+        while (target.Parent is ITupleOperation tuple)
+        {
+            target = tuple;
+        }
+
+        return property.Property.ReturnsByRef || target.Parent is not IAssignmentOperation assignment
+            || assignment.Target != target || assignment is not (ISimpleAssignmentOperation or IDeconstructionAssignmentOperation);
     }
 
     private void ApplyDelegate(IInvocationOperation call, QueryState state)
@@ -887,6 +950,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         IInvocationOperation invocation => invocation.Arguments,
         IObjectCreationOperation creation => creation.Arguments,
+        IPropertyReferenceOperation property => property.Arguments,
         _ => []
     };
 
@@ -898,18 +962,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ForgetReferenceArguments(arguments, result);
         foreach (var argument in arguments)
         {
-            if (evaluator.IsCollectionType(argument.Value.Type))
-            {
-                Invalidate(result, argument, QueryEvidence.Both);
-            }
-            if (argument.Value.Type?.IsReferenceType == true)
-            {
-                result.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(argument.Value, result,
-                    requiresMember: !evaluator.CanRepresentElement(argument.Value.Type)));
-            }
+            InvalidateExposedValue(argument, result);
         }
 
         return result;
+    }
+
+    private void InvalidateExposedValue(IOperation operation, QueryState state)
+    {
+        var value = operation is IArgumentOperation argument ? argument.Value : operation;
+        if (evaluator.IsCollectionType(value.Type))
+        {
+            Invalidate(state, operation, QueryEvidence.Both);
+        }
+
+        if (value.Type?.IsReferenceType == true)
+        {
+            state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(operation, state,
+                requiresMember: !evaluator.CanRepresentElement(value.Type)));
+        }
     }
 
     private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments,
@@ -1388,7 +1459,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IOperation call, QueryState state,
-        bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null)
+        bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null, IOperation? assignedValue = null)
     {
         var declaration = function.OriginalOperation.Syntax;
         var deferred = call is IInvocationOperation && declaration.DescendantNodes(node => node == declaration
@@ -1484,6 +1555,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                         Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
                     }
+                }
+            }
+
+            if (method.MethodKind == MethodKind.PropertySet)
+            {
+                var parameter = method.Parameters.Last();
+                entry.UnbindStorage(parameter);
+                if (assignedValue is null)
+                {
+                    entry.Forget(parameter);
+                }
+                else
+                {
+                    Assign(entry, parameter, assignedValue);
                 }
             }
 

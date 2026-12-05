@@ -293,6 +293,36 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Source property accesses use the actual receiver and arguments")]
+    [InlineData("_ = items[0].MoveToEnd; return items;", "PANEF143")]
+    [InlineData("_ = items[0].MoveToStart; return items;", "PANEF143")]
+    [InlineData("_ = items[0][42]; return items;", "PANEF143")]
+    [InlineData("_ = items[0].Observed; return items;", "")]
+    [InlineData("items[0].MoveToEnd = 0; return items;", "")]
+    [InlineData("items[0].Identity.SortKey++; return items;", "PANEF143")]
+    [InlineData("ReverseOnSet = items; return items;", "PANEF143")]
+    [InlineData("ObserveOnSet = items; return items;", "")]
+    [InlineData("return SortedItems;", "")]
+    public async Task SourcePropertyAccessors(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            private static List<HeroReadModel> ReverseOnSet { set => value.Reverse(); }
+            private static List<HeroReadModel> ObserveOnSet { set => _ = value.Count; }
+            private List<HeroReadModel> SortedItems => {{Sorted}}.ToList();
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public int Observed => SortKey;
+                public int MoveToEnd { get { SortKey = int.MaxValue; return SortKey; } set { } }
+                public int MoveToStart => SortKey = int.MinValue;
+                public int this[int key] => SortKey = key;
+                public HeroReadModel Identity => this;
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

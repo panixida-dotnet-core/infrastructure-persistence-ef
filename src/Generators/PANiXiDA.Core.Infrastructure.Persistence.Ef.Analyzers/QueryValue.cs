@@ -167,7 +167,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IMethodSymbol? SourceHelper(IMethodSymbol? method)
     {
-        if (method is not { MethodKind: MethodKind.Ordinary or MethodKind.Constructor, IsAbstract: false, IsExtern: false }
+        if (method is not
+            {
+                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet,
+                IsAbstract: false, IsExtern: false
+            }
             || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
         {
             return null;
@@ -202,6 +206,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     return ControlFlowGraph.Create(methodBody, cancellationToken);
                 case IConstructorBodyOperation constructorBody:
                     return ControlFlowGraph.Create(constructorBody, cancellationToken);
+                case IBlockOperation { Parent: null } accessorBody:
+                    return ControlFlowGraph.Create(accessorBody, cancellationToken);
             }
         }
 
