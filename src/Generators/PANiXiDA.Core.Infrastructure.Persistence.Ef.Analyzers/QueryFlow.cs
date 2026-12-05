@@ -645,8 +645,24 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyDeferredEffects(IOperation source, QueryState state)
     {
-        foreach (var call in evaluator.Origins(source, state).OfType<IInvocationOperation>())
+        var pending = new Queue<IInvocationOperation>(evaluator.Origins(source, state).OfType<IInvocationOperation>());
+        var visited = new HashSet<IInvocationOperation>();
+        while (pending.Count > 0)
         {
+            var call = pending.Dequeue();
+            if (!visited.Add(call))
+            {
+                continue;
+            }
+
+            if (evaluator.SetComparisonSource(call) is { } comparison)
+            {
+                foreach (var input in evaluator.Origins(comparison, state).OfType<IInvocationOperation>())
+                {
+                    pending.Enqueue(input);
+                }
+            }
+
             if (evaluator.IsDeferredCallbackApi(call.TargetMethod))
             {
                 ApplyCallbackEffects(call, state, count: null);

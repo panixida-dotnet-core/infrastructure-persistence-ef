@@ -117,6 +117,38 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
+    [Theory(DisplayName = "LINQ set filters return only elements from their first source")]
+    [InlineData("HeroReadModel", Project + ".Except(Array.Empty<HeroReadModel>()).First()", "")]
+    [InlineData("HeroReadModel", Project + ".Intersect(new[] { new HeroReadModel() }).First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().ExceptBy(new[] { 0 }, item => 0).First()", "")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().IntersectBy(new[] { 0 }, item => 0).First()", "")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Except(" + Project + ").First()", "PANEF145")]
+    [InlineData("HeroReadModel[]", Sorted + ".Except(Array.Empty<HeroReadModel>()).ToArray()", "PANEF143")]
+    public async Task SetFilters(string type, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
+    [Fact(DisplayName = "Changing a set filter's comparison source does not replace projected elements")]
+    public async Task SetFilterComparison()
+    {
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var other = {Project}.ToList(); var query = {Project}.Except(other); other.Add(new()); return query.First(); }}", "");
+    }
+
+    [Fact(DisplayName = "Enumerating a set filter executes the deferred comparison source")]
+    public async Task DeferredSetFilterComparison()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var comparison = new[] { 0 }.Where(_ => { query = {{Project}}; return true; });
+                _ = new[] { 1 }.Except(comparison).ToArray();
+                return query.ToArray();
+            }
+            """, "PANEF143");
+    }
+
     [Fact(DisplayName = "Mutating either input invalidates a deferred concatenation's projection evidence")]
     public async Task ConcatenationAliases()
     {

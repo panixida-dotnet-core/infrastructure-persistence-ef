@@ -51,7 +51,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_deferredCallbackOperators = new(StringComparer.Ordinal)
     {
-        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "GroupBy", "Join", "GroupJoin", "Zip"
+        "Where", "Select", "SelectMany", "TakeWhile", "SkipWhile", "DistinctBy", "ExceptBy", "IntersectBy", "GroupBy", "Join", "GroupJoin", "Zip"
     };
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
@@ -93,7 +93,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && Source(call) is { } source => Origins(source, state).Add(call),
             IInvocationOperation call when AdditionalInput(call) is { } other && Source(call) is { } source
                 => Origins(source, state).Union(Origins(other, state)),
-            IInvocationOperation call when IsDeferredCallbackApi(call.TargetMethod) && Source(call) is { } source
+            IInvocationOperation call when (IsSetFilter(call.TargetMethod) || IsDeferredCallbackApi(call.TargetMethod)) && Source(call) is { } source
                 => Origins(source, state).Add(call),
             IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
             _ => ImmutableHashSet.Create(operation)
@@ -226,6 +226,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (AdditionalInput(call) is { } other)
         {
             return Evaluate(Source(call), state) & Evaluate(other, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsSetFilter(method))
+        {
+            return Evaluate(Source(call), state) & QueryEvidence.Mapped;
         }
 
         if (IsPassThrough(method) || IsIterationMember(method))
@@ -490,9 +495,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private IArgumentOperation? AdditionalInput(IInvocationOperation call)
     {
-        var ordinal = call.Instance is null ? 1 : 0;
         return call.TargetMethod.Name is "Concat" or "Union" or "Append" or "Prepend" && IsLinq(call.TargetMethod.ContainingType)
-            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal) : null;
+            ? SecondInput(call) : null;
+    }
+
+    internal IArgumentOperation? SetComparisonSource(IInvocationOperation call) => IsSetFilter(call.TargetMethod) ? SecondInput(call) : null;
+
+    private bool IsSetFilter(IMethodSymbol method) => method.Name is "Except" or "ExceptBy" or "Intersect" or "IntersectBy"
+        && IsLinq(method.ContainingType);
+
+    private static IArgumentOperation? SecondInput(IInvocationOperation call)
+    {
+        var ordinal = call.Instance is null ? 1 : 0;
+        return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);
     }
 
     private bool IsCollectionIndexer(IPropertySymbol property)
