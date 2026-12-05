@@ -48,10 +48,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "IgnoreQueryFilters", "Include", "ThenInclude", "TagWith", "TagWithCallSite"
     };
 
-    internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state)
+    internal void CaptureEvaluation(IOperation operation, QueryState state)
+    {
+        var value = operation is IArgumentOperation argument ? argument.Value : operation;
+        state.StoreEvaluation(operation, EvaluateCurrent(value, state), CurrentOrigins(value, state));
+    }
+
+    internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state) =>
+        state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
+
+    private ImmutableHashSet<IOperation> CurrentOrigins(IOperation operation, QueryState state)
     {
         return operation switch
         {
+            IArgumentOperation argument => Origins(argument.Value, state),
             ILocalReferenceOperation local => state.GetOrigins(local.Local),
             IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
             IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
@@ -61,16 +71,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
                 => Origins(source, state),
             IObjectCreationOperation creation when IsValueTask(creation.Type) && creation.Arguments.Length == 1
-                => Origins(creation.Arguments[0].Value, state),
+                => Origins(creation.Arguments[0], state),
             IInvocationOperation call when AliasedSource(call) is { } source => Origins(source, state),
             _ => ImmutableHashSet.Create(operation)
         };
     }
 
-    internal QueryEvidence Evaluate(IOperation? operation, QueryState state)
+    internal QueryEvidence Evaluate(IOperation? operation, QueryState state) =>
+        operation is null ? QueryEvidence.None : state.GetEvaluation(operation) ?? EvaluateCurrent(operation, state);
+
+    private QueryEvidence EvaluateCurrent(IOperation operation, QueryState state)
     {
         return operation switch
         {
+            IArgumentOperation argument => Evaluate(argument.Value, state),
             IAwaitOperation awaited => Evaluate(awaited.Operation, state),
             IConversionOperation { OperatorMethod: null } conversion => Evaluate(conversion.Operand, state),
             ILocalReferenceOperation local => state.Get(local.Local),
@@ -124,7 +138,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (IsValueTask(creation.Type))
         {
-            return Evaluate(creation.Arguments.FirstOrDefault()?.Value, state);
+            return Evaluate(creation.Arguments.FirstOrDefault(), state);
         }
 
         if (!PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.List`1"))
@@ -134,7 +148,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var collection = creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "collection");
-        return collection is null ? QueryEvidence.Both : Evaluate(collection.Value, state);
+        return collection is null ? QueryEvidence.Both : Evaluate(collection, state);
     }
 
     private QueryEvidence Invocation(IInvocationOperation call, QueryState state)
@@ -177,12 +191,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var fallback = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "defaultValue");
-            return fallback is null ? source : source & Evaluate(fallback.Value, state);
+            return fallback is null ? source : source & Evaluate(fallback, state);
         }
 
         if (ReadQueries.IsPage(type, module) && name == "Create")
         {
-            return Evaluate(call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value, state);
+            return Evaluate(call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items"), state);
         }
 
         if (PersistenceSymbols.IsDefinition(type, module.Type(PersistenceSymbols.Result)))
@@ -216,7 +230,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         if (ReadQueries.IsPage(owner, module) && method.Name == "Create")
         {
-            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items")?.Value;
+            return call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "items");
         }
 
         return IsEfQueryOption(method) || IsAsyncSequenceWrapper(method) || IsReadOnlyWrapper(method)
@@ -311,7 +325,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private static IOperation? Source(IInvocationOperation call) =>
-        call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value;
+        call.Instance ?? (IOperation?)call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0);
 
     private bool IsCollectionIndexer(IPropertySymbol property)
     {
@@ -350,7 +364,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         return repository is not null && call.TargetMethod.Name == "ApplyPagination"
             && PersistenceSymbols.Equal(call.TargetMethod.ContainingType, repository)
-            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "query")?.Value : null;
+            ? call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "query") : null;
     }
 
     private bool IsRepositoryHelper(IMethodSymbol method)

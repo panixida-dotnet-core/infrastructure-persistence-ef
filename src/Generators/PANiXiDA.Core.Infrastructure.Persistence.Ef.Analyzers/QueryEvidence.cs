@@ -36,6 +36,15 @@ internal sealed class QueryState
 
     internal ImmutableHashSet<IOperation> GetOrigins(object storage) => Read(Key(storage)).Origins;
 
+    internal QueryEvidence? GetEvaluation(IOperation operation) =>
+        _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Evidence : null;
+
+    internal ImmutableHashSet<IOperation>? GetEvaluationOrigins(IOperation operation) =>
+        _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Origins : null;
+
+    internal void StoreEvaluation(IOperation operation, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
+        Assign(ValueTuple.Create(operation), evidence, origins);
+
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         _values[Key(target)] = new QueryValueState(evidence, origins);

@@ -222,15 +222,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
+        var receiver = operation switch
+        {
+            IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
+            IPropertyReferenceOperation { Arguments.Length: > 0 } property => property.Instance,
+            IArrayElementReferenceOperation element => element.ArrayReference,
+            _ => null
+        };
         foreach (var child in operation.ChildOperations)
         {
             ApplyEffects(child, state, exceptional, observed);
+            if (child == receiver)
+            {
+                evaluator.CaptureEvaluation(child, state);
+            }
         }
 
         switch (operation)
         {
             case IFlowCaptureOperation capture:
                 Assign(state, capture.Id, capture.Value);
+                break;
+            case IArgumentOperation argument:
+                evaluator.CaptureEvaluation(argument, state);
                 break;
             case ISimpleAssignmentOperation { Target: ILocalReferenceOperation local } assignment:
                 Assign(state, local.Local, assignment.Value);
@@ -247,8 +261,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } collection } }:
                 Invalidate(state, collection, QueryEvidence.Both);
                 break;
-            case IMethodReferenceOperation { Instance: { } receiver } reference when CollectionMutation(reference.Method) != QueryEvidence.None:
-                Assign(state, reference, receiver);
+            case IMethodReferenceOperation { Instance: { } target } reference when CollectionMutation(reference.Method) != QueryEvidence.None:
+                Assign(state, reference, target);
                 break;
             case IInvocationOperation { TargetMethod.MethodKind: MethodKind.LocalFunction } localCall:
                 state.ReplaceWith(AnalyzeLocalFunction(localCall.TargetMethod.OriginalDefinition, localCall, state));
@@ -258,11 +272,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IInvocationOperation invocation:
                 ApplyCollectionMutation(invocation, state);
+                ForgetReferenceArguments(invocation.Arguments, state);
                 if (evaluator.EnumerationSource(invocation) is { } source)
                 {
                     ApplyDeferredEffects(source, state);
                 }
 
+                break;
+            case IObjectCreationOperation creation:
+                ForgetReferenceArguments(creation.Arguments, state);
                 break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state);
@@ -272,12 +290,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 {
                     ICompoundAssignmentOperation compound => compound.Target,
                     IIncrementOrDecrementOperation increment => increment.Target,
-                    IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => argument.Value,
                     _ => null
                 };
-                if (changed is ILocalReferenceOperation changedLocal)
+                if (Storage(changed) is { } storage)
                 {
-                    state.Forget(changedLocal.Local);
+                    state.Forget(storage);
                 }
 
                 break;
@@ -289,6 +306,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private static ISymbol? Storage(IOperation? operation) => operation switch
+    {
+        ILocalReferenceOperation local => local.Local,
+        IParameterReferenceOperation parameter => parameter.Parameter,
+        IDeclarationExpressionOperation declaration => Storage(declaration.Expression),
+        _ => null
+    };
+
+    private static ISymbol? WrittenArgument(IArgumentOperation argument) =>
+        argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out ? Storage(argument.Value) : null;
+
+    private static void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
+    {
+        foreach (var argument in arguments)
+        {
+            if (WrittenArgument(argument) is { } storage)
+            {
+                state.Forget(storage);
+            }
+        }
+    }
 
     private void ApplyDeconstruction(IDeconstructionAssignmentOperation deconstruction, QueryState state)
     {
@@ -378,6 +417,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         ApplyArrayMutation(reference.Method, call, effects);
+        ForgetReferenceArguments(call.Arguments, effects);
         return effects;
     }
 
@@ -394,7 +434,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
                 {
-                    Assign(captured, (call, method.Parameters[index]), argument.Value);
+                    Assign(captured, (call, method.Parameters[index]), argument);
                 }
             }
 
@@ -418,9 +458,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     {
                         entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
                     }
+                    else if (parameter.RefKind == RefKind.Out)
+                    {
+                        entry.Forget(parameter);
+                    }
                     else
                     {
-                        Assign(entry, parameter, argument.Value);
+                        Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
                     }
                 }
             }
@@ -431,6 +475,18 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (observed is not null)
             {
                 return observed;
+            }
+            if (completion is not null)
+            {
+                foreach (var argument in call.Arguments)
+                {
+                    if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length
+                        && WrittenArgument(argument) is { } storage)
+                    {
+                        var parameter = method.Parameters[index];
+                        completion.Assign(storage, completion.Get(parameter), completion.GetOrigins(parameter));
+                    }
+                }
             }
             if (method.IsAsync && call.Parent is not IAwaitOperation)
             {
@@ -508,7 +564,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             };
             if (invalidated != QueryEvidence.None)
             {
-                Invalidate(state, argument.Value, invalidated);
+                Invalidate(state, argument, invalidated);
             }
         }
     }

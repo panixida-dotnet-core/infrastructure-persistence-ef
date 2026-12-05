@@ -391,6 +391,39 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Local functions propagate ref writes and mutations to aliased collections")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items.Add(new()); Change(ref list); return alias;", "PANEF143,PANEF145")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items.Reverse(); Change(ref list); return alias;", "PANEF143")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => GC.KeepAlive(items); Change(ref list); return list;", "")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items = [new()]; Change(ref list); return alias;", "")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items = [new()]; Change(ref list); return list;", "PANEF143,PANEF145")]
+    [InlineData("void Change(out List<HeroReadModel> items) => items = " + Sorted + ".ToList(); Change(out list); return list;", "")]
+    [InlineData("int Reset() { list = []; return 1; } void Change(ref List<HeroReadModel> items, int count) => items.Add(new()); Change(ref list, Reset()); return alias;", "")]
+    [InlineData("void Change(out List<HeroReadModel> items) { items = []; items.Add(new()); } Change(out list); return alias;", "")]
+    public async Task ByReferenceArguments(string statements, string expected)
+    {
+        await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var list = {Sorted}.ToList(); var alias = list; {statements} }}", expected);
+    }
+
+    [Theory(DisplayName = "Query inputs are evaluated before arguments that reassign or mutate the source")]
+    [InlineData(Project, "query = " + Sorted, "query.Take(Prepare()).ToArray()", "PANEF143")]
+    [InlineData(Sorted, "query = " + Project, "query.Take(Prepare()).ToArray()", "")]
+    [InlineData(Project, "query = " + Sorted, "Queryable.Take(source: query, count: Prepare()).ToArray()", "PANEF143")]
+    [InlineData(Project, "query = " + Sorted, "Queryable.Take(count: Prepare(), source: query).ToArray()", "")]
+    [InlineData(Sorted + ".ToList()", "query.Add(new())", "query.Take(Prepare()).ToArray()", "PANEF143,PANEF145")]
+    [InlineData(Sorted, "query = " + Project, "new List<HeroReadModel>(query.Take(Prepare())).ToArray()", "")]
+    public async Task ArgumentOrder(string initial, string argument, string expression, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{initial}};
+                int Prepare() { {{argument}}; return 1; }
+                return {{expression}};
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
     [InlineData(true, "")]
     [InlineData(false, "PANEF143")]
