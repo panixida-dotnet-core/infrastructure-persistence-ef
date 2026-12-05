@@ -36,8 +36,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
-        "All", "Any", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "ToArray", "ToArrayAsync",
-        "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
+        "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "Min",
+        "Sum", "ToArray", "ToArrayAsync", "ToDictionary", "ToDictionaryAsync", "ToHashSet", "ToList", "ToListAsync", "ToLookup"
+    };
+
+    private static readonly HashSet<string> s_collectionCallbackOperators = new(StringComparer.Ordinal)
+    {
+        "ForEach", "Exists", "Find", "FindAll", "FindIndex", "FindLast", "FindLastIndex", "TrueForAll",
+        "RemoveAll", "ConvertAll", "Sort", "BinarySearch"
     };
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
@@ -301,6 +307,50 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
             && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))
             ? Source(call) : null;
+    }
+
+    internal static int? ForEachCount(IInvocationOperation call)
+    {
+        if (call.TargetMethod.Name != "ForEach")
+        {
+            return null;
+        }
+
+        var source = Source(call);
+        if (source is IArgumentOperation argument)
+        {
+            source = argument.Value;
+        }
+
+        while (source is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            source = conversion.Operand;
+        }
+
+        return source switch
+        {
+            IArrayCreationOperation { DimensionSizes.Length: 1 } array
+                when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int count } => count,
+            IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
+                when creation.Arguments.All(argument => argument.Parameter?.Name != "collection") => list.Initializer?.Expressions.Count ?? 0,
+            IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list }
+                when list.ArgumentList is null or { Arguments.Count: 0 } => list.Initializer?.Expressions.Count ?? 0,
+            _ => null
+        };
+    }
+
+    internal bool IsEagerCallbackApi(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        var name = method.Name;
+        if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")))
+        {
+            return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
+        }
+
+        return s_collectionCallbackOperators.Contains(name)
+            && (type.SpecialType == SpecialType.System_Array
+                || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1")));
     }
 
     private bool IsEnumerator(INamedTypeSymbol type)

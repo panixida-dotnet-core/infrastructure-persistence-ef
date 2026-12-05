@@ -278,6 +278,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     ApplyDeferredEffects(source, state);
                 }
 
+                ApplyCollectionCallbacks(invocation, state);
                 break;
             case IObjectCreationOperation creation:
                 ForgetReferenceArguments(creation.Arguments, state);
@@ -373,14 +374,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void Invalidate(QueryState state, IOperation target, QueryEvidence invalidated) =>
         state.InvalidateContents(evaluator.Origins(target, state), invalidated);
 
-    private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state)
+    private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true)
     {
         for (ControlFlowGraph? scope = graph; scope is not null; scope = scope.Parent)
         {
             if (scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
             {
                 var function = scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
-                return AnalyzeFunction(function, method, call, state);
+                return AnalyzeFunction(function, method, call, state, bindArguments: bindArguments);
             }
         }
 
@@ -394,20 +395,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var origins = evaluator.Origins(receiver, state);
-        var effects = origins.Select(origin => origin switch
-        {
-            IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
-                AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state),
-            IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
-                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state),
-            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state),
-            _ => null
-        }).Select(effect => effect ?? new QueryState());
+        var targets = evaluator.Origins(receiver, state);
+        var effects = targets.Select(target => AnalyzeDelegateTarget(target, call, state, bindArguments: true) ?? new QueryState());
         state.ReplaceWith(Merge(effects));
     }
 
-    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state)
+    private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments)
+    {
+        return target switch
+        {
+            IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
+                AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state,
+                    bindArguments: bindArguments),
+            IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
+                AnalyzeLocalFunction(local.Method.OriginalDefinition, call, state, bindArguments),
+            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments),
+            _ => null
+        };
+    }
+
+    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments)
     {
         var effects = state.Copy();
         var mutation = CollectionMutation(reference.Method);
@@ -416,21 +423,74 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             effects.InvalidateContents(state.GetOrigins(reference), mutation);
         }
 
-        ApplyArrayMutation(reference.Method, call, effects);
-        ForgetReferenceArguments(call.Arguments, effects);
+        if (bindArguments)
+        {
+            ApplyArrayMutation(reference.Method, call, effects);
+            ForgetReferenceArguments(call.Arguments, effects);
+        }
+
         return effects;
     }
 
-    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state, bool enumerate = false)
+    private void ApplyCollectionCallbacks(IInvocationOperation call, QueryState state)
+    {
+        if (!evaluator.IsEagerCallbackApi(call.TargetMethod))
+        {
+            return;
+        }
+
+        var count = QueryValue.ForEachCount(call);
+        if (count is 0)
+        {
+            return;
+        }
+
+        var targets = call.Arguments.Where(argument => argument.Parameter?.Type.TypeKind == TypeKind.Delegate)
+            .SelectMany(argument => evaluator.Origins(argument, state)).ToArray();
+        if (targets.Length == 0)
+        {
+            return;
+        }
+
+        var possible = count > 0 ? Invoke(state) ?? state.Copy() : state.Copy();
+        if (count != 1)
+        {
+            while (Invoke(possible) is { } next)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                next.Intersect(possible);
+                if (next.SameAs(possible))
+                {
+                    break;
+                }
+
+                possible = next;
+            }
+        }
+
+        state.ReplaceWith(possible);
+
+        QueryState? Invoke(QueryState input) => Merge(targets.Select(target =>
+            AnalyzeDelegateTarget(target, call, input, bindArguments: false) ?? input));
+    }
+
+    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
+        bool enumerate = false, bool bindArguments = true)
     {
         var declaration = function.OriginalOperation.Syntax;
         var deferred = declaration.DescendantNodes(node => node == declaration
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
+        var arguments = bindArguments ? call.Arguments : [];
         if (deferred && !enumerate)
         {
-            functions.RegisterIterator(call, function, method);
             var captured = state.Copy();
-            foreach (var argument in call.Arguments)
+            if (!bindArguments)
+            {
+                return captured;
+            }
+
+            functions.RegisterIterator(call, function, method);
+            foreach (var argument in arguments)
             {
                 if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
                 {
@@ -449,7 +509,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         try
         {
             var entry = state.Copy();
-            foreach (var argument in call.Arguments)
+            foreach (var argument in arguments)
             {
                 if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
                 {
@@ -478,7 +538,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
             if (completion is not null)
             {
-                foreach (var argument in call.Arguments)
+                foreach (var argument in arguments)
                 {
                     if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length
                         && WrittenArgument(argument) is { } storage)

@@ -424,6 +424,42 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Synchronous collection callbacks propagate possible captured writes")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => query = " + Project + ");", "PANEF143")]
+    [InlineData("new List<int>().ForEach(_ => query = " + Project + ");", "")]
+    [InlineData("System.Array.ForEach(new[] { 0 }, _ => query = " + Project + ");", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Any(_ => { query = " + Project + "; return true; });", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Where(_ => { query = " + Project + "; return true; });", "")]
+    [InlineData("void Reset(int item) => query = " + Project + "; new List<int> { 0 }.ForEach(Reset);", "PANEF143")]
+    [InlineData("Action<int> act = choice ? _ => query = " + Project + " : Console.WriteLine; new List<int> { 0 }.ForEach(act);", "PANEF143")]
+    [InlineData("new List<int> { 0 }.ForEach(Console.WriteLine);", "")]
+    [InlineData("var next = query; new List<int> { 0, 1 }.ForEach(_ => { query = next; next = " + Project + "; });", "PANEF143")]
+    public async Task SynchronousCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "A fresh collection with one element runs its ForEach callback once")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => query = " + Sorted + ");")]
+    [InlineData("Array.ForEach(new[] { 0 }, _ => query = " + Sorted + ");")]
+    public async Task RequiredCallback(string statement)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Project}; {statement} return query.ToArray(); }}", "");
+    }
+
+    [Fact(DisplayName = "A method group passed to ForEach can mutate a returned collection")]
+    public async Task CollectionCallbackMethodGroup()
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read(bool choice)
+            {
+                var list = {{Sorted}}.ToList();
+                new List<HeroReadModel> { new() }.ForEach(list.Add);
+                return list;
+            }
+            """, "PANEF143,PANEF145");
+    }
+
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
     [InlineData(true, "")]
     [InlineData(false, "PANEF143")]
