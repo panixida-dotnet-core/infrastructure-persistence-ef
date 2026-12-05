@@ -165,9 +165,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsAnalyzedCall(IInvocationOperation call) =>
         call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke || SourceHelper(call.TargetMethod) is not null;
 
-    internal IMethodSymbol? SourceHelper(IMethodSymbol method)
+    internal IMethodSymbol? SourceHelper(IMethodSymbol? method)
     {
-        if (method is not { MethodKind: MethodKind.Ordinary, IsAbstract: false, IsExtern: false }
+        if (method is not { MethodKind: MethodKind.Ordinary or MethodKind.Constructor, IsAbstract: false, IsExtern: false }
             || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
         {
             return null;
@@ -189,11 +189,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         foreach (var reference in method.DeclaringSyntaxReferences)
         {
-            if (module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
-                && reference.GetSyntax(cancellationToken) is MethodDeclarationSyntax declaration
-                && module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, cancellationToken) is IMethodBodyOperation body)
+            if (!module.Compilation.ContainsSyntaxTree(reference.SyntaxTree))
             {
-                return ControlFlowGraph.Create(body, cancellationToken);
+                continue;
+            }
+
+            var declaration = reference.GetSyntax(cancellationToken);
+            var semanticModel = module.Compilation.GetSemanticModel(reference.SyntaxTree);
+            switch (semanticModel.GetOperation(declaration, cancellationToken))
+            {
+                case IMethodBodyOperation methodBody:
+                    return ControlFlowGraph.Create(methodBody, cancellationToken);
+                case IConstructorBodyOperation constructorBody:
+                    return ControlFlowGraph.Create(constructorBody, cancellationToken);
             }
         }
 

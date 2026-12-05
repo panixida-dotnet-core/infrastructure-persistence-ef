@@ -399,7 +399,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 BindCollectionReference(target, state);
                 break;
             case IObjectCreationOperation creation:
-                ForgetReferenceArguments(creation.Arguments, state);
+                if (evaluator.SourceHelper(creation.Constructor) is { } constructor)
+                {
+                    state.ReplaceWith(AnalyzeSourceHelper(constructor, creation, state, receiver: creation) ?? UnknownCallEffects(creation, state));
+                }
+                else
+                {
+                    ForgetReferenceArguments(creation.Arguments, state);
+                }
+
                 var collectionSource = evaluator.CollectionConstructorSource(creation);
                 if (collectionSource is not null)
                 {
@@ -850,7 +858,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return null;
     }
 
-    private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
+    private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default, IOperation? receiver = null)
     {
         if (!functions.SourceHelpers.TryGetValue(method, out var helper))
@@ -860,7 +868,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
-            receiver: method.IsStatic ? null : receiver ?? call.Instance);
+            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance);
     }
 
     private void ApplyDelegate(IInvocationOperation call, QueryState state)
@@ -875,12 +883,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.ReplaceWith(Merge(effects) ?? UnknownCallEffects(call, state));
     }
 
-    private QueryState UnknownCallEffects(IInvocationOperation call, QueryState state)
+    private static ImmutableArray<IArgumentOperation> CallArguments(IOperation call) => call switch
+    {
+        IInvocationOperation invocation => invocation.Arguments,
+        IObjectCreationOperation creation => creation.Arguments,
+        _ => []
+    };
+
+    private QueryState UnknownCallEffects(IOperation call, QueryState state)
     {
         var result = state.Copy();
         result.Forget(call);
-        ForgetReferenceArguments(call.Arguments, result);
-        foreach (var argument in call.Arguments)
+        var arguments = CallArguments(call);
+        ForgetReferenceArguments(arguments, result);
+        foreach (var argument in arguments)
         {
             if (evaluator.IsCollectionType(argument.Value.Type))
             {
@@ -1371,13 +1387,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return unknown;
     }
 
-    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IInvocationOperation call, QueryState state,
+    private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IOperation call, QueryState state,
         bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null)
     {
         var declaration = function.OriginalOperation.Syntax;
-        var deferred = declaration.DescendantNodes(node => node == declaration
+        var deferred = call is IInvocationOperation && declaration.DescendantNodes(node => node == declaration
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
-        var arguments = bindArguments ? call.Arguments : [];
+        var arguments = bindArguments ? CallArguments(call) : [];
         var receiverSlot = (call, InstanceReferenceKind.ContainingTypeInstance);
         if (receiver is not null)
         {
@@ -1386,7 +1402,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         enumerate |= deferred && callback.EnumeratesResult;
-        if (deferred && !enumerate)
+        if (deferred && !enumerate && call is IInvocationOperation invocation)
         {
             var captured = state.Copy();
             if (!bindArguments)
@@ -1394,7 +1410,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return captured;
             }
 
-            functions.RegisterIterator(call, function, method);
+            functions.RegisterIterator(invocation, function, method);
             captured.Assign(call, QueryEvidence.Both, ImmutableHashSet.Create<IOperation>(call));
             foreach (var argument in arguments)
             {
@@ -1472,7 +1488,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             var observed = enumerate ? state.Copy() : null;
-            var deferredCompletion = method.IsAsync && (callback.PreservesTaskResult || !evaluator.IsAwaited(call));
+            var deferredCompletion = method.IsAsync && call is IInvocationOperation asyncCall
+                && (callback.PreservesTaskResult || !evaluator.IsAwaited(asyncCall));
             var possibleCompletion = deferredCompletion && !enumerate ? state.Copy() : null;
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, evaluator, cancellationToken, functions)

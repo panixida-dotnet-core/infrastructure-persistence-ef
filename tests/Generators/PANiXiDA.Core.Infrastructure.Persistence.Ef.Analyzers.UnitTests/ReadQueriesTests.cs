@@ -254,6 +254,45 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Source constructors preserve the effects of their actual collection arguments")]
+    [InlineData("new ReverseItems(items)", "PANEF143")]
+    [InlineData("new ReverseItems(items, true)", "PANEF143")]
+    [InlineData("new ReverseDerived(items)", "PANEF143")]
+    [InlineData("new ReplaceItem(items)", "PANEF143,PANEF145")]
+    [InlineData("new ObserveItems(items)", "")]
+    [InlineData("new TouchDetails(items[0].Details)", "PANEF143")]
+    [InlineData("new ReverseItems(new List<HeroReadModel>(items))", "")]
+    public async Task ConstructorCollectionEffects(string creation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); _ = {{creation}}; return items; }
+            """, expected, """
+            internal class ReverseItems
+            {
+                public ReverseItems(List<HeroReadModel> items) => items.Reverse();
+                public ReverseItems(List<HeroReadModel> items, bool choice) : this(items) { }
+            }
+            internal sealed class ReverseDerived : ReverseItems
+            {
+                public ReverseDerived(List<HeroReadModel> items) : base(items) { }
+            }
+            internal sealed class ReplaceItem
+            {
+                public ReplaceItem(List<HeroReadModel> items) => items[0] = new();
+            }
+            internal sealed class ObserveItems
+            {
+                public ObserveItems(IReadOnlyList<HeroReadModel> items) => _ = items.Count;
+            }
+            internal sealed class TouchDetails
+            {
+                public TouchDetails(HeroDetails details) => details.SortKey++;
+            }
+            internal sealed class HeroDetails { public int SortKey { get; set; } }
+            internal sealed partial record HeroReadModel { public HeroDetails Details { get; } = new(); }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
