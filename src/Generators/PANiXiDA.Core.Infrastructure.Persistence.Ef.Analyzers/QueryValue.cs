@@ -208,13 +208,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return Evaluate(source, state);
         }
 
-        if (!IsList(creation.Type) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
+        var list = IsList(creation.Type);
+        if ((!list && !IsSet(creation.Type)) || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
             return QueryEvidence.None;
         }
 
         var collection = CollectionConstructorSource(creation);
-        return collection is null ? QueryEvidence.Both : Evaluate(collection, state);
+        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list ? QueryEvidence.Both : QueryEvidence.Mapped);
     }
 
     internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation) => IsList(creation.Type) || IsSet(creation.Type)
@@ -292,6 +293,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (IsRepositoryHelper(method))
         {
+            if (name == "GetByIdAsync" && HasUnmappedDefault(method.TypeArguments[0]))
+            {
+                return QueryEvidence.None;
+            }
+
             var result = MatchesMapper(method.TypeArguments[1]) ? QueryEvidence.Mapped : QueryEvidence.None;
             if (name == "GetPagedResultAsync" && MatchesSorter(method.TypeArguments[2]))
             {
@@ -345,8 +351,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var implicitDefault = searchesForElement ? method.ReturnType
                 : method.TypeArguments.Length == 1 && (name == "DefaultIfEmpty" || name.IndexOf("OrDefault", StringComparison.Ordinal) >= 0)
                     ? method.TypeArguments[0] : null;
-            if (fallback is null && implicitDefault is { IsValueType: true } element
-                && element.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+            if (fallback is null && HasUnmappedDefault(implicitDefault))
             {
                 return source & QueryEvidence.Sorted;
             }
@@ -408,6 +413,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ValueTask`1"));
 
     private static bool IsNullable(ITypeSymbol? type) => type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
+
+    private static bool HasUnmappedDefault(ITypeSymbol? type) => type is { IsValueType: true } && !IsNullable(type);
 
     private bool IsPassThrough(IMethodSymbol method)
     {

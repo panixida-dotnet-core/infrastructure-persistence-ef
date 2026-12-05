@@ -87,9 +87,36 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel", Project + ".ToHashSet().First()", "")]
     [InlineData("HashSet<HeroReadModel>", Sorted + ".ToHashSet()", "PANEF143")]
     [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.ToHashSet().First()", "PANEF145")]
+    [InlineData("HeroReadModel", "new HashSet<HeroReadModel>(" + Project + ").First()", "")]
+    [InlineData("HeroReadModel", "new SortedSet<HeroReadModel>(" + Project + ", Comparer<HeroReadModel>.Create((left, right) => 0)).First()", "")]
+    [InlineData("HashSet<HeroReadModel>", "new HashSet<HeroReadModel>(" + Sorted + ")", "PANEF143")]
+    [InlineData("HeroReadModel", "new HashSet<HeroReadModel>(new[] { new HeroReadModel() }).First()", "PANEF145")]
     public async Task LinqHashSet(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
+    }
+
+    [Theory(DisplayName = "EF GetByIdAsync accounts for the default result when a struct model is missing")]
+    [InlineData("Task<HeroReadModel>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", true, "PANEF145")]
+    [InlineData("HeroReadModel?", "GetByIdAsync<HeroReadModel, HeroMapper>(id: 0, cancellationToken: default).Result", true, "PANEF145")]
+    [InlineData("Task<HeroReadModel?>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", false, "")]
+    public async Task GetByIdDefault(string type, string expression, bool modelAsStruct, string expected)
+    {
+        await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected, modelAsStruct: modelAsStruct);
+    }
+
+    [Fact(DisplayName = "A set copy keeps mapping after its source list is mutated")]
+    public async Task IndependentSetCopy()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel Read(bool choice)
+            {
+                var list = {{Project}}.ToList();
+                var copy = new HashSet<HeroReadModel>(list);
+                list.Add(new());
+                return copy.First();
+            }
+            """, "");
     }
 
     [Theory(DisplayName = "Min and Max preserve projection when the bound overload returns a source element")]
