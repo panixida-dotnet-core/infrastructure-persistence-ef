@@ -332,6 +332,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } instance } property when IsRefCollectionElement(property.Property):
                 StoreElement(property, instance, state);
                 break;
+            case IPropertyReferenceOperation { Instance: { } owner } property when evaluator.IsKeyProjection(property.Property):
+                evaluator.CaptureKeyProjection(property, owner, state);
+                break;
             case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
                 break;
@@ -384,10 +387,18 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IObjectCreationOperation creation:
                 ForgetReferenceArguments(creation.Arguments, state);
-                if (evaluator.CollectionConstructorSource(creation) is { } collectionSource)
+                var collectionSource = evaluator.CollectionConstructorSource(creation);
+                if (collectionSource is not null)
                 {
                     ApplyDeferredEffects(collectionSource, state);
                     RecordCopiedElements(creation, [collectionSource], state);
+                }
+
+                if (evaluator.IsDictionary(creation.Type))
+                {
+                    var sources = collectionSource is null ? [] : evaluator.InputOrigins(collectionSource, state);
+                    var evidence = collectionSource is null ? QueryEvidence.Mapped : evaluator.KeyEvidence(sources, state);
+                    state.Assign(new KeyedCollectionKeys(creation), evidence, evaluator.KeyOrigins(sources, state).ToImmutableHashSet());
                 }
 
                 break;
@@ -644,6 +655,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
     {
         var storage = Storage(target);
+        if (target is IPropertyReferenceOperation { Instance: { } map, Property.IsIndexer: true, Arguments.Length: 1 } indexer
+            && evaluator.IsDictionary(indexer.Property.ContainingType))
+        {
+            AddKey(map, indexer.Arguments[0], state);
+        }
+
         if (value is not null && evaluator.HasReferenceElements)
         {
             var collections = IndexerReceiver(target) is { } receiver
@@ -719,8 +736,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         initializer.ElementValues.SelectMany(element => element is IArrayInitializerOperation nested ? ArrayElements(nested) : [element]);
 
     private IEnumerable<IOperation> MaterializedOrigins(IEnumerable<IOperation> sources, QueryState state) =>
-        sources.SelectMany(source => evaluator.InputOrigins(source, state))
+        evaluator.CollectionElementSources(sources.SelectMany(source => evaluator.InputOrigins(source, state)), state)
             .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin));
+
+    private void AddKey(IOperation dictionary, IOperation key, QueryState state)
+    {
+        var evidence = evaluator.Evaluate(key, state) & QueryEvidence.Mapped;
+        var keyOrigins = evaluator.HasReferenceElements ? evaluator.ElementCollectionOrigins(key, state) : [];
+        foreach (var origin in evaluator.InputOrigins(dictionary, state))
+        {
+            var storage = new KeyedCollectionKeys(origin);
+            state.Assign(storage, state.Get(storage) & evidence, state.GetOrigins(storage).Union(keyOrigins));
+        }
+    }
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
@@ -1012,6 +1040,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             RecordTransferredElements(receiver, writtenElement, writtenSequence, state);
         }
 
+        if (evaluator.WrittenDictionaryKey(call) is { } key && call.Source is { } dictionary)
+        {
+            AddKey(dictionary, key, state);
+        }
+
         if (evaluator.CopiedCollectionSource(call) is { } copiedFrom)
         {
             RecordCopiedElements(call.Operation, [copiedFrom], state);
@@ -1106,6 +1139,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var convertsCollection = evaluator.IsCollectionConversion(call.Method);
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method);
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
+        var keySelector = createsKeyedCollection ? call.Argument("keySelector") : null;
+        var keyStorage = new KeyedCollectionKeys(call.Operation);
+        if (keySelector is not null)
+        {
+            state.Assign(keyStorage, QueryEvidence.Mapped, []);
+        }
+
         var usesCallbackValues = convertsCollection || valueSelector is not null;
         var conversionSorting = QueryEvidence.None;
         if (convertsCollection)
@@ -1123,7 +1163,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var returnsResult = convertsCollection || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
-        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector);
+        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, valueSelector, keySelector);
+        if (keySelector is not null && evaluator.HasReferenceElements)
+        {
+            state.Assign(keyStorage, state.Get(keyStorage), evaluator.ElementCollectionOrigins(state.GetOrigins(keyStorage), state));
+        }
+
         if (usesCallbackValues)
         {
             if (evaluator.HasReferenceElements)
@@ -1139,12 +1184,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private bool ApplyCallbacks(QueryValue.InvocationTarget call, QueryState state, IEnumerable<IArgumentOperation> callbacks,
-        int? count, bool returnsResult, bool aggregates, IArgumentOperation? valueSelector = null)
+        int? count, bool returnsResult, bool aggregates, IArgumentOperation? valueSelector = null, IArgumentOperation? keySelector = null)
     {
         var targets = callbacks.SelectMany(argument =>
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
-                    returnsResult || argument == valueSelector, aggregates: aggregates);
+                    returnsResult || argument == valueSelector, aggregates: aggregates, returnsKey: argument == keySelector);
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: target, Callback: callback));
             }).ToArray();
         if (targets.Length == 0)
@@ -1196,6 +1241,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (callback.Aggregates || callback.ReturnsResult)
         {
             unknown.Assign(call, QueryEvidence.None, unknown.GetOrigins(call));
+        }
+
+        if (callback.ReturnsKey)
+        {
+            var storage = new KeyedCollectionKeys(call);
+            unknown.Assign(storage, QueryEvidence.None, unknown.GetOrigins(storage));
         }
 
         return unknown;
@@ -1314,6 +1365,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 possible.Intersect(completion ?? new QueryState());
                 possible.RecordCompletion(call, state, completion, possibleCompletion);
                 completion = possible;
+            }
+
+            if (callback.ReturnsKey && completion is not null)
+            {
+                completion.Assign(new KeyedCollectionKeys(call), result.Returns ?? QueryEvidence.None, result.Origins);
             }
 
             if ((bindArguments || callback.ReturnsResult || callback.Aggregates) && completion is not null)
@@ -1481,15 +1537,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
-        bool isInitialInvocation = false, bool aggregates = false)
+        bool isInitialInvocation = false, bool aggregates = false, bool returnsKey = false)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
         internal bool ReturnsResult { get; } = returnsResult;
         internal bool IsInitialInvocation { get; } = isInitialInvocation;
         internal bool Aggregates { get; } = aggregates;
+        internal bool ReturnsKey { get; } = returnsKey;
 
-        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates);
+        internal Callback ForInvocation(bool initial) => new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey);
     }
 
     internal sealed class Functions

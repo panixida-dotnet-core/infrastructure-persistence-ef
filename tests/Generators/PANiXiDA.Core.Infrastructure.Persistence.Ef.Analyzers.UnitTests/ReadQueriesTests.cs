@@ -762,6 +762,37 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel? Read() {{ var values = {Project}.ToDictionary(item => 0); {statements} }}", expected);
     }
 
+    [Theory(DisplayName = "Keyed collections keep references to keys separate from their values")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.Keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.First().Key.SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); foreach (var pair in map) pair.Key.SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys.ToArray(); keys[0].SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(items.ToDictionary(item => item, _ => 0)); map.Keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(); var keys = map.Keys; map.Add(items[0], 0); keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(); map[items[0]] = 0; map.Keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => new HeroReadModel()); map.Values.First().SortKey++;", "")]
+    [InlineData("var map = items.ToDictionary(item => new HeroReadModel(), item => item); map.Keys.First().SortKey++;", "")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys; map = new(); keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(item => item, _ => 0); lookup.First().Key.SortKey++;", "PANEF143")]
+    [InlineData("var map = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item, _ => 0); map.Keys.First().SortKey++;", "PANEF143")]
+    public async Task KeyedCollectionKeysOrigins(string statements, string expected)
+    {
+        var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($"public {signature} Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Dictionary and lookup key retrieval use the key selector's mapping evidence")]
+    [InlineData(Project + ".ToDictionary(item => item, _ => 0).Keys.First()", "")]
+    [InlineData(Project + ".ToDictionary(item => item, _ => 0).First().Key", "")]
+    [InlineData(Project + ".ToLookup(item => item, _ => 0).First().Key", "")]
+    [InlineData("(choice ? " + Project + ".ToDictionary(item => item, _ => 0) : " + Project + ".ToDictionary(item => item, _ => 1)).Keys.First()", "")]
+    [InlineData(Project + ".ToDictionary(item => new HeroReadModel(), item => item).Keys.First()", "PANEF145")]
+    public async Task KeyedCollectionKeysMapping(string expression, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
+    }
+
     [Theory(DisplayName = "Lookup groups preserve the materialized references of their elements")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
     [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PANEF143")]

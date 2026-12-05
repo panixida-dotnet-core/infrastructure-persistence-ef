@@ -148,6 +148,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => Evaluate(indexer.Instance, state) & QueryEvidence.Mapped,
             IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsListSlice(method) || IsStorageView(method)
                 => Evaluate(indexer.Instance, state),
+            IPropertyReferenceOperation property when IsKeyProjection(property.Property) => KeyEvidence(state.GetOrigins(property), state),
             IPropertyReferenceOperation property when IsValueProperty(property.Property)
                 => Evaluate(property.Instance, state),
             IArrayCreationOperation array => ArrayCreation(array, state),
@@ -601,6 +602,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var origin = entry.Origin;
+            if (origin is IPropertyReferenceOperation key && IsKeyProjection(key.Property))
+            {
+                if (!entry.RequiresMember)
+                {
+                    collections.UnionWith(KeyOrigins(state.GetOrigins(key), state));
+                }
+
+                continue;
+            }
+
             var owner = origin switch
             {
                 IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
@@ -640,7 +651,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            var sources = InputOrigins(collection, state);
+            var sources = CollectionElementSources(InputOrigins(collection, state), state);
             collections.UnionWith(origin is IInvocationOperation invocation
                 && PersistenceSymbols.IsDefinition(invocation.TargetMethod.ContainingType, module.Type("System.Linq.Queryable"))
                 ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources);
@@ -648,6 +659,37 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return collections.ToImmutable();
     }
+
+    internal IEnumerable<IOperation> CollectionElementSources(IEnumerable<IOperation> origins, QueryState state) =>
+        origins.SelectMany(origin => origin is IPropertyReferenceOperation property && IsKeyProjection(property.Property)
+            ? KeyOrigins(state.GetOrigins(property), state) : [origin]);
+
+    internal bool IsKeyProjection(IPropertySymbol property)
+    {
+        var owner = property.ContainingType;
+        return (property.Name == "Keys" && IsDictionary(owner)) || (property.Name == "Key"
+            && (PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.KeyValuePair`2"))
+                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.IGrouping`2"))));
+    }
+
+    internal void CaptureKeyProjection(IPropertyReferenceOperation property, IOperation owner, QueryState state)
+    {
+        var origins = InputOrigins(owner, state);
+        if (property.Property.Name == "Key")
+        {
+            origins = origins.SelectMany(origin => origin is IInvocationOperation call && IsCollectionElementOperator(call.TargetMethod)
+                && new InvocationTarget(call).Source is { } collection ? InputOrigins(collection, state) : [origin]).ToImmutableHashSet();
+        }
+
+        state.Assign(property, QueryEvidence.None, origins);
+    }
+
+    internal QueryEvidence KeyEvidence(IEnumerable<IOperation> collections, QueryState state) =>
+        collections.Select(collection => state.Get(new KeyedCollectionKeys(collection))).DefaultIfEmpty(QueryEvidence.None)
+            .Aggregate((left, right) => left & right) & QueryEvidence.Mapped;
+
+    internal IEnumerable<IOperation> KeyOrigins(IEnumerable<IOperation> collections, QueryState state) =>
+        collections.SelectMany(collection => state.GetOrigins(new KeyedCollectionKeys(collection)));
 
     internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
@@ -698,6 +740,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "Push" => IsStack(method.ContainingType),
         _ => false
     };
+
+    internal IArgumentOperation? WrittenDictionaryKey(InvocationTarget call) =>
+        call.Method is { Name: "Add" or "TryAdd", Parameters.Length: 2 } && IsDictionary(call.Method.ContainingType) ? call.Argument(0) : null;
 
     internal bool IsMaterializedCollection(ITypeSymbol? type)
     {

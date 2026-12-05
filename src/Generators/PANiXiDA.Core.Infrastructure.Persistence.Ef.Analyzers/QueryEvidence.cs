@@ -15,6 +15,11 @@ internal enum QueryEvidence
     Both = Sorted | Mapped
 }
 
+internal readonly struct KeyedCollectionKeys(IOperation collection)
+{
+    internal IOperation Collection { get; } = collection;
+}
+
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
@@ -180,6 +185,7 @@ internal sealed class QueryState
 
         if (target is IOperation operation)
         {
+            _values.Remove(new KeyedCollectionKeys(operation));
             _pendingTasks.Remove(operation);
             _pendingAsyncCallbacks.Remove(operation);
             _copiedElements.Remove(operation);
@@ -360,8 +366,8 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            _values[storage] = storage is IMethodReferenceOperation
-                ? MergeMethodReceiver(storage, other)
+            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys
+                ? MergeObservedValue(storage, other)
                 : Read(storage).Merge(other.Read(storage));
         }
 
@@ -392,14 +398,14 @@ internal sealed class QueryState
         _forwardedTasks.IntersectWith(other._forwardedTasks);
     }
 
-    private QueryValueState MergeMethodReceiver(object storage, QueryState other)
+    private QueryValueState MergeObservedValue(object storage, QueryState other)
     {
-        if (!_values.TryGetValue(storage, out var receiver))
+        if (!_values.TryGetValue(storage, out var observed))
         {
             return other.Read(storage);
         }
 
-        return other._values.TryGetValue(storage, out var alternative) ? receiver.Merge(alternative) : receiver;
+        return other._values.TryGetValue(storage, out var alternative) ? observed.Merge(alternative) : observed;
     }
 
     internal bool SameAs(QueryState other) => _values.Count == other._values.Count
