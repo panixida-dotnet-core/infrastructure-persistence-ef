@@ -667,19 +667,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case ITypeParameterObjectCreationOperation { Type: { } parameter } creation
                 when evaluator.ResolveTypeParameter(parameter) is INamedTypeSymbol constructedType:
-                var parameterless = constructedType.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.IsEmpty);
-                if (constructedType.IsValueType && parameterless is not { IsImplicitlyDeclared: false })
-                {
-                    break;
-                }
-
-                ApplyTypeInitializer(constructedType, state, exceptional);
-                if (evaluator.SourceHelper(parameterless) is { } boundConstructor)
-                {
-                    state.ReplaceWith(AnalyzeSourceHelper(boundConstructor, creation, state, receiver: creation,
-                        exceptional: exceptional, constructedMethod: parameterless) ?? UnknownCallEffects(creation, state));
-                }
-
+                state.ReplaceWith(AnalyzeDefaultConstruction(constructedType, creation, state.Copy(), exceptional) ?? UnknownCallEffects(creation, state));
                 break;
             case IObjectCreationOperation creation:
                 if (evaluator.SourceHelper(creation.Constructor) is { } constructor)
@@ -709,9 +697,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     RecordCopiedElements(creation, [collectionSource], state);
                 }
 
-                if (evaluator.LazyFactory(creation) is { } factory)
+                if (evaluator.IsLazyType(creation.Type))
                 {
-                    state.Assign(new LazyFactory(creation), QueryEvidence.Both, evaluator.CallableOrigins(factory, state));
+                    var factories = evaluator.LazyFactory(creation) is { } factory ? evaluator.CallableOrigins(factory, state) : [];
+                    state.Assign(new LazyFactory(creation), QueryEvidence.Both, factories);
                     state.Forget(new LazyValue(creation));
                     state.Forget(new LazyInitialized(creation));
                 }
@@ -1816,6 +1805,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             functions.Active.Remove(method);
         }
+    }
+
+    private QueryState? AnalyzeDefaultConstruction(INamedTypeSymbol type, IOperation creation, QueryState state, QueryState? exceptional)
+    {
+        var constructor = type.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.IsEmpty
+            && candidate.DeclaredAccessibility == Accessibility.Public);
+        if (constructor is null || (type.IsValueType && constructor.IsImplicitlyDeclared))
+        {
+            return state;
+        }
+
+        ApplyTypeInitializer(type, state, exceptional);
+        return evaluator.SourceHelper(constructor) is { } method
+            ? AnalyzeSourceHelper(method, creation, state, bindArguments: false, receiver: creation, exceptional: exceptional, constructedMethod: constructor)
+            : state;
     }
 
     private QueryState? AnalyzeInstanceInitializers(INamedTypeSymbol type, QueryValue bound, QueryState entry,
@@ -4042,21 +4046,34 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (input.Get(initialized) == QueryEvidence.Both)
             {
                 input.Assign(property, input.Get(value), input.GetOrigins(value));
+                return input;
             }
-            else if (input.GetOrigins(factory) is { IsEmpty: false } targets)
+
+            QueryState? evaluated = null;
+            if (input.GetOrigins(factory) is { IsEmpty: false } targets)
             {
                 var callback = new Callback([], enumeratesResult: false, returnsResult: true);
-                var evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
+                evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
                     callback: callback, exceptional: exceptional)).OfType<QueryState>());
+            }
+            else if (input.HasValue(factory) && origin is IObjectCreationOperation { Type: INamedTypeSymbol lazyType } creation
+                && evaluator.LazyFactory(creation) is null && evaluator.ResolveBoundNamedType(lazyType).TypeArguments[0] is INamedTypeSymbol activated)
+            {
+                evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);
                 if (evaluated is not null)
                 {
-                    evaluated.Assign(value, evaluated.Get(property), evaluated.GetOrigins(property));
-                    evaluated.Assign(initialized, QueryEvidence.Both, []);
-                    return evaluated;
+                    evaluated.Assign(property, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(property));
                 }
             }
 
-            return input;
+            if (evaluated is null)
+            {
+                return input;
+            }
+
+            evaluated.Assign(value, evaluated.Get(property), evaluated.GetOrigins(property));
+            evaluated.Assign(initialized, QueryEvidence.Both, []);
+            return evaluated;
         }
     }
 

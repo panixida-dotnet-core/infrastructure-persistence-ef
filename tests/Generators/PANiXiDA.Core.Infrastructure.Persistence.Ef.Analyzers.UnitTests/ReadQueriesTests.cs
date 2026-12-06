@@ -6015,6 +6015,44 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Factory-free lazy values activate their bound type on the first read")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>(false).Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>(System.Threading.LazyThreadSafetyMode.PublicationOnly).Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("var deferred = new Lazy<Touch>(); var alias = deferred; _ = alias.Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "private readonly int _value = Holder.Mutate();", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("void Read<T>() where T : new() => _ = new Lazy<T>().Value; Read<Touch>();", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>().IsValueCreated;", "public Touch() { Holder.Mutate(); }", "")]
+    [InlineData("_ = new Lazy<Touch>();", "public Touch() { Holder.Mutate(); }", "")]
+    [InlineData("var deferred = new Lazy<Touch>(); Holder.Model = new HeroReadModel(); _ = deferred.Value;", "public Touch() { Holder.Mutate(); }", "")]
+    [InlineData("Holder.Model = new HeroReadModel(); var deferred = new Lazy<Touch>(); _ = deferred.Value; Holder.Model = items[0]; _ = deferred.Value;", "public Touch() { Holder.Mutate(); }", "")]
+    [InlineData("_ = new Lazy<Touch>(() => new Touch(0)).Value;", "public Touch() { Holder.Mutate(); } public Touch(int value) { }", "")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "public Touch() { Holder.Mutate(); throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (MissingMemberException) { }", "private Touch() { Holder.Mutate(); }", "")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143", "struct")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "", "struct")]
+    public async Task LazyDefaultConstructionEffects(string operation, string members, string expected, string kind = "sealed class")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal {{kind}} Touch { {{members}} }
+            internal static class Holder
+            {
+                internal static HeroReadModel Model = null!;
+                internal static int Mutate() => Model.SortKey = int.MaxValue;
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Field-like events invoke the handlers registered on their receiver")]
     [InlineData("signal.Changed += Change; signal.Raise();", "PANEF143")]
     [InlineData("signal.Changed += () => query = " + Project + "; signal.Raise();", "PANEF143")]
