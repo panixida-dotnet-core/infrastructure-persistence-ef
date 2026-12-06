@@ -2772,7 +2772,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.HasDeferredSecondarySources(reference.Method)
                 || evaluator.IsAsyncSequenceTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method)
-                || evaluator.IsChunk(reference.Method) || evaluator.IsEnumerableReverse(reference.Method) || evaluator.ProducesTupleElements(reference.Method))
+                || evaluator.IsChunk(reference.Method) || evaluator.ProducesTupleElements(reference.Method))
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
                 {
@@ -2803,7 +2803,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        evaluator.RememberReversedInput(call, state);
+        evaluator.RememberBufferedInput(call, state);
         ApplyTextFormatting(call, state, exceptional);
         ApplyDirectDefaultComparer(call, state, exceptional);
         ApplyFrameworkHashing(call, state, exceptional);
@@ -3662,19 +3662,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return false;
         }
 
-        var reversedSources = new HashSet<IOperation>();
+        var bufferedSources = new HashSet<IOperation>();
         state.ReplaceWith(Merge(evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(receiver => Analyze(receiver, state.Copy()))));
         return true;
 
         QueryState Analyze(IOperation receiver, QueryState input)
         {
-            if (evaluator.HasReversedInput(receiver, input))
+            if (evaluator.HasBufferedInput(receiver, input))
             {
-                if (reversedSources.Add(receiver))
+                if (bufferedSources.Add(receiver))
                 {
-                    var sources = QueryValue.GetReversedInput(receiver, input);
+                    var sources = QueryValue.GetBufferedInput(receiver, input);
                     input.ReplaceWith(Merge(sources.Select(origin => Analyze(origin, input.Copy()))));
-                    reversedSources.Remove(receiver);
+                    bufferedSources.Remove(receiver);
                 }
 
                 return input;
@@ -4167,7 +4167,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var inputType = (source as IArgumentOperation)?.Parameter?.Type ?? operation.Parameters[0].Type;
         var origins = evaluator.InputOrigins(source, state);
         var terminal = !buffersSource && !origins.OfType<IInvocationOperation>()
-            .Any(call => !evaluator.HasReversedInput(call, state) && evaluator.IsDeferredCallbackApi(call.TargetMethod))
+            .Any(call => !evaluator.HasBufferedInput(call, state) && evaluator.IsDeferredCallbackApi(call.TargetMethod))
             ? operation : null;
         var paths = origins.DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
@@ -4193,7 +4193,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                         ? ReadCollectionAccessor(access, origin, measured, exceptional, returnsResult: false, out _, index) ?? measured : measured;
                 }
             }
-            else if (operation.Name != "TryGetNonEnumeratedCount" || evaluator.HasReversedInput(origin, input))
+            else if (operation.Name != "TryGetNonEnumeratedCount" || evaluator.HasBufferedInput(origin, input))
             {
                 ApplyDeferredEffects([origin], input, exceptional, inputType, readsElements, atMostOne, terminal);
             }
@@ -4399,9 +4399,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         void Visit(QueryValue.InvocationTarget call, IMethodSymbol? consumer)
         {
-            if (evaluator.IsEnumerableReverse(call.Method) && call.Source is { } reversed)
+            if (evaluator.IsBufferedEnumerable(call.Method) && call.Source is { } buffered)
             {
-                ApplyReversedSource(call, reversed, consumer, state, exceptional);
+                ApplyBufferedSource(call, buffered, consumer, state, exceptional);
                 return;
             }
 
@@ -4450,38 +4450,79 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyReversedSource(QueryValue.InvocationTarget call, IOperation source, IMethodSymbol? terminal, QueryState state, QueryState? exceptional)
+    private void ApplyBufferedSource(QueryValue.InvocationTarget call, IOperation source, IMethodSymbol? terminal, QueryState state, QueryState? exceptional)
     {
-        if (!functions.ActiveReversals.Add(call.Operation))
+        if (!functions.ActiveBuffers.Add(call.Operation))
         {
             return;
         }
 
         try
         {
-            switch (terminal?.Name)
+            var reverse = call.Method.Name == "Reverse";
+            var countOnly = terminal?.Name is "TryGetNonEnumeratedCount" or "Count";
+            var firstOrLast = terminal?.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault";
+            var canCount = terminal?.Name == "Any" && CanCountBufferedSource(source, terminal, state);
+            if (call.Method.Name is "ThenBy" or "ThenByDescending")
             {
-                case "TryGetNonEnumeratedCount":
-                case "Count":
-                    ApplyCollectionFastPath(terminal, source, state, exceptional, readsElements: false, atMostOne: false);
-                    break;
-                case "Any":
-                case "First":
-                case "FirstOrDefault":
-                case "Last":
-                case "LastOrDefault":
-                    ApplyCollectionFastPath(terminal, source, state, exceptional, readsElements: true,
-                        atMostOne: terminal.Name is "Last" or "LastOrDefault");
-                    break;
-                default:
-                    ApplyCollectionFastPath(call.Method, source, state, exceptional, readsElements: true, atMostOne: false, buffersSource: true);
-                    break;
+                ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional, terminal: terminal);
+            }
+            else if (countOnly || terminal?.Name == "Any")
+            {
+                ApplyCollectionFastPath(terminal!, source, state, exceptional, readsElements: !countOnly, atMostOne: false);
+            }
+            else if (firstOrLast && !reverse)
+            {
+                ApplyDeferredEffects(source, state, exceptional);
+            }
+            else if (firstOrLast && terminal!.Parameters.All(parameter => parameter.Name != "predicate"))
+            {
+                ApplyCollectionFastPath(terminal, source, state, exceptional, readsElements: true,
+                    atMostOne: terminal.Name is "Last" or "LastOrDefault");
+            }
+            else
+            {
+                ApplyCollectionFastPath(call.Method, source, state, exceptional, readsElements: true, atMostOne: false, buffersSource: true);
+            }
+
+            if (!reverse && !countOnly && !canCount)
+            {
+                var count = terminal?.Name is "ToArray" or "ToList" && evaluator.KnownElementCount(source) is < 2 ? 0 : (int?)null;
+                ApplyCallbackEffects(call, state, count, exceptional);
             }
         }
         finally
         {
-            functions.ActiveReversals.Remove(call.Operation);
+            functions.ActiveBuffers.Remove(call.Operation);
         }
+    }
+
+    private bool CanCountBufferedSource(IOperation source, IMethodSymbol terminal, QueryState state)
+    {
+        var pending = new Queue<IOperation>(evaluator.InputOrigins(source, state).DefaultIfEmpty(source));
+        var visited = new HashSet<IOperation>();
+        while (pending.Count > 0)
+        {
+            var origin = pending.Dequeue();
+            if (!visited.Add(origin))
+            {
+                continue;
+            }
+
+            if (QueryValue.GetBufferedInput(origin, state) is { IsEmpty: false } buffered)
+            {
+                foreach (var input in buffered)
+                {
+                    pending.Enqueue(input);
+                }
+            }
+            else if (evaluator.KnownElementCount(origin) is null && evaluator.CollectionFastPath(origin, terminal, state).Count is null)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void ApplyEnumerationCursor(IOperation receiver, INamedTypeSymbol type, IMethodSymbol advance, IMethodSymbol? current, QueryState state,
@@ -4697,7 +4738,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal HashSet<IOperation> ActivePrintedRecords { get; } = [];
-        internal HashSet<IOperation> ActiveReversals { get; } = [];
+        internal HashSet<IOperation> ActiveBuffers { get; } = [];
         internal Dictionary<IOperation, IMethodSymbol?> CollectionInsertions { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IMethodSymbol, ControlFlowGraph> LocalFunctionOwners { get; } = new(SymbolEqualityComparer.Default);

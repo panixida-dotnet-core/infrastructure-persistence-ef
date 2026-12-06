@@ -6067,6 +6067,28 @@ public sealed class ReadQueriesTests
     [InlineData("Func<IEnumerable<int>, IEnumerable<int>> reverse = Enumerable.Reverse; _ = reverse(input).ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
     [InlineData("try { _ = input.Reverse().ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
         "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = new TouchCollection(items[0]).OrderBy(static value => value).ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderByDescending(static value => value).ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Order().ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderDescending().ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).ThenByDescending(static value => value).ToArray();",
+        "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).Where(static value => value > 0).Count();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("foreach (var value in input.OrderBy(static value => value)) GC.KeepAlive(value);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).ToArray();", "", "", "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("_ = input.OrderBy(static value => value).ToArray();", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = input.OrderBy(static value => value);", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).Count();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).Count();", "PANEF143")]
+    [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).TryGetNonEnumeratedCount(out _);", "PANEF143")]
+    [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).Any();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).First();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).Last(static value => value != 0);", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).First();", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.OrderBy(static value => value).ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
+        "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {

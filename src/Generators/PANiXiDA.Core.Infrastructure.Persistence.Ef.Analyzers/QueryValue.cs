@@ -809,7 +809,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return origins.Add(call.Operation);
         }
 
-        if (IsChunk(method) || IsEnumerableReverse(method) || ProducesTupleElements(method) || IsDeferredGrouping(method)
+        if (IsChunk(method) || IsBufferedEnumerable(method) || ProducesTupleElements(method) || IsDeferredGrouping(method)
             || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
@@ -1335,9 +1335,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 Enqueue(state.GetOrigins(field));
             }
-            else if (GetReversedInput(origin, state) is { IsEmpty: false } reversed)
+            else if (GetBufferedInput(origin, state) is { IsEmpty: false } buffered)
             {
-                Enqueue(reversed);
+                Enqueue(buffered);
             }
             else if (ElementSource(origin) is { } source)
             {
@@ -1390,9 +1390,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (GetReversedInput(origin, state) is { IsEmpty: false } reversed)
+            if (GetBufferedInput(origin, state) is { IsEmpty: false } buffered)
             {
-                foreach (var input in reversed)
+                foreach (var input in buffered)
                 {
                     pending.Enqueue(input);
                 }
@@ -1811,20 +1811,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool UsesSequenceEqualFastPath(IMethodSymbol method) => method is { Name: "SequenceEqual", IsStatic: true, TypeArguments.Length: 1 }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal bool IsEnumerableReverse(IMethodSymbol method) => method is { Name: "Reverse", IsStatic: true, TypeArguments.Length: 1 }
+    internal bool IsBufferedEnumerable(IMethodSymbol method) => method.IsStatic && IsLinqOrdering(method.Name)
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal void RememberReversedInput(InvocationTarget call, QueryState state)
+    internal void RememberBufferedInput(InvocationTarget call, QueryState state)
     {
-        if (IsEnumerableReverse(call.Method) && call.Source is { } source)
+        if (IsBufferedEnumerable(call.Method) && call.Source is { } source)
         {
-            state.Assign(new ReversedInput(call.Operation), QueryEvidence.None, InputOrigins(source, state));
+            state.Assign(new BufferedInput(call.Operation), QueryEvidence.None, InputOrigins(source, state));
         }
     }
 
-    internal bool HasReversedInput(IOperation origin, QueryState state) => state.HasValue(new ReversedInput(origin));
+    internal bool HasBufferedInput(IOperation origin, QueryState state) => state.HasValue(new BufferedInput(origin));
 
-    internal static ImmutableHashSet<IOperation> GetReversedInput(IOperation origin, QueryState state) => state.GetOrigins(new ReversedInput(origin));
+    internal static ImmutableHashSet<IOperation> GetBufferedInput(IOperation origin, QueryState state) => state.GetOrigins(new BufferedInput(origin));
 
     internal (IMethodSymbol? Count, IMethodSymbol? Access) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state,
         bool buffersSource = false)
@@ -2517,13 +2517,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var sequence = ProducesTupleElements(invocation, state) || IsChunk(invocation.TargetMethod);
-            var reversed = GetReversedInput(origin, state);
-            if (!sequence && reversed.IsEmpty && !IsDeferredCallbackApi(invocation.TargetMethod))
+            var buffered = GetBufferedInput(origin, state);
+            if (!sequence && buffered.IsEmpty && !IsDeferredCallbackApi(invocation.TargetMethod))
             {
                 return false;
             }
 
-            foreach (var input in reversed)
+            foreach (var input in buffered)
             {
                 pending.Enqueue(input);
             }
@@ -2885,7 +2885,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         };
     }
 
-    private readonly struct ReversedInput(IOperation operation)
+    private readonly struct BufferedInput(IOperation operation)
     {
         internal IOperation Operation { get; } = operation;
     }
