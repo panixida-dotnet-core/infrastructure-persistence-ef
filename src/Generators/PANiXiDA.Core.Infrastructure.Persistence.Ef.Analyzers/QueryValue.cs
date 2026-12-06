@@ -1417,7 +1417,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
             "Insert" when IsList(owner) || IsNonGenericList(owner)
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1")) => (call.Argument(1), null),
-            "AddRange" or "InsertRange" when IsList(owner) => (null, call.Argument("collection")),
+            _ when IsListRangeInsertion(method) => (null, call.Argument("collection")),
             "UnionWith" or "SymmetricExceptWith" when IsSet(owner) => (null, call.Argument("other")),
             "SetValue" when owner.SpecialType == SpecialType.System_Array => (call.Argument("value"), null),
             "Fill" when IsWritableSpan(owner) => (call.Argument("value"), null),
@@ -1701,7 +1701,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var source = name switch
         {
             "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
-            "AddRange" or "InsertRange" when IsList(owner) => call.Argument("collection"),
+            _ when IsListRangeInsertion(call.Method) => call.Argument("collection"),
             "ForEach" when IsSynchronousParallel(call.Method) => call.Argument("source"),
             "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
                 && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
@@ -1745,6 +1745,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || method.Name == "TryGetNonEnumeratedCount" || UsesListElementFastPath(method))
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
+    internal bool IsListRangeInsertion(IMethodSymbol method) => method is { IsStatic: false, Name: "AddRange" or "InsertRange" }
+        && IsList(method.ContainingType);
+
     internal static bool UsesListElementFastPath(IMethodSymbol method) => method.Name is "ElementAt" or "ElementAtOrDefault" or "Last" or "LastOrDefault"
         || ((method.Name is "First" or "FirstOrDefault" or "Single" or "SingleOrDefault") && method.Parameters.All(parameter => parameter.Name != "predicate"));
 
@@ -1756,8 +1759,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return default;
         }
 
-        var constructor = operation.MethodKind == MethodKind.Constructor;
-        var element = ResolveBoundType((constructor ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0]);
+        var listCopy = operation.MethodKind == MethodKind.Constructor || IsListRangeInsertion(operation);
+        var element = ResolveBoundType((listCopy ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0]);
         var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(element);
         var count = Getter(generic);
         if (UsesListElementFastPath(operation))
@@ -1767,7 +1770,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return indexer is not null && VirtualImplementation(type, indexer) is { } implementation ? (count, implementation) : default;
         }
 
-        if (constructor || operation.Name is "ToArray" or "ToList")
+        if (listCopy || operation.Name is "ToArray" or "ToList")
         {
             var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
             return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);

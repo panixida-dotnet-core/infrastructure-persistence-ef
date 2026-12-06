@@ -2849,6 +2849,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyCollectionFastPath(call.Method, fastPathSource, state, exceptional, QueryValue.ReadsEnumeratedElements(call),
                 QueryValue.AdvancesAtMostOnce(call), call.Argument("index"));
         }
+        else if (evaluator.IsListRangeInsertion(call.Method) && call.Argument("collection") is { } collection)
+        {
+            if (call.Argument("index")?.Value.ConstantValue is not { HasValue: true, Value: int index }
+                || (index >= 0 && (evaluator.KnownElementCount(call.Receiver) is not { } length || index <= length)))
+            {
+                ApplyCollectionFastPath(call.Method, collection, state, exceptional, readsElements: true, atMostOne: false);
+            }
+        }
         else
         {
             foreach (var source in evaluator.EnumerationSources(call))
@@ -3962,7 +3970,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
             else if (operation.Name != "TryGetNonEnumeratedCount")
             {
-                ApplyDeferredEffects([origin], input, exceptional, operation.Parameters[0].Type, readsElements, atMostOne);
+                var inputType = (source as IArgumentOperation)?.Parameter?.Type ?? operation.Parameters[0].Type;
+                ApplyDeferredEffects([origin], input, exceptional, inputType, readsElements, atMostOne);
             }
 
             return input;

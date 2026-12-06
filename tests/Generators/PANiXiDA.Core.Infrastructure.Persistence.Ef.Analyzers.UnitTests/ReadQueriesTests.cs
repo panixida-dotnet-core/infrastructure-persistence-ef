@@ -5880,6 +5880,17 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new List<int>(input);", "", "", "", "", false, "_model.SortKey++;", 0)]
     [InlineData("try { _ = new List<int>(input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("new List<int>().AddRange(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("new List<int>().InsertRange(collection: input, index: 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("var destination = new List<int>(); destination.AddRange(input);", "PANEF143")]
+    [InlineData("var destination = new List<int>(); Action<IEnumerable<int>> add = destination.AddRange; add(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("new List<int>().AddRange(input);", "", "", "_model.SortKey++; ")]
+    [InlineData("new List<int>().InsertRange(0, input);", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("new List<int>().InsertRange(0, input);", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("try { new List<int>().InsertRange(0, input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("try { new List<int>().InsertRange(-1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("try { new List<int>().InsertRange(1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1)
     {
