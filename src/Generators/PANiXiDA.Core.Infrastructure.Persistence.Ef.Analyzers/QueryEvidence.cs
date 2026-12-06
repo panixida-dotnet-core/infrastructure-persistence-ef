@@ -240,6 +240,14 @@ internal sealed class QueryState
         _values[element] = new QueryValueState(evidence, collections.Union(Read(element).Origins));
     }
 
+    internal void StoreDictionaryReference(IInvocationOperation lookup, QueryEvidence evidence, ImmutableHashSet<IOperation> dictionaries,
+        ImmutableHashSet<IOperation> values)
+    {
+        BindStorageTargets(lookup, ImmutableHashSet.Create<object>(lookup));
+        _values[lookup] = new QueryValueState(evidence, values);
+        _values[new DictionaryReference(lookup)] = new QueryValueState(QueryEvidence.None, dictionaries);
+    }
+
     internal void AssignStorage(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         var key = Key(target);
@@ -250,7 +258,16 @@ internal sealed class QueryState
             {
                 var before = Read(location);
                 var assigned = locations.Count == 1 ? value : before.Merge(value);
-                if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation or IImplicitIndexerReferenceOperation or IInvocationOperation)
+                if (location is IInvocationOperation lookup && _values.TryGetValue(new DictionaryReference(lookup), out var reference))
+                {
+                    InvalidateContents(reference.Origins, QueryEvidence.Both);
+                    foreach (var dictionary in reference.Origins)
+                    {
+                        var values = new DictionaryValues(dictionary);
+                        Assign(values, QueryEvidence.None, GetOrigins(values).Union(assigned.Origins));
+                    }
+                }
+                else if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation or IImplicitIndexerReferenceOperation or IInvocationOperation)
                 {
                     InvalidateContents(before.Origins, QueryEvidence.Both);
                     assigned = new QueryValueState(assigned.Evidence & QueryEvidence.Mapped, before.Origins);
@@ -263,6 +280,11 @@ internal sealed class QueryState
         {
             _values[key] = value;
         }
+    }
+
+    private readonly struct DictionaryReference(IInvocationOperation lookup)
+    {
+        internal IInvocationOperation Lookup { get; } = lookup;
     }
 
     internal void ReplaceWith(QueryState? state)

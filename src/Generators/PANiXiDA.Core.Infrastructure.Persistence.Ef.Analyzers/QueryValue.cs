@@ -818,6 +818,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return ImmutableHashSet.Create<IOperation>(call.Operation);
         }
 
+        if (ReferencedDictionary(call) is not null)
+        {
+            return state.GetOrigins(call.Operation);
+        }
+
         var dictionaryRead = IsDictionaryRead(method);
         if (dictionaryRead || (IsQueueStackElementOperator(method) && call.Receiver is IMethodReferenceOperation))
         {
@@ -908,6 +913,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? call.Source : null;
     }
 
+    internal IArgumentOperation? ReferencedDictionary(InvocationTarget call) => call.Method is
+    {
+        ReturnsByRef: true, TypeArguments.Length: 2,
+        Name: "GetValueRefOrNullRef" or "GetValueRefOrAddDefault"
+    }
+        && PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type(CollectionsMarshal)) ? call.Argument("dictionary") : null;
+
     private QueryEvidence Invocation(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
@@ -981,6 +993,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var fallbackEvidence = fallback is not null ? Evaluate(fallback, state)
                 : HasUnmappedDefault(method.ReturnType) ? QueryEvidence.None : QueryEvidence.Mapped;
             return InputEvidence(call.Source, state) & fallbackEvidence & QueryEvidence.Mapped;
+        }
+
+        if (ReferencedDictionary(call) is not null)
+        {
+            return state.Get(call.Operation);
         }
 
         if (ReferencedCollection(call) is { } referenced)
@@ -2156,7 +2173,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || (ordered && KnownElementCount(call.Source) is not < 2);
         }
 
-        var comparesSpans = IsSpanComparison(call.Method) || IsSpanIndexSearch(call.Method)
+        var comparesSpans = IsSpanComparison(call.Method) || IsSpanSearch(call.Method)
             || (call.Method.Name == "Contains" && IsMemoryExtension(call.Method));
         return (linq || comparesSpans || IsKeyedMaterialization(call.Method)) && IsEqualityComparer(parameter)
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
@@ -2314,7 +2331,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ when IsSequentialCollectionSearch(method) => method.ContainingType.TypeArguments[0],
         "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
             => method.TypeArguments[0],
-        _ when IsSpanIndexSearch(method) => method.TypeArguments[0],
+        _ when IsSpanSearch(method) => method.TypeArguments[0],
         _ when IsDictionaryValueSearch(method) => method.ContainingType.TypeArguments[1],
         _ => null
     };
@@ -2324,7 +2341,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || method.Name is "Find" or "FindLast" && IsLinkedList(method.ContainingType));
 
 
-    internal bool IsSpanIndexSearch(IMethodSymbol method) => method.Name is "IndexOf" or "LastIndexOf" && HasSpanComparisonSignature(method);
+    internal bool IsSpanSearch(IMethodSymbol method) => method.Name is "IndexOf" or "LastIndexOf" or "Count" && HasSpanComparisonSignature(method);
 
     internal bool IsSpanComparison(IMethodSymbol method) => method.Name is "StartsWith" or "EndsWith" or "SequenceEqual" or "SequenceCompareTo"
         && HasSpanComparisonSignature(method);
@@ -2504,7 +2521,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var parameter = call.Parameter(comparer);
         var equality = IsEqualityComparer(parameter);
-        var comparesOnly = IsSpanComparison(call.Method) || IsSpanIndexSearch(call.Method)
+        var comparesOnly = IsSpanComparison(call.Method) || IsSpanSearch(call.Method)
             || call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)

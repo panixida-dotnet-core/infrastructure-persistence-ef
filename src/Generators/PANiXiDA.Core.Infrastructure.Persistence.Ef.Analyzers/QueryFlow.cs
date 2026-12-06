@@ -2813,6 +2813,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool BindCollectionReference(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.ReferencedDictionary(call) is { } dictionary)
+        {
+            var owners = evaluator.InputOrigins(dictionary, state).DefaultIfEmpty(dictionary).ToImmutableHashSet();
+            var values = StoredDictionaryValues(owners, state).ToImmutableHashSet();
+            var evidence = values.Aggregate(QueryEvidence.Mapped, (known, value) => known & evaluator.Evaluate(value, state));
+            if (call.Method.Name == "GetValueRefOrAddDefault")
+            {
+                foreach (var owner in owners)
+                {
+                    state.Forget(new EmptyCollection(owner));
+                }
+
+                if (call.Method.ReturnType.IsValueType)
+                {
+                    evidence = QueryEvidence.None;
+                }
+            }
+
+            state.StoreDictionaryReference(call.Operation, evidence, owners, values);
+            return true;
+        }
+
         if (evaluator.ReferencedCollection(call) is not { } source)
         {
             return false;
@@ -2926,6 +2948,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         ApplyStoredComparers(call, state, exceptional);
         UpdateSequentialCollectionState(call, state);
+        if (evaluator.ReferencedDictionary(call) is { } lookup && call.Argument("key") is { } lookupKey)
+        {
+            ApplyStoredComparers(call.Operation, evaluator.InputOrigins(lookup, state), lookupKey, state, exceptional, bulk: false);
+        }
 
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
@@ -3340,7 +3366,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 arguments = [Element(source), sequence ? Element(compared) : Value(compared)];
             }
-            else if (evaluator.IsSpanIndexSearch(call.Method) && call.SecondInput is { } searchedSpanValue)
+            else if (evaluator.IsSpanSearch(call.Method) && call.SecondInput is { } searchedSpanValue)
             {
                 var pattern = evaluator.HasSpanSecondOperand(call.Method);
                 var sourceLength = evaluator.KnownElementCount(source);

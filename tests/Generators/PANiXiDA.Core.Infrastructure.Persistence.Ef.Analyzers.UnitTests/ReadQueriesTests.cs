@@ -1985,7 +1985,7 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    [Theory(DisplayName = "Span index searches compare the actual value and span elements")]
+    [Theory(DisplayName = "Span searches compare the actual value and span elements")]
     [InlineData("_ = items.AsSpan().IndexOf(items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = items.AsSpan().LastIndexOf(items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = items.AsSpan().IndexOf(new HeroReadModel());", "SortKey++;", "")]
@@ -1999,6 +1999,15 @@ public sealed class ReadQueriesTests
     [InlineData("_ = MemoryExtensions.LastIndexOf<HeroReadModel>(value: new HeroReadModel(), span: items, comparer: EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "PANEF143")]
     [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++left!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)items).IndexOf(new HeroReadModel(), comparer);", "", "PANEF143")]
     [InlineData("try { _ = items.AsSpan().IndexOf(items[0]); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), items[1], comparer: null);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), new HeroReadModel(), comparer: null);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().Count(new HeroReadModel());", "SortKey++;", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().Count(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().Count(new[] { new HeroReadModel() });", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().Count(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().Count(new[] { items[0], items[1] });", "SortKey++;", "")]
+    [InlineData("try { _ = items.AsSpan().Count(items[0]); } catch (InvalidOperationException) { }",
         "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
     public async Task SpanIndexComparerEffects(string operation, string equals, string expected)
     {
@@ -4039,6 +4048,48 @@ public sealed class ReadQueriesTests
     public async Task ListSpanViews(string statements, string expected)
     {
         await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); var alias = items; {statements} return alias; }}", expected);
+    }
+
+    [Theory(DisplayName = "CollectionsMarshal dictionary references distinguish the slot and its stored value")]
+    [InlineData("CollectionsMarshal.GetValueRefOrNullRef(map, 0).SortKey++;", "PANEF143")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(key: 0, dictionary: map); value.SortKey++;", "PANEF143")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(map, 0, out var exists); if (exists) value!.SortKey++;", "PANEF143")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(map, 0); value = new(); value.SortKey++;", "")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(map, 0); value = items[1]; value.SortKey++;", "PANEF143")]
+    [InlineData("var other = new Dictionary<int, HeroReadModel> { [0] = new() }; CollectionsMarshal.GetValueRefOrNullRef(other, 0).SortKey++;", "")]
+    [InlineData("static void Touch(ref HeroReadModel value) => value.SortKey++; Touch(ref CollectionsMarshal.GetValueRefOrNullRef(map, 0));", "PANEF143")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(map, 1, out _); value = new();", "")]
+    [InlineData("var comparer = new MutatingDictionaryComparer(); var compared = new Dictionary<int, HeroReadModel>(comparer) { [0] = new() }; comparer.Model = items[0]; _ = CollectionsMarshal.GetValueRefOrNullRef(compared, 0);", "PANEF143")]
+    public async Task DictionaryMarshalReferences(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var map = new Dictionary<int, HeroReadModel> { [0] = items[0] };
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class MutatingDictionaryComparer : IEqualityComparer<int>
+            {
+                public HeroReadModel? Model;
+                public bool Equals(int left, int right) => left == right;
+                public int GetHashCode(int key)
+                {
+                    if (Model is { } model) model.SortKey++;
+                    return key;
+                }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Returning a dictionary marshal value preserves its mapped origin")]
+    public async Task DictionaryMarshalProjection()
+    {
+        await AnalyzeAsync("public HeroReadModel Read() { var map = new Dictionary<int, HeroReadModel> { [0] = " + Project
+            + ".First() }; return CollectionsMarshal.GetValueRefOrNullRef(map, 0); }", "");
     }
 
     [Theory(DisplayName = "CollectionsMarshal.SetCount invalidates the list when its length can grow")]
