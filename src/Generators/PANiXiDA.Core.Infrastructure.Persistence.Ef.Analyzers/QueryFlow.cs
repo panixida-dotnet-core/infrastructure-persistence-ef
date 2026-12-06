@@ -755,10 +755,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool TryTupleElement(IOperation tuple, int index, QueryState state, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
     {
-        if (tuple.Type is INamedTypeSymbol { IsTupleType: true } type && index < type.TupleElements.Length)
+        var tupleType = tuple is IArgumentOperation argument ? argument.Value.Type : tuple.Type;
+        if (tupleType is INamedTypeSymbol { IsTupleType: true } type && index < type.TupleElements.Length)
         {
             var member = TupleMember(type.TupleElements[index]);
-            var slots = StorageLocations(tuple, state).Select(location => new ObjectMember(location, member)).ToArray();
+            ObjectMember[] slots = tuple is IArgumentOperation ? [new ObjectMember(tuple, member)]
+                : [.. StorageLocations(tuple, state).Select(location => new ObjectMember(location, member))];
             if (slots.Any(slot => state.HasValue(slot)))
             {
                 evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
@@ -2635,7 +2637,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
         if (arguments.Length == 2 && call.Source is { } receiver)
         {
-            targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1]));
+            targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1], state));
         }
 
         return ApplyCallbackTargets(call.Operation, state, targets, count: null, exceptional);
@@ -2661,14 +2663,51 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, origins);
         var callback = new Callback([element, element], enumeratesResult: false, returnsResult: false);
         var targets = comparers.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)))
-            .Concat(DefaultComparerTargets(source, defaultMethods, element, element));
+            .Concat(DefaultComparerTargets(source, defaultMethods, element, element, state));
         ApplyCallbackTargets(creation, state, targets, count: null, exceptional);
     }
 
-    private static IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source, IEnumerable<IMethodSymbol> methods,
-        QueryValue.CallbackArgument receiver, QueryValue.CallbackArgument argument) =>
-        methods.Select(method => (Target: (IOperation?)source, Callback: new Callback(method.Parameters.IsEmpty ? [] : [argument],
-            enumeratesResult: false, returnsResult: false, sourceMethod: method, boundReceiver: receiver)));
+    private IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source,
+        IEnumerable<QueryValue.DefaultComparerCallback> methods, QueryValue.CallbackArgument receiver, QueryValue.CallbackArgument argument, QueryState state) =>
+        methods.Select(method => (Target: (IOperation?)source, Callback: DefaultComparerTarget(method, receiver, argument, state)));
+
+    private Callback DefaultComparerTarget(QueryValue.DefaultComparerCallback target, QueryValue.CallbackArgument receiver,
+        QueryValue.CallbackArgument argument, QueryState state)
+    {
+        var operands = target.Method.Parameters.IsEmpty ? [] : ImmutableArray.Create(TupleComponent(argument, target.Components, state));
+        return new Callback(operands, enumeratesResult: false, returnsResult: false, sourceMethod: target.Method,
+            boundReceiver: TupleComponent(receiver, target.Components, state));
+    }
+
+    private QueryValue.CallbackArgument TupleComponent(QueryValue.CallbackArgument argument, ImmutableArray<int> components, QueryState state)
+    {
+        if (components.IsDefaultOrEmpty)
+        {
+            return argument;
+        }
+
+        foreach (var index in components)
+        {
+            var origins = ImmutableHashSet.CreateBuilder<IOperation>();
+            var evidence = argument.Evidence;
+            foreach (var value in argument.Origins)
+            {
+                if (TryTupleElement(value, index, state, out var componentEvidence, out var componentOrigins))
+                {
+                    origins.UnionWith(componentOrigins);
+                    evidence &= componentEvidence;
+                }
+                else
+                {
+                    evidence = QueryEvidence.None;
+                }
+            }
+
+            argument = new QueryValue.CallbackArgument(evidence, origins.ToImmutable());
+        }
+
+        return argument;
+    }
 
     private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
@@ -2695,7 +2734,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var owners = evaluator.InputOrigins(receiver, state);
         if (call.Method.Name == "Clear" && owners.Count == 1)
         {
-            state.Assign(new EmptyCollection(owners.Single()), QueryEvidence.Both, []);
+            var owner = owners.Single();
+            state.Assign(new EmptyCollection(owner), QueryEvidence.Both, []);
+            state.Forget(new KeyedCollectionKeys(owner));
             return;
         }
 
@@ -2712,6 +2753,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             foreach (var owner in owners)
             {
                 state.Forget(new EmptyCollection(owner));
+                if (value.Value.Type is INamedTypeSymbol { IsTupleType: true })
+                {
+                    var keys = new KeyedCollectionKeys(owner);
+                    state.Assign(keys, QueryEvidence.Mapped, state.GetOrigins(keys).Add(value));
+                }
             }
         }
     }
@@ -2761,13 +2807,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 yield break;
             }
 
-            var incumbent = new QueryValue.CallbackArgument(candidate.Evidence, entries);
-            foreach (var method in evaluator.DefaultCollectionComparerMethods(creation, state, compare))
+            foreach (var target in evaluator.DefaultCollectionComparerMethods(creation, state, compare))
             {
+                var method = target.Method;
                 var equalityMethod = method.Name == "Equals" || method.ExplicitInterfaceImplementations.Any(member => member.Name == "Equals");
-                var target = new Callback(method.Parameters.IsEmpty ? [] : [equalityMethod ? candidate : incumbent],
-                    enumeratesResult: false, returnsResult: false, sourceMethod: method, boundReceiver: equalityMethod ? incumbent : candidate);
-                yield return (owner, target);
+                var key = target.Components.IsDefaultOrEmpty ? candidate
+                    : new QueryValue.CallbackArgument(candidate.Evidence, ImmutableHashSet.Create(value));
+                var stored = target.Components.IsDefaultOrEmpty ? entries : state.GetOrigins(new KeyedCollectionKeys(owner));
+                if (!target.Components.IsDefaultOrEmpty && evaluator.CollectionConstructorSource(creation) is { } initial)
+                {
+                    stored = stored.Add(initial);
+                }
+
+                var incumbent = new QueryValue.CallbackArgument(candidate.Evidence, stored);
+                yield return (owner, DefaultComparerTarget(target, equalityMethod ? incumbent : key, equalityMethod ? key : incumbent, state));
             }
         }
     }

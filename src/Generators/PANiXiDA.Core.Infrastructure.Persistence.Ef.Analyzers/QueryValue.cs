@@ -586,7 +586,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 hashesOnly: count == 1, comparerContract: argument.Parameter?.Type));
     }
 
-    internal IEnumerable<IMethodSymbol> DefaultConstructorComparerMethods(IObjectCreationOperation creation, IOperation source, QueryState state)
+    internal IEnumerable<DefaultComparerCallback> DefaultConstructorComparerMethods(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var count = KnownElementCount(source);
         return count == 0 ? [] : DefaultCollectionComparerMethods(creation, state, compare: count != 1);
@@ -601,7 +601,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"));
 
-    internal IEnumerable<IMethodSymbol> DefaultCollectionComparerMethods(IObjectCreationOperation creation, QueryState state, bool compare)
+    internal IEnumerable<DefaultComparerCallback> DefaultCollectionComparerMethods(IObjectCreationOperation creation, QueryState state, bool compare)
     {
         if (creation.Type is not INamedTypeSymbol collection || !IsComparerCollection(collection) || collection.TypeArguments.FirstOrDefault() is not { } key
             || ResolveTypeParameter(key) is not INamedTypeSymbol element)
@@ -616,8 +616,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [];
         }
 
-        return !ordered ? DefaultEqualityMethods(element, hashes: true, compares: compare)
-            : compare && SourceComparisonMethod(element) is { } comparison ? [comparison] : [];
+        return DefaultComponentComparers(element, hashes: !ordered, compares: compare, ordered);
     }
 
     internal bool UsesStoredComparer(IMethodSymbol method) => !method.IsStatic && IsComparerCollection(method.ContainingType)
@@ -1214,6 +1213,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             else if (origin is IArgumentOperation argument)
             {
                 Enqueue(InputOrigins(argument, state));
+            }
+            else if (origin is IArrayCreationOperation { Initializer: { } initializer })
+            {
+                Enqueue(initializer.ElementValues);
+            }
+            else if (origin is ICollectionExpressionOperation collection)
+            {
+                Enqueue(collection.Elements.Select(element => element is ISpreadOperation spread ? spread.Operand : element));
             }
             else if (state.HasCopiedElements(origin))
             {
@@ -1812,13 +1819,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
             or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
 
-    internal IEnumerable<IMethodSymbol> DefaultComparerMethods(InvocationTarget call, QueryState state)
+    internal IEnumerable<DefaultComparerCallback> DefaultComparerMethods(InvocationTarget call, QueryState state)
     {
         var name = call.Method.Name;
         var count = KnownElementCount(call.Source);
-        if (DefaultOrderingMethod(call, state, count) is { } compare)
+        if (DefaultOrderingType(call, state, count) is { } orderedType)
         {
-            yield return compare;
+            foreach (var callback in DefaultComponentComparers(orderedType, hashes: false, compares: true, ordered: true))
+            {
+                yield return callback;
+            }
         }
 
         var collectionType = CollectionEqualitySearchType(call.Method);
@@ -1836,11 +1846,30 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var comparesOnly = collectionType is not null || name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
-        foreach (var method in DefaultEqualityMethods(type, hashes: !comparesOnly,
-            compares: comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method)))
+        foreach (var callback in DefaultComponentComparers(type, hashes: !comparesOnly,
+            compares: comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method), ordered: false))
         {
-            yield return method;
+            yield return callback;
         }
+    }
+
+    private IEnumerable<DefaultComparerCallback> DefaultComponentComparers(INamedTypeSymbol type, bool hashes, bool compares, bool ordered,
+        ImmutableArray<int> components = default)
+    {
+        if (type.IsTupleType)
+        {
+            return type.TupleElements.SelectMany((field, index) => ResolveTypeParameter(field.Type) is INamedTypeSymbol element
+                ? DefaultComponentComparers(element, hashes, compares, ordered, (components.IsDefault ? [] : components).Add(index)) : []);
+        }
+
+        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && type.TypeArguments[0] is INamedTypeSymbol underlying)
+        {
+            return DefaultComponentComparers(underlying, hashes, compares, ordered, components);
+        }
+
+        IEnumerable<IMethodSymbol> methods = ordered ? compares && SourceComparisonMethod(type) is { } comparison ? [comparison] : []
+            : DefaultEqualityMethods(type, hashes, compares);
+        return methods.Select(method => new DefaultComparerCallback(method, components));
     }
 
     private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
@@ -1871,7 +1900,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    private IMethodSymbol? DefaultOrderingMethod(InvocationTarget call, QueryState state, int? count)
+    private INamedTypeSymbol? DefaultOrderingType(InvocationTarget call, QueryState state, int? count)
     {
         var method = call.Method;
         var name = method.Name;
@@ -1884,7 +1913,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
-        return SourceComparisonMethod(type);
+        return type;
     }
 
     private IMethodSymbol? SourceComparisonMethod(INamedTypeSymbol type)
@@ -2390,6 +2419,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && first.TypeArguments.Zip(second.TypeArguments, TypesEqual).All(equal => equal),
             _ => false
         };
+    }
+
+    internal readonly struct DefaultComparerCallback(IMethodSymbol method, ImmutableArray<int> components)
+    {
+        internal IMethodSymbol Method { get; } = method;
+        internal ImmutableArray<int> Components { get; } = components;
     }
 
     internal readonly struct ComparerCallback(IOperation operation, IMethodSymbol? method = null)

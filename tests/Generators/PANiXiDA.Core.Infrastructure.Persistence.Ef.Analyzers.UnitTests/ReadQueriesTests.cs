@@ -820,6 +820,39 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Default tuple comparers follow source callbacks on the actual components")]
+    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0));", "SortKey = int.MaxValue;", "", "", "PANEF143")]
+    [InlineData("var key = (items[0], 0); var set = new HashSet<(HeroReadModel, int)>(); set.Add(key);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var key = (items[0], 0); key.Item1 = new(); new HashSet<(HeroReadModel, int)>().Add(key);", "SortKey++;", "", "", "")]
+    [InlineData("new HashSet<(int, (HeroReadModel, int))>().Add((0, (items[0], 0)));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("new Dictionary<(HeroReadModel, int), int>().Add((items[0], 0), 0);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(item => (item, 0));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = new HashSet<(HeroReadModel, int)>(new[] { (items[0], 0) });", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0)); _ = set.Contains((new HeroReadModel(), 0));", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0));", "", "SortKey++;", "", "")]
+    [InlineData("var set = new SortedSet<(HeroReadModel, int)>(); set.Add((new HeroReadModel(), 0)); set.Add((items[0], 0));", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("new HashSet<(HeroReadModel, int)>().Add((new HeroReadModel(), 0));", "SortKey++;", "", "", "")]
+    [InlineData("var comparer = EqualityComparer<(HeroReadModel, int)>.Create((_, _) => false, _ => 0); new HashSet<(HeroReadModel, int)>(comparer).Add((items[0], 0));", "SortKey++;", "", "", "")]
+    public async Task DefaultTupleComparerCallbacks(string operation, string hash, string equals, string compare, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Comparison callbacks receive the distinct operands of the bound operation")]
     [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "right", "PANEF143")]
     [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "left", "")]
