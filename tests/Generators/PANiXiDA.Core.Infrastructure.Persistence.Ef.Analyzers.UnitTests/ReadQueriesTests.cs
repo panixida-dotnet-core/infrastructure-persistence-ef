@@ -5891,6 +5891,20 @@ public sealed class ReadQueriesTests
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("try { new List<int>().InsertRange(-1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     [InlineData("try { new List<int>().InsertRange(1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new Queue<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = new Queue<int>(input);", "PANEF143")]
+    [InlineData("_ = new Queue<int>(input);", "", "", "_model.SortKey++;")]
+    [InlineData("_ = new Queue<int>(input);", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("_ = new Queue<int>(input);", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("try { _ = new Queue<int>(input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = new Stack<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new Stack<int>(input);", "", "", "_model.SortKey++;")]
+    [InlineData("_ = new SortedSet<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new SortedSet<int>(input);", "", "", "_model.SortKey++;")]
+    [InlineData("_ = new HashSet<int>(input);", "PANEF143")]
+    [InlineData("_ = new HashSet<int>(input);", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = new HashSet<int>(input);", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = Enumerable.Contains(input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey = int.MaxValue;")]
     [InlineData("_ = input.Contains(1);", "", "", "_model.SortKey++;", "", false, "", 1, "")]
     [InlineData("_ = Enumerable.Contains(value: 1, source: input);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
@@ -5961,6 +5975,41 @@ public sealed class ReadQueriesTests
                 public void CopyTo(HeroReadModel[] array, int index) { }
                 public bool Remove(HeroReadModel item) => false;
                 public IEnumerator<HeroReadModel> GetEnumerator() => Enumerable.Empty<HeroReadModel>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Dictionary construction reads collection capacity before enumerating its entries")]
+    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PANEF143")]
+    [InlineData("", "_model.SortKey++;", "", "PANEF143")]
+    [InlineData("", "", "_model.SortKey++;", "")]
+    [InlineData("if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143", true)]
+    public async Task DictionaryConstructorCollectionEffects(string count, string enumerate, string copy, string expected, bool handlesFailure = false)
+    {
+        var creation = "_ = new Dictionary<int, int>(new TouchCollection(items[0]));";
+        var operation = handlesFailure ? $"try {{ {creation} }} catch (InvalidOperationException) {{ }}" : creation;
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchCollection : ICollection<KeyValuePair<int, int>>
+            {
+                private readonly HeroReadModel _model;
+                public TouchCollection(HeroReadModel model) => _model = model;
+                public int Count { get { {{count}} return 1; } }
+                public bool IsReadOnly => true;
+                public void Add(KeyValuePair<int, int> item) { }
+                public void Clear() { }
+                public bool Contains(KeyValuePair<int, int> item) => false;
+                public void CopyTo(KeyValuePair<int, int>[] array, int index) { {{copy}} }
+                public bool Remove(KeyValuePair<int, int> item) => false;
+                public IEnumerator<KeyValuePair<int, int>> GetEnumerator() { {{enumerate}} yield return new(0, 0); }
                 System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }

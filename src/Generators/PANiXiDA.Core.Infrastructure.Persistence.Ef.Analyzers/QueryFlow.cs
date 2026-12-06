@@ -3971,6 +3971,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var (offset, fromEnd) = IndexArgument(index?.Value);
         var needsCount = operation.Name != "ElementAt" || fromEnd is not false;
+        var countsBeforeEnumerating = evaluator.CountsBeforeConstructorEnumeration(operation);
+        var inputType = (source as IArgumentOperation)?.Parameter?.Type ?? operation.Parameters[0].Type;
         var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
 
@@ -3984,13 +3986,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var measured = count is not null && needsCount ? Run(count, origin, input, returnsResult: access is not null, out sizes) : input;
                 if (measured is not null)
                 {
+                    if (countsBeforeEnumerating)
+                    {
+                        ApplyDeferredEffects([origin], measured, exceptional, inputType, readsElements, atMostOne);
+                    }
+
                     var proceeds = operation.Name == "ElementAt" || sizes.IsEmpty || sizes.Any(CanAccess);
                     return access is not null && proceeds ? Run(access, origin, measured, returnsResult: false, out _) ?? measured : measured;
                 }
             }
             else if (operation.Name != "TryGetNonEnumeratedCount")
             {
-                var inputType = (source as IArgumentOperation)?.Parameter?.Type ?? operation.Parameters[0].Type;
                 ApplyDeferredEffects([origin], input, exceptional, inputType, readsElements, atMostOne);
             }
 

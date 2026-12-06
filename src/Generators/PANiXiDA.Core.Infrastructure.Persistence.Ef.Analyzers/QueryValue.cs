@@ -663,7 +663,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
     }
 
-    internal bool UsesCollectionConstructorFastPath(IObjectCreationOperation creation) => IsList(creation.Type);
+    internal bool UsesCollectionConstructorFastPath(IObjectCreationOperation creation) => IsList(creation.Type) || IsQueue(creation.Type)
+        || IsStack(creation.Type) || IsSet(creation.Type) || IsHashDictionary(creation.Type);
+
+    internal bool CountsBeforeConstructorEnumeration(IMethodSymbol method) => method.MethodKind == MethodKind.Constructor
+        && (IsHashDictionary(method.ContainingType)
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.HashSet`1")));
+
+    private bool IsHashDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"));
 
     internal IArgumentOperation? LazyFactory(IObjectCreationOperation creation) => IsLazyType(creation.Type)
         ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "valueFactory") : null;
@@ -1767,10 +1774,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return default;
         }
 
-        var listCopy = operation.MethodKind == MethodKind.Constructor || IsListRangeInsertion(operation);
-        var element = (listCopy ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
+        var constructor = operation.MethodKind == MethodKind.Constructor;
+        var receiverTypeArgument = constructor || IsListRangeInsertion(operation);
+        var element = constructor && IsHashDictionary(operation.ContainingType)
+            ? module.Type("System.Collections.Generic.KeyValuePair`2")?.Construct(operation.ContainingType.TypeArguments.ToArray())
+            : (receiverTypeArgument ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
+        if (element is null)
+        {
+            return default;
+        }
+
         var generic = GenericCollection(element);
         var count = Getter(generic);
+        if (CountsBeforeConstructorEnumeration(operation))
+        {
+            return (count, null);
+        }
+
         if (UsesListElementFastPath(operation))
         {
             var list = module.Type("System.Collections.Generic.IList`1")?.Construct(ResolveBoundType(element));
@@ -1778,7 +1798,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return indexer is not null && VirtualImplementation(type, indexer) is { } implementation ? (count, implementation) : default;
         }
 
-        if (listCopy || operation.Name is "ToArray" or "ToList")
+        if (receiverTypeArgument || operation.Name is "ToArray" or "ToList")
         {
             var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
             return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);
