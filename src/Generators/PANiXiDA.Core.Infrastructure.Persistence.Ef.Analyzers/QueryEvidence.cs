@@ -20,6 +20,12 @@ internal readonly struct KeyedCollectionKeys(IOperation collection)
     internal IOperation Collection { get; } = collection;
 }
 
+internal readonly struct AnonymousProperty(IOperation instance, string name)
+{
+    internal IOperation Instance { get; } = instance;
+    internal string Name { get; } = name;
+}
+
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
@@ -406,7 +412,7 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys
+            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or AnonymousProperty
                 ? MergeObservedValue(storage, other)
                 : Read(storage).Merge(other.Read(storage));
         }

@@ -411,6 +411,21 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Anonymous properties preserve each initializer's evidence and reference origins")]
+    [InlineData("var holder = new { Model = items[0] }; holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new { Inner = new { Model = items[0] } }; holder.Inner.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = choice ? new { Model = items[0] } : new { Model = new HeroReadModel() }; holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var model = items[0]; var holder = new { Model = model, Other = (model = new HeroReadModel()) }; holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new { Model = items[0], Other = new HeroReadModel() }; holder.Other.SortKey++; return items;", "")]
+    [InlineData("var holder = choice ? new { Models = items } : new { Models = new List<HeroReadModel>(items) }; return holder.Models;", "")]
+    [InlineData("return new { Models = items }.Models;", "")]
+    public async Task AnonymousPropertyOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read(bool choice) { var items = {{Sorted}}.ToList(); {{statements}} }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

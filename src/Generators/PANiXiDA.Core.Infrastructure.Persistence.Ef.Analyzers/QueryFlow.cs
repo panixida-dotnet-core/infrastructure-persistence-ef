@@ -344,6 +344,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } owner } property when evaluator.IsKeyProjection(property.Property):
                 evaluator.CaptureKeyProjection(property, owner, state);
                 break;
+            case IPropertyReferenceOperation { Instance: { } owner, Property.ContainingType.IsAnonymousType: true } property when ReadsProperty(property):
+                ReadAnonymousProperty(property, owner, state);
+                break;
             case IFieldReferenceOperation { Instance: { } tuple } field when field.Field.ContainingType.IsTupleType:
                 var index = QueryValue.TupleElementIndex(field.Field);
                 if (index >= 0 && evaluator.TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
@@ -360,6 +363,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
                 state.BindStorage(storage, Storage(assignment.Value));
+                break;
+            case ISimpleAssignmentOperation { Parent: IAnonymousObjectCreationOperation instance, Target: IPropertyReferenceOperation property } initializer:
+                Assign(state, new AnonymousProperty(instance, property.Property.Name), initializer.Value);
                 break;
             case ISimpleAssignmentOperation assignment:
                 AssignTarget(assignment.Target, assignment.Value, state, state);
@@ -523,6 +529,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
+
+    private void ReadAnonymousProperty(IPropertyReferenceOperation property, IOperation owner, QueryState state)
+    {
+        var slots = evaluator.InputOrigins(owner, state).Select(origin => new AnonymousProperty(origin, property.Property.Name)).ToArray();
+        if (slots.Any(slot => state.HasValue(slot)))
+        {
+            var evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
+            var origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+            state.StoreSourceResult(property, evidence, origins);
+        }
+    }
 
     private static ILocalSymbol? PatternLocal(IPatternOperation pattern) => pattern switch
     {
