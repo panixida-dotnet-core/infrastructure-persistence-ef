@@ -105,6 +105,7 @@ internal sealed class QueryState
 
     internal (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
         operation is IPropertyReferenceOperation or IFieldReferenceOperation { Field.Type.IsReferenceType: true }
+            or IPatternOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
             or IConversionOperation { OperatorMethod: not null }
             or IUnaryOperation { OperatorMethod: not null } or IBinaryOperation { OperatorMethod: not null }
             or ICompoundAssignmentOperation { OperatorMethod: not null } or IIncrementOrDecrementOperation { OperatorMethod: not null }

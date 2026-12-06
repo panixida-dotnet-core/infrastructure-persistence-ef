@@ -313,6 +313,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         };
         foreach (var child in operation.ChildOperations)
         {
+            if (operation is IIsPatternOperation && child is IPatternOperation)
+            {
+                continue;
+            }
+
             ApplyEffects(child, state, exceptional, observed);
             if (child == receiver || operation is ITupleOperation
                 || (operation is IArrayInitializerOperation or ICollectionExpressionOperation
@@ -374,7 +379,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyDeconstruction(deconstruction, state);
                 break;
             case IIsPatternOperation match:
-                BindPattern(match.Pattern, match.Value, state);
+                BindPattern(match.Pattern, match.Value, state, exceptional, observed);
                 break;
             case ICompoundAssignmentOperation
             { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
@@ -605,39 +610,101 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => null
     };
 
-    private void BindPattern(IPatternOperation pattern, IOperation value, QueryState state)
+    private void BindPattern(IPatternOperation pattern, IOperation value, QueryState state, QueryState? exceptional, QueryState? observed)
     {
         if (PatternLocal(pattern) is { } local)
         {
             Assign(state, local, value);
         }
 
-        if (pattern is not IListPatternOperation list)
+        switch (pattern)
         {
-            return;
+            case IListPatternOperation list:
+                BindListPattern(list, value, state, exceptional, observed);
+                break;
+            case IRecursivePatternOperation recursive:
+                BindRecursivePattern(recursive, value, state, exceptional, observed);
+                break;
+            case IBinaryPatternOperation binary:
+                BindPattern(binary.LeftPattern, value, state, exceptional, observed);
+                BindPattern(binary.RightPattern, value, state, exceptional, observed);
+                break;
+            case INegatedPatternOperation negated:
+                BindPattern(negated.Pattern, value, state, exceptional, observed);
+                break;
         }
+    }
 
+    private void BindListPattern(IListPatternOperation list, IOperation value, QueryState state, QueryState? exceptional, QueryState? observed)
+    {
         var evidence = evaluator.InputEvidence(value, state);
         var origins = evaluator.InputOrigins(value, state);
         var elements = evaluator.CollectionElementSources(origins, state).ToImmutableHashSet();
         foreach (var item in list.Patterns)
         {
-            if (item is ISlicePatternOperation { Pattern: { } slicePattern } slice && PatternLocal(slicePattern) is { } rest)
+            if (item is ISlicePatternOperation slice)
             {
-                if (value.Type is IArrayTypeSymbol || slice.SliceSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
+                if (slice.Pattern is not { } slicePattern)
+                {
+                    continue;
+                }
+
+                var sliceOrigins = origins;
+                if (list.InputType is IArrayTypeSymbol || slice.SliceSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
                 {
                     RecordCopiedElements(slice, [value], state);
-                    state.Assign(rest, evidence, ImmutableHashSet.Create<IOperation>(slice));
+                    sliceOrigins = ImmutableHashSet.Create<IOperation>(slice);
                 }
-                else
-                {
-                    state.Assign(rest, evidence, origins);
-                }
+
+                state.StoreSourceResult(slice, evidence, sliceOrigins);
+                BindPattern(slicePattern, slice, state, exceptional, observed);
             }
-            else if (PatternLocal(item) is { } element)
+            else
             {
-                state.Assign(element, evidence & QueryEvidence.Mapped, elements);
+                state.StoreSourceResult(item, evidence & QueryEvidence.Mapped, elements);
+                BindPattern(item, item, state, exceptional, observed);
             }
+        }
+    }
+
+    private void BindRecursivePattern(IRecursivePatternOperation pattern, IOperation value, QueryState state,
+        QueryState? exceptional, QueryState? observed)
+    {
+        var outputs = pattern.DeconstructSymbol is IMethodSymbol method ? AnalyzeDeconstruct(method, pattern, value, state) : [];
+        for (var index = 0; index < pattern.DeconstructionSubpatterns.Length; index++)
+        {
+            var subpattern = pattern.DeconstructionSubpatterns[index];
+            if (index < outputs.Length)
+            {
+                state.StoreSourceResult(subpattern, outputs[index].Evidence, outputs[index].Origins);
+            }
+            else if (pattern.DeconstructSymbol is null && evaluator.TryTupleElement(value, index, state, out var evidence, out var origins))
+            {
+                state.StoreSourceResult(subpattern, evidence, origins);
+            }
+            else
+            {
+                state.ForgetSourceResult(subpattern);
+            }
+
+            BindPattern(subpattern, subpattern, state, exceptional, observed);
+        }
+
+        foreach (var property in pattern.PropertySubpatterns)
+        {
+            var instance = property.Member;
+            while (instance is IMemberReferenceOperation { Instance: { } receiver })
+            {
+                instance = receiver;
+            }
+
+            if (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput })
+            {
+                state.StoreSourceResult(instance, evaluator.InputEvidence(value, state), evaluator.InputOrigins(value, state));
+            }
+
+            ApplyEffects(property.Member, state, exceptional, observed);
+            BindPattern(property.Pattern, property.Member, state, exceptional, observed);
         }
     }
 
@@ -870,7 +937,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private ImmutableArray<(QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)> AnalyzeDeconstruct(
-        IMethodSymbol symbol, IDeconstructionAssignmentOperation call, IOperation source, QueryState state)
+        IMethodSymbol symbol, IOperation call, IOperation source, QueryState state)
     {
         if (evaluator.SourceHelper(symbol.ReducedFrom ?? symbol) is { } method && SourceHelperGraph(method) is { } body)
         {

@@ -559,6 +559,39 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Recursive patterns preserve property, field and positional aliases")]
+    [InlineData("var holder = new { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PANEF143")]
+    [InlineData("var holder = new { Inner = new { Model = items[0] } }; if (holder is { Inner.Model: var model }) model.SortKey++;", "PANEF143")]
+    [InlineData("var holder = new Holder { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PANEF143")]
+    [InlineData("if (items is [{ Details: var details }, ..]) details.SortKey++;", "PANEF143")]
+    [InlineData("if (items[0] is (var model, _)) model.SortKey++;", "PANEF143")]
+    [InlineData("var holder = new { Model = new HeroReadModel() }; if (holder is { Model: var model }) model.SortKey++;", "")]
+    public async Task RecursivePatternAliases(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public HeroDetails Details { get; } = new();
+                public void Deconstruct(out HeroReadModel model, out int key) { model = this; key = SortKey; }
+            }
+            internal sealed class HeroDetails { public int SortKey { get; set; } }
+            internal sealed class Holder { public HeroReadModel Model = new(); }
+            """);
+    }
+
+    [Fact(DisplayName = "A mapped element returned from a property pattern keeps its projection evidence")]
+    public async Task RecursivePatternMappedReturn()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel Read()
+            {
+                var holder = new { Model = {{Project}}.First() };
+                return holder switch { { Model: var model } => model, _ => throw new InvalidOperationException() };
+            }
+            """, "");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
