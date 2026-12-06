@@ -122,6 +122,32 @@ internal sealed class QueryState
         _values.Remove(new SourceResult(operation));
     }
 
+    internal void ForgetMemberValues(IOperation instance)
+    {
+        foreach (var member in _values.Keys.OfType<ObjectMember>().Where(member => member.Instance == instance).ToArray())
+        {
+            _values.Remove(member);
+        }
+    }
+
+    internal void CopyMemberValues(ImmutableHashSet<IOperation> sources, IOperation instance)
+    {
+        var members = _values.Keys.OfType<ObjectMember>().Where(member => member.Instance is { } source && sources.Contains(source))
+            .GroupBy(member => member.Symbol, SymbolEqualityComparer.Default);
+        var values = members.Select(group =>
+        {
+            var evidence = group.Aggregate(QueryEvidence.Both, (known, member) => known & Get(member));
+            var origins = group.SelectMany(member => GetOrigins(member)).ToImmutableHashSet();
+            return (Member: group.Key!, Evidence: group.Count() == sources.Count ? evidence : QueryEvidence.None, Origins: origins);
+        }).ToArray();
+
+        ForgetMemberValues(instance);
+        foreach (var value in values)
+        {
+            Assign(new ObjectMember(instance, value.Member), value.Evidence, value.Origins);
+        }
+    }
+
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
     {
         if (target is ISymbol)

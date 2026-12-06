@@ -479,6 +479,52 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Record with expressions preserve side effects of the copy constructor")]
+    [InlineData("source.SortKey = int.MaxValue;", "", "PANEF143")]
+    [InlineData("source.Details.SortKey++;", "SortKey = 0", "PANEF143")]
+    [InlineData("SortKey = source.SortKey;", "", "")]
+    [InlineData("SortKey = source.SortKey;", "SortKey = int.MaxValue", "")]
+    public async Task RecordCopyConstructorEffects(string constructor, string initializer, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read()
+            {
+                var items = {{Sorted}}.ToList();
+                _ = items[0] with { {{initializer}} };
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public HeroReadModel() { }
+                private HeroReadModel(HeroReadModel source) { {{constructor}} }
+                public int SortKey { get; set; }
+                public HeroDetails Details { get; } = new();
+            }
+            internal sealed class HeroDetails { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Generated record copies share references until an initializer replaces them")]
+    [InlineData("", "PANEF143")]
+    [InlineData("Model = new()", "")]
+    public async Task GeneratedRecordCopyReferences(string initializer, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read()
+            {
+                var items = {{Sorted}}.ToList();
+                var holder = new Holder { Model = items[0] };
+                var copy = holder with { {{initializer}} };
+                copy.Model.SortKey++;
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed record Holder { public HeroReadModel Model { get; init; } = new(); }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

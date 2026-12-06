@@ -397,6 +397,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.Forget(delegateCall);
                 ApplyDelegate(delegateCall, state);
                 break;
+            case IInvocationOperation
+            {
+                IsImplicit: true, Syntax: WithExpressionSyntax, Instance: { } source,
+                TargetMethod: { Name: "<Clone>$", ContainingType.IsRecord: true } clone
+            } copy:
+                ApplyRecordCopy(copy, clone, source, state);
+                break;
             case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod) is { } helper:
                 state.Forget(helperCall);
                 state.ReplaceWith(AnalyzeSourceHelper(helper, helperCall, state) ?? UnknownCallEffects(helperCall, state));
@@ -1032,6 +1039,36 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         };
         return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
             receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance, constructedMethod: constructedMethod);
+    }
+
+    private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)
+    {
+        state.Forget(call);
+        var type = clone.ContainingType;
+        var constructor = type.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.Length == 1
+            && candidate.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, type));
+        if (constructor is { IsImplicitlyDeclared: true })
+        {
+            state.CopyMemberValues(evaluator.InputOrigins(source, state), call);
+        }
+        else
+        {
+            state.ForgetMemberValues(call);
+            if (evaluator.SourceHelper(constructor) is { } method && SourceHelperGraph(method) is { } body
+                && AnalyzeFunction(body, method, call, state, receiver: call, valueArguments: [source], constructedMethod: constructor) is { } effects)
+            {
+                state.ReplaceWith(effects);
+            }
+            else
+            {
+                InvalidateExposedValue(source, state);
+            }
+        }
+
+        if (clone is { IsVirtual: true, IsSealed: false } && !type.IsSealed)
+        {
+            InvalidateExposedValue(source, state);
+        }
     }
 
     private ControlFlowGraph? SourceHelperGraph(IMethodSymbol method)
