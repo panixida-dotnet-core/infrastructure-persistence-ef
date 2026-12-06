@@ -1949,6 +1949,40 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Span index searches compare the actual value and span elements")]
+    [InlineData("_ = items.AsSpan().IndexOf(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().IndexOf(new HeroReadModel());", "SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(new HeroReadModel());", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().IndexOf(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new HeroReadModel[0].AsSpan().IndexOf(items[0]);", "SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().IndexOf((HeroReadModel)null!);", "other!.SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(new[] { items[0] }.AsSpan());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().IndexOf(new HeroReadModel[0].AsSpan());", "SortKey++;", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().IndexOf(items.AsSpan(0, 2));", "SortKey++;", "")]
+    [InlineData("_ = MemoryExtensions.LastIndexOf<HeroReadModel>(value: new HeroReadModel(), span: items, comparer: EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "PANEF143")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++left!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)items).IndexOf(new HeroReadModel(), comparer);", "", "PANEF143")]
+    [InlineData("try { _ = items.AsSpan().IndexOf(items[0]); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task SpanIndexComparerEffects(string operation, string equals, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "List patterns evaluate source length, indexer and slice members")]
     [InlineData("_ = new TouchList(items[0]) is [var first];", "_model.SortKey++; return 1;", "", "", "PANEF143")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
@@ -5762,6 +5796,15 @@ public sealed class ReadQueriesTests
     [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = new Touch();", "")]
     [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch();", "PANEF143")]
     [InlineData("static Touch() { }", "", "_ = new Touch();", "")]
+    [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;", "_ = (int)(Touch?)null;", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "public static Touch? operator +(Touch? left, Touch? right) => left;", "Touch? value = null; _ = value + value;", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "public static bool operator !(Touch? value) => false;", "Touch? value = null; _ = !value;", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); throw new InvalidOperationException(); }", "public static explicit operator int(Touch? value) => 0;",
+        "try { _ = (int)(Touch?)null; } catch (TypeInitializationException) { }", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;",
+        "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = (int)(Touch?)null;", "")]
+    [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static Lifted operator +(Lifted left, Lifted right) => left; }",
+        "Touch.Lifted? value = null; _ = value + value;", "")]
     public async Task TypeInitializerEffects(string initializer, string constructor, string statement, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6089,6 +6132,15 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.OrderBy(static value => value).Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("try { _ = input.OrderBy(static value => value).ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
         "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = new TouchCollection(items[0]).ToDictionary(static value => value);", "PANEF143")]
+    [InlineData("_ = input.ToDictionary(static value => value, static value => value);", "PANEF143")]
+    [InlineData("_ = Enumerable.ToDictionary(keySelector: static value => value, source: input);", "PANEF143")]
+    [InlineData("_ = input.ToDictionary(static value => value);", "PANEF143", "", "", "_model.SortKey++;", true)]
+    [InlineData("_ = input.ToDictionary(static value => value);", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = input.ToDictionary(static value => value);", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.ToDictionary(value => value + items[0].SortKey++);", "", "", "_model.SortKey++;", "", false, "", 0)]
+    [InlineData("try { _ = input.ToDictionary(static value => value); } catch (InvalidOperationException) { }", "PANEF143",
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {
@@ -6160,9 +6212,13 @@ public sealed class ReadQueriesTests
     [InlineData("", "_model.SortKey++;", "", "PANEF143")]
     [InlineData("", "", "_model.SortKey++;", "")]
     [InlineData("if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143", true)]
-    public async Task DictionaryConstructorCollectionEffects(string count, string enumerate, string copy, string expected, bool handlesFailure = false)
+    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PANEF143", false, true)]
+    [InlineData("", "_model.SortKey++;", "", "PANEF143", false, true)]
+    [InlineData("", "", "_model.SortKey++;", "", false, true)]
+    public async Task DictionaryConstructorCollectionEffects(string count, string enumerate, string copy, string expected, bool handlesFailure = false,
+        bool useLinq = false)
     {
-        var creation = "_ = new Dictionary<int, int>(new TouchCollection(items[0]));";
+        var creation = useLinq ? "_ = new TouchCollection(items[0]).ToDictionary();" : "_ = new Dictionary<int, int>(new TouchCollection(items[0]));";
         var operation = handlesFailure ? $"try {{ {creation} }} catch (InvalidOperationException) {{ }}" : creation;
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read()

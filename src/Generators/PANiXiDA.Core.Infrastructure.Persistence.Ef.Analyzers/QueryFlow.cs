@@ -2490,6 +2490,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyOperator(IOperation operation, IMethodSymbol symbol, QueryState state, ImmutableArray<IOperation?> operands,
         QueryState? exceptional)
     {
+        var lifted = operation switch
+        {
+            IUnaryOperation unary => unary.IsLifted,
+            IBinaryOperation binary => binary.IsLifted,
+            ICompoundAssignmentOperation compound => compound.IsLifted,
+            IIncrementOrDecrementOperation increment => increment.IsLifted,
+            IConversionOperation conversion => conversion.Operand.Type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                && symbol.Parameters[0].Type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T && symbol.Parameters[0].Type.IsValueType,
+            _ => false
+        };
+        if (lifted && operands.OfType<IOperation>().Any(operand => HasNullValue(operand, state)))
+        {
+            state.ForgetSourceResult(operation);
+            return;
+        }
+
+        if (symbol.IsStatic)
+        {
+            ApplyTypeInitializer(symbol.ContainingType, state, exceptional);
+        }
+
         if (evaluator.SourceHelper(symbol) is { } method && SourceHelperGraph(method) is { } body
             && AnalyzeFunction(body, method, operation, state, valueArguments: operands, constructedMethod: symbol, exceptional: exceptional) is { } result)
         {
@@ -2880,9 +2901,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
+        var emptyDictionary = false;
         if (evaluator.UsesCollectionFastPath(call.Method) && call.Source is { } fastPathSource)
         {
-            ApplyCollectionFastPath(call.Method, fastPathSource, state, exceptional, QueryValue.ReadsEnumeratedElements(call),
+            emptyDictionary = ApplyCollectionFastPath(call.Method, fastPathSource, state, exceptional, QueryValue.ReadsEnumeratedElements(call),
                 QueryValue.AdvancesAtMostOnce(call), call.Argument("index"));
         }
         else if (evaluator.IsListRangeInsertion(call.Method) && call.Argument("collection") is { } collection)
@@ -2960,7 +2982,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var count = evaluator.EagerCallbackCount(call);
+        var count = emptyDictionary ? 0 : evaluator.EagerCallbackCount(call);
         if (ApplyCallbackEffects(call, state, count, asyncTerminal ? null : exceptional) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
@@ -3020,8 +3042,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private QueryValue.CallbackArgument ComparerOperand(IArgumentOperation argument, QueryValue.DefaultComparerCallback method, QueryState state) =>
         new(evaluator.InputEvidence(argument, state), method.Components.IsDefaultOrEmpty ? evaluator.InputOrigins(argument, state) : ImmutableHashSet.Create<IOperation>(argument));
 
-    private bool HasNullValue(IArgumentOperation argument, QueryState state) => evaluator.InputOrigins(argument, state) is { IsEmpty: false } origins
-        && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
+    private bool HasNullValue(IOperation operation, QueryState state) => operation.ConstantValue is { HasValue: true, Value: null }
+        || (evaluator.InputOrigins(operation, state) is { IsEmpty: false } origins
+            && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null }));
 
     private void ApplyObjectEquality(IInvocationOperation call, IArgumentOperation left, IArgumentOperation right, QueryState state,
         QueryState? exceptional)
@@ -3252,6 +3275,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var arguments = comparedValues.IsDefault ? [] : comparedValues;
+        var compareSpanHead = false;
+        var compareSpanTail = true;
         var comparisonSource = selectedSource ?? call.Source;
         if (comparedValues.IsDefault && comparisonSource is { } source)
         {
@@ -3279,6 +3304,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var key = new QueryValue.CallbackArgument(state.Get(orderingKey), selectedKeys);
                 arguments = [key, key];
+            }
+            else if (evaluator.IsSpanIndexSearch(call.Method) && call.SecondInput is { } searchedSpanValue)
+            {
+                var pattern = evaluator.IsSpanIndexPattern(call.Method);
+                var sourceLength = evaluator.KnownElementCount(source);
+                var patternLength = pattern ? evaluator.KnownElementCount(searchedSpanValue) : 1;
+                if (sourceLength == 0 || patternLength == 0 || (sourceLength is { } size && patternLength > size)
+                    || (!pattern && comparers.Length == 0 && HasNullValue(searchedSpanValue, state)))
+                {
+                    return false;
+                }
+
+                compareSpanHead = call.Method.Parameters.Length == 2;
+                compareSpanTail = !compareSpanHead || pattern && patternLength != 1;
+                arguments = [Element(source), pattern ? Element(searchedSpanValue) : Value(searchedSpanValue)];
             }
             else if (evaluator.IsQueueStackSearch(call.Method) && call.Argument(0) is { } searchedItem)
             {
@@ -3334,7 +3374,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
         if (arguments.Length == 2 && comparisonSource is { } receiver)
         {
-            targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1], state));
+            if (compareSpanHead)
+            {
+                targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[1], arguments[0], state));
+            }
+
+            if (compareSpanTail)
+            {
+                targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1], state));
+            }
         }
 
         return ApplyCallbackTargets(call.Operation, state, targets, count, exceptional);
@@ -4158,12 +4206,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyCollectionFastPath(IMethodSymbol operation, IOperation source, QueryState state, QueryState? exceptional,
+    private bool ApplyCollectionFastPath(IMethodSymbol operation, IOperation source, QueryState state, QueryState? exceptional,
         bool readsElements, bool atMostOne, IArgumentOperation? index = null, bool buffersSource = false)
     {
         var (offset, fromEnd) = IndexArgument(index?.Value);
         var needsCount = operation.Name != "ElementAt" || fromEnd is not false;
-        var countsBeforeEnumerating = evaluator.CountsBeforeConstructorEnumeration(operation);
+        var countsBeforeEnumerating = evaluator.CountsBeforeConstructorEnumeration(operation) || evaluator.IsEnumerableToDictionary(operation);
+        var skipsEmptySource = evaluator.DictionarySkipsEmptySource(operation);
+        var mayEnumerate = false;
         var inputType = (source as IArgumentOperation)?.Parameter?.Type ?? operation.Parameters[0].Type;
         var origins = evaluator.InputOrigins(source, state);
         var terminal = !buffersSource && !origins.OfType<IInvocationOperation>()
@@ -4171,6 +4221,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ? operation : null;
         var paths = origins.DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
+        return skipsEmptySource && !mayEnumerate;
 
         QueryState Analyze(IOperation origin)
         {
@@ -4180,11 +4231,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 ImmutableHashSet<IOperation> sizes = [];
                 var measured = count is not null && needsCount
-                    ? ReadCollectionAccessor(count, origin, input, exceptional, returnsResult: access is not null, out sizes) : input;
+                    ? ReadCollectionAccessor(count, origin, input, exceptional, returnsResult: access is not null || skipsEmptySource, out sizes) : input;
                 if (measured is not null)
                 {
-                    if (countsBeforeEnumerating)
+                    if (countsBeforeEnumerating && (!skipsEmptySource || sizes.IsEmpty || sizes.Any(size => Integer(size) != 0)))
                     {
+                        mayEnumerate = true;
                         ApplyDeferredEffects([origin], measured, exceptional, inputType, readsElements, atMostOne);
                     }
 
@@ -4195,6 +4247,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
             else if (operation.Name != "TryGetNonEnumeratedCount" || evaluator.HasBufferedInput(origin, input))
             {
+                mayEnumerate = true;
                 ApplyDeferredEffects([origin], input, exceptional, inputType, readsElements, atMostOne, terminal);
             }
 

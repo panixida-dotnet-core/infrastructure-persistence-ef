@@ -1797,10 +1797,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return selected?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
-    internal bool UsesCollectionFastPath(IMethodSymbol method) => method is { IsStatic: true, TypeArguments.Length: 1 }
-        && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1)
-            || method.Name == "TryGetNonEnumeratedCount" || UsesListElementFastPath(method))
+    internal bool UsesCollectionFastPath(IMethodSymbol method) => IsEnumerableToDictionary(method)
+        || (method is { IsStatic: true, TypeArguments.Length: 1 }
+            && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1)
+                || method.Name == "TryGetNonEnumeratedCount" || UsesListElementFastPath(method))
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")));
+
+    internal bool IsEnumerableToDictionary(IMethodSymbol method) => method is { Name: "ToDictionary", IsStatic: true, TypeArguments.Length: 2 or 3 }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+
+    internal bool DictionarySkipsEmptySource(IMethodSymbol method) => IsEnumerableToDictionary(method) && !CopiesDictionaryPairs(method);
+
+    private bool CopiesDictionaryPairs(IMethodSymbol method) => method.Parameters.All(parameter => parameter.Name != "keySelector")
+        && PersistenceSymbols.IsDefinition(DictionarySourceElement(method), module.Type("System.Collections.Generic.KeyValuePair`2"));
+
+    private static ITypeSymbol DictionarySourceElement(IMethodSymbol method) => ((INamedTypeSymbol)method.Parameters[0].Type).TypeArguments[0];
 
     internal bool IsListRangeInsertion(IMethodSymbol method) => method is { IsStatic: false, Name: "AddRange" or "InsertRange" }
         && IsList(method.ContainingType);
@@ -1837,7 +1848,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         var constructor = operation.MethodKind == MethodKind.Constructor;
         var receiverTypeArgument = constructor || IsListRangeInsertion(operation);
-        var element = constructor && IsHashDictionary(operation.ContainingType)
+        var dictionaryMaterializer = IsEnumerableToDictionary(operation);
+        var element = dictionaryMaterializer ? DictionarySourceElement(operation) : constructor && IsHashDictionary(operation.ContainingType)
             ? module.Type("System.Collections.Generic.KeyValuePair`2")?.Construct(operation.ContainingType.TypeArguments.ToArray())
             : (receiverTypeArgument ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
         if (element is null)
@@ -1847,7 +1859,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         var generic = GenericCollection(element);
         var count = Getter(generic);
-        if (CountsBeforeConstructorEnumeration(operation))
+        if (CountsBeforeConstructorEnumeration(operation) || (dictionaryMaterializer && CopiesDictionaryPairs(operation)))
         {
             return (count, null);
         }
@@ -1945,7 +1957,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             source = argument.Value;
         }
 
-        while (source is IConversionOperation { OperatorMethod: null } conversion)
+        while (source is IConversionOperation conversion && (conversion.OperatorMethod is null || IsStorageViewConversion(conversion)))
         {
             source = conversion.Operand;
         }
@@ -1954,6 +1966,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             IArrayCreationOperation { DimensionSizes.Length: 1 } array
                 when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
+            IPropertyReferenceOperation { Property.Name: "Empty" } property when IsSpan(property.Property.ContainingType) => 0,
+            IDefaultValueOperation value when IsSpan(value.Type) => 0,
             IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType: { } owner } }
                 when owner.SpecialType == SpecialType.System_Array
                     || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
@@ -2122,7 +2136,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && KnownElementCount(call.Source) is not < 2;
         }
 
-        var comparesSpans = call.Method.Name is "Contains" or "SequenceEqual" && IsMemoryExtension(call.Method);
+        var comparesSpans = (call.Method.Name is "Contains" or "SequenceEqual" && IsMemoryExtension(call.Method)) || IsSpanIndexSearch(call.Method);
         return (linq || comparesSpans || IsKeyedMaterialization(call.Method)) && IsEqualityComparer(parameter)
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }
@@ -2278,12 +2292,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ when IsQueueStackSearch(method) => method.ContainingType.TypeArguments[0],
         "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
             => method.TypeArguments[0],
+        _ when IsSpanIndexSearch(method) => method.TypeArguments[0],
         _ when IsDictionaryValueSearch(method) => method.ContainingType.TypeArguments[1],
         _ => null
     };
 
     internal bool IsQueueStackSearch(IMethodSymbol method) => method is { Name: "Contains", IsStatic: false, Parameters.Length: 1 }
         && IsQueueOrStack(method.ContainingType);
+
+    internal bool IsSpanIndexSearch(IMethodSymbol method) => method is
+    {
+        Name: "IndexOf" or "LastIndexOf", TypeArguments.Length: 1,
+        Parameters.Length: 2 or 3
+    }
+        && IsMemoryExtension(method) && IsSpan(method.Parameters[0].Type);
+
+    internal bool IsSpanIndexPattern(IMethodSymbol method) => IsSpan(method.Parameters[1].Type);
 
     internal bool IsDictionaryValueSearch(IMethodSymbol method) => method is { Name: "ContainsValue", IsStatic: false, Parameters.Length: 1 }
         && IsDictionary(method.ContainingType);
@@ -2412,7 +2436,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var parameter = call.Parameter(comparer);
         var equality = IsEqualityComparer(parameter);
-        var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+        var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync" || IsSpanIndexSearch(call.Method);
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)
             ? module.Type("System.Collections.Generic.IComparer`1")?.Construct(call.Method.TypeArguments[0]) : parameter?.Type;
