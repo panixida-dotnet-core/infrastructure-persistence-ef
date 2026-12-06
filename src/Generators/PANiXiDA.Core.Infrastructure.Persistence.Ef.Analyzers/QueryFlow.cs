@@ -3267,6 +3267,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional, IOperation? selectedSource = null,
         IOperation? selectedSecond = null, ImmutableArray<QueryValue.CallbackArgument> comparedValues = default, int? count = null)
     {
+        if (evaluator.SpanBinarySearchComparable(call) is { } comparable && call.Source is { } span)
+        {
+            var spanOrigins = evaluator.InputOrigins(span, state);
+            if (spanOrigins.Count > 0 && spanOrigins.All(origin => evaluator.KnownElementCount(origin) == 0))
+            {
+                return false;
+            }
+
+            var comparison = new Callback([Element(span)], enumeratesResult: false, returnsResult: false);
+            var comparisons = evaluator.SpanComparableCallbacks(call, comparable, state)
+                .Select(target => (Target: (IOperation?)target.Operation, Callback: comparison.ForComparer(target.Method)));
+            return ApplyCallbackTargets(call.Operation, state, comparisons, count, exceptional);
+        }
+
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
         var defaultMethods = evaluator.DefaultComparerMethods(call, state).ToArray();
         if (comparers.Length == 0 && defaultMethods.Length == 0)

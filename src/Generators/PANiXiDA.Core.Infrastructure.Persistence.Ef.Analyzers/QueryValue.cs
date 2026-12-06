@@ -2395,6 +2395,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return length?.Value.ConstantValue is not { HasValue: true, Value: 0 } && KnownElementCount(call.Source) is not 0;
     }
 
+    internal IArgumentOperation? SpanBinarySearchComparable(InvocationTarget call) => call.Method.Name == "BinarySearch"
+        && IsMemoryExtension(call.Method) && BinarySearchCanCompare(call) ? call.Argument("comparable") : null;
+
+    internal IEnumerable<ComparerCallback> SpanComparableCallbacks(InvocationTarget call, IArgumentOperation comparable, QueryState state)
+    {
+        var contract = module.Type("System.IComparable`1")?.Construct(ResolveBoundType(call.Method.TypeArguments[0]));
+        return contract is null ? [] : ComparerCallbacks(InputOrigins(comparable, state), state, equality: false, comparerContract: contract);
+    }
+
     private bool UsesDefaultComparer(InvocationTarget call, QueryState state, bool equality)
     {
         var supplied = call.Operation.Arguments.FirstOrDefault(argument =>
@@ -2478,7 +2487,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 var applicable = member.Name switch
                 {
-                    "Compare" or "Equals" => !hashesOnly,
+                    "Compare" or "CompareTo" or "Equals" => !hashesOnly,
                     "GetHashCode" => !comparesOnly,
                     _ => false
                 };

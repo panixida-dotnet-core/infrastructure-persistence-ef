@@ -994,6 +994,42 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Span binary search binds the supplied comparable and the midpoint element")]
+    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(new Touch(items[0]));", "model.SortKey++;", "PANEF143")]
+    [InlineData("IComparable<int> comparable = new Touch(items[0]); _ = MemoryExtensions.BinarySearch<int>(comparable: comparable, span: (ReadOnlySpan<int>)new[] { 1 });", "model.SortKey++;", "PANEF143")]
+    [InlineData("_ = MemoryExtensions.BinarySearch<int, ValueTouch>(new[] { 1 }.AsSpan(), new ValueTouch(items[0]));", "model.SortKey++;", "PANEF143")]
+    [InlineData("var search = new[] { 1 }.AsSpan(); _ = search.BinarySearch(new Touch(new HeroReadModel()));", "model.SortKey++;", "")]
+    [InlineData("var search = Array.Empty<int>().AsSpan(); _ = search.BinarySearch(new Touch(items[0]));", "model.SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().BinarySearch(new ElementTouch());", "", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().BinarySearch(new ElementTouch());", "", "")]
+    [InlineData("try { _ = new[] { 1 }.AsSpan().BinarySearch(new Touch(items[0])); } catch (InvalidOperationException) { }",
+        "if (value != 0) { model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task SpanBinarySearchComparableEffects(string search, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{search}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Touch(HeroReadModel model) : IComparable<int>
+            {
+                int IComparable<int>.CompareTo(int value) { {{effect}} return 0; }
+            }
+            internal readonly ref struct ValueTouch(HeroReadModel model) : IComparable<int>
+            {
+                public int CompareTo(int value) { {{effect}} return 0; }
+            }
+            internal sealed class ElementTouch : IComparable<HeroReadModel>
+            {
+                public int CompareTo(HeroReadModel? item) { item!.SortKey++; return 0; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Binary searches preserve the searched value and element operand ordering")]
     [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "right", "PANEF143")]
     [InlineData("Array.BinarySearch(new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
