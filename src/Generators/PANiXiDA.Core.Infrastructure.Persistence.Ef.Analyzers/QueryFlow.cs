@@ -476,7 +476,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.RecordCopiedElements(comparerCollection, []);
         }
 
-        if (operation is ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } expressionConstructor } construction)
+        var construction = operation is ICollectionExpressionOperation { ConstructMethod.MethodKind: MethodKind.Constructor } expressionConstruction
+            ? expressionConstruction : null;
+        if (construction?.ConstructMethod is { } expressionConstructor)
         {
             ApplyTypeInitializer(expressionConstructor.ContainingType, state, exceptional);
             if (evaluator.SourceHelper(expressionConstructor) is { } method)
@@ -485,6 +487,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.ReplaceWith(AnalyzeSourceHelper(method, construction, state, bindArguments: false, receiver: construction,
                     exceptional: exceptional, constructedMethod: expressionConstructor));
             }
+        }
+
+        if (operation is IObjectCreationOperation dictionary && evaluator.IsDictionary(dictionary.Type))
+        {
+            state.Assign(new DictionaryValues(dictionary), QueryEvidence.None, []);
         }
 
         var receiver = operation switch
@@ -522,6 +529,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (comparerCollection is not null && comparerCollection.Elements.Contains(child))
             {
                 ApplyCollectionExpressionInsertion(comparerCollection, child, state, exceptional);
+            }
+            else if (construction is not null && construction.Elements.Contains(child))
+            {
+                ApplySourceCollectionInsertion(construction, child, state, exceptional);
             }
         }
 
@@ -710,6 +721,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var sources = collectionSource is null ? [] : evaluator.InputOrigins(collectionSource, state);
                     var evidence = collectionSource is null ? QueryEvidence.Mapped : evaluator.KeyEvidence(sources, state);
                     state.Assign(new KeyedCollectionKeys(creation), evidence, evaluator.KeyOrigins(sources, state).ToImmutableHashSet());
+                    var values = new DictionaryValues(creation);
+                    if (!sources.IsEmpty)
+                    {
+                        state.Assign(values, QueryEvidence.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
+                    }
                 }
 
                 break;
@@ -1584,6 +1600,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (target is IPropertyReferenceOperation indexer)
         {
             ApplyDictionaryIndexerComparers(indexer, state, exceptional, writes: true);
+            if (value is not null && indexer is { Property.IsIndexer: true, Instance: { } dictionary } && evaluator.IsDictionary(indexer.Property.ContainingType))
+            {
+                RecordDictionaryValues(dictionary, value, state, input);
+            }
         }
 
         if (value is not null && evaluator.HasReferenceElements)
@@ -2855,6 +2875,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.WrittenDictionaryKey(call) is { } key && call.Source is { } dictionary)
         {
             AddKey(dictionary, key, state);
+            if (call.Argument(1) is { } value)
+            {
+                RecordDictionaryValues(dictionary, value, state, state);
+            }
         }
 
         if (evaluator.CopiedCollectionSource(call) is { } copiedFrom)
@@ -3210,6 +3234,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var key = new QueryValue.CallbackArgument(state.Get(orderingKey), selectedKeys);
                 arguments = [key, key];
             }
+            else if (evaluator.IsDictionaryValueSearch(call.Method) && call.Argument(0) is { } searchedValue)
+            {
+                var values = StoredDictionaryValues(evaluator.InputOrigins(source, state).DefaultIfEmpty(source), state)
+                    .Where(value => value.ConstantValue is not { HasValue: true, Value: null }).ToImmutableHashSet();
+                if (values.IsEmpty || HasNullValue(searchedValue, state))
+                {
+                    return false;
+                }
+
+                arguments = [new QueryValue.CallbackArgument(QueryEvidence.None, values), Value(searchedValue)];
+            }
             else if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
             {
                 arguments = [Element(source), Value(searched)];
@@ -3288,6 +3323,35 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             RecordTransferredElements(collection, spread is null ? element : null, spread, state);
         }
+    }
+
+    private void ApplySourceCollectionInsertion(ICollectionExpressionOperation collection, IOperation element, QueryState state, QueryState? exceptional)
+    {
+        if (!functions.CollectionInsertions.TryGetValue(element, out var insertion))
+        {
+            insertion = evaluator.CollectionInsertionMethod(collection, element, cancellationToken);
+            functions.CollectionInsertions.Add(element, insertion);
+        }
+
+        if (insertion is null || evaluator.SourceHelper(insertion, dispatchResolved: true) is null)
+        {
+            return;
+        }
+
+        var spread = (element as ISpreadOperation)?.Operand;
+        var count = spread is null ? 1 : evaluator.KnownElementCount(spread);
+        if (count == 0)
+        {
+            return;
+        }
+
+        var receiver = new QueryValue.CallbackArgument(QueryEvidence.None, ImmutableHashSet.Create<IOperation>(collection));
+        var value = spread is null ? new QueryValue.CallbackArgument(evaluator.InputEvidence(element, state), evaluator.InputOrigins(element, state))
+            : new QueryValue.CallbackArgument(evaluator.InputEvidence(spread, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(spread));
+        var arguments = insertion.IsExtensionMethod ? ImmutableArray.Create(receiver, value) : [value];
+        var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false, sourceMethod: insertion,
+            boundReceiver: insertion.IsStatic ? null : receiver);
+        ApplyCallbackTargets(collection, state, [(element, callback)], count, exceptional);
     }
 
     private void ApplyCollectionBuilder(ICollectionExpressionOperation collection, QueryState state, QueryState? exceptional)
@@ -3438,6 +3502,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var owner = owners.Single();
             state.Assign(new EmptyCollection(owner), QueryEvidence.Both, []);
             state.Forget(new KeyedCollectionKeys(owner));
+            if (evaluator.IsDictionary(call.Method.ContainingType))
+            {
+                state.Assign(new DictionaryValues(owner), QueryEvidence.None, []);
+            }
             return;
         }
 
@@ -3470,6 +3538,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     state.Assign(keys, QueryEvidence.Mapped, state.GetOrigins(keys).Add(value));
                 }
             }
+        }
+    }
+
+    private IEnumerable<IOperation> StoredDictionaryValues(IEnumerable<IOperation> owners, QueryState state) =>
+        owners.SelectMany(owner => state.HasValue(new DictionaryValues(owner)) ? state.GetOrigins(new DictionaryValues(owner)) : [owner]);
+
+    private void RecordDictionaryValues(IOperation owner, IOperation value, QueryState state, QueryState input)
+    {
+        var origins = evaluator.InputOrigins(value, input);
+        foreach (var dictionary in evaluator.InputOrigins(owner, input))
+        {
+            var slot = new DictionaryValues(dictionary);
+            state.Assign(slot, QueryEvidence.None, state.GetOrigins(slot).Union(origins));
         }
     }
 
@@ -4321,6 +4402,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal HashSet<IOperation> ActivePrintedRecords { get; } = [];
+        internal Dictionary<IOperation, IMethodSymbol?> CollectionInsertions { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IMethodSymbol, ControlFlowGraph> LocalFunctionOwners { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];

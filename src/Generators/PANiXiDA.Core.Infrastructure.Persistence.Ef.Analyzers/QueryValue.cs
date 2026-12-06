@@ -500,6 +500,50 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
+    internal IMethodSymbol? CollectionInsertionMethod(ICollectionExpressionOperation collection, IOperation element, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var type = collection.Type as INamedTypeSymbol;
+        var elementType = element is ISpreadOperation spread ? spread.ElementType : element.Type;
+        if (type is null || elementType is null)
+        {
+            return null;
+        }
+
+        var argument = element.Syntax switch
+        {
+            ExpressionElementSyntax item => item.Expression,
+            ExpressionSyntax expression when element is not ISpreadOperation => expression,
+            _ => DefaultValue(elementType)
+        };
+        var invocation = SyntaxFactory.InvocationExpression(SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
+            DefaultValue(type), SyntaxFactory.IdentifierName("Add")),
+            SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(argument))));
+        var semantic = module.Compilation.GetSemanticModel(collection.Syntax.SyntaxTree);
+        var method = semantic.GetSpeculativeSymbolInfo(element.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol as IMethodSymbol;
+        if (method?.ReducedFrom is not { } extension)
+        {
+            return method;
+        }
+
+        if (!extension.IsGenericMethod)
+        {
+            return extension;
+        }
+
+        if (extension.Arity == method.TypeArguments.Length)
+        {
+            return extension.Construct(method.TypeArguments.ToArray());
+        }
+
+        var remaining = 0;
+        return extension.Construct(extension.TypeParameters.Select(parameter =>
+            method.GetTypeInferredDuringReduction(parameter) ?? (remaining < method.TypeArguments.Length ? method.TypeArguments[remaining++] : parameter)).ToArray());
+
+        static DefaultExpressionSyntax DefaultValue(ITypeSymbol type) =>
+            SyntaxFactory.DefaultExpression(SyntaxFactory.ParseTypeName(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
+    }
+
     private QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
         QueryEvidence pagination, QueryEvidence basePagination, ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments)
         : this(module, model, sortModel, repository, pagination, basePagination)
@@ -2134,8 +2178,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "Contains" or "IndexOf" or "LastIndexOf" or "Remove" when IsList(method.ContainingType) => method.ContainingType.TypeArguments[0],
         "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
             => method.TypeArguments[0],
+        _ when IsDictionaryValueSearch(method) => method.ContainingType.TypeArguments[1],
         _ => null
     };
+
+    internal bool IsDictionaryValueSearch(IMethodSymbol method) => method is { Name: "ContainsValue", IsStatic: false, Parameters.Length: 1 }
+        && IsDictionary(method.ContainingType);
 
     private IEnumerable<IMethodSymbol> DefaultEqualityMethods(INamedTypeSymbol type, bool hashes, bool compares)
     {

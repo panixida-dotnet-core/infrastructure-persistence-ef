@@ -20,6 +20,11 @@ internal readonly struct KeyedCollectionKeys(IOperation collection)
     internal IOperation Collection { get; } = collection;
 }
 
+internal readonly struct DictionaryValues(IOperation collection)
+{
+    internal IOperation Collection { get; } = collection;
+}
+
 internal readonly struct ObjectMember(object? instance, ISymbol symbol)
 {
     internal object? Instance { get; } = instance;

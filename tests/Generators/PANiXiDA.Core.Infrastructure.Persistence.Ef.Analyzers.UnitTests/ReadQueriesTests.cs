@@ -3736,6 +3736,102 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Collection expression insertions follow the bound Add overload")]
+    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey = int.MaxValue;", "", "PANEF143")]
+    [InlineData("TouchCollection values = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "", "PANEF143")]
+    [InlineData("TouchCollection values = [];", "Holder.Model.SortKey++;", "", "")]
+    [InlineData("TouchCollection values = [.. Array.Empty<int>()];", "Holder.Model.SortKey++;", "", "")]
+    [InlineData("TouchCollection values = [1.0];", "Holder.Model.SortKey++;", "", "", "double")]
+    [InlineData("TouchCollection values = [1.0];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
+    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "PANEF143", "double")]
+    [InlineData("TouchCollection values = [.. new[] { 1.0 }];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
+    [InlineData("TouchCollection values = [1, Switch()];", "Holder.Model.SortKey++;", "", "PANEF143")]
+    [InlineData("Holder.Model = new HeroReadModel(); TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "")]
+    [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }", "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "", "PANEF143")]
+    public async Task CollectionExpressionInsertionEffects(string operation, string integral, string real, string expected, string element = "int")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                int Switch() { Holder.Model = new HeroReadModel(); return 1; }
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchCollection : IEnumerable<{{element}}>
+            {
+                public void Add(int value) { {{integral}} }
+                public void Add(double value) { {{real}} }
+                public IEnumerator<{{element}}> GetEnumerator() => Enumerable.Empty<{{element}}>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Fact(DisplayName = "Collection expression insertions bind generic extension Add arguments")]
+    public async Task CollectionExpressionExtensionInsertion()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                TouchCollection<HeroReadModel> values = [items[0]];
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed class TouchCollection<T> : IEnumerable<T>
+            {
+                public IEnumerator<T> GetEnumerator() => Enumerable.Empty<T>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class InsertionExtensions
+            {
+                public static void Add<T>(this TouchCollection<T> collection, T value)
+                {
+                    if (value is HeroReadModel model) model.SortKey++;
+                }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Dictionary value searches use the stored values and the searched value")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(items[1]);", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("var map = new SortedDictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; var alias = map; _ = alias.ContainsValue(new());", "SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel>(); map.TryAdd(0, items[0]); _ = map.ContainsValue(new());", "SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = new() }; _ = map.ContainsValue(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = new() }; _ = map.ContainsValue(items[0]);", "SortKey++;", "")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel>(); _ = map.ContainsValue(items[0]);", "other!.SortKey++;", "")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel?> { [0] = items[0] }; _ = map.ContainsValue(null);", "SortKey++;", "")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; map.Clear(); map.Add(1, new()); _ = map.ContainsValue(new());", "SortKey++;", "")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsKey(0);", "SortKey++;", "")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; var copy = new Dictionary<int, HeroReadModel>(map); _ = copy.ContainsValue(new());", "SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; try { _ = map.ContainsValue(new()); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task DictionaryValueComparerEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { {{effect}} return ReferenceEquals(this, other); }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
