@@ -3557,6 +3557,46 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ {type}<HeroReadModel> items = [.. {source}]; return items.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Collection expressions apply default comparer effects when inserting elements")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0]];", "SortKey = int.MaxValue;", "", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [.. items];", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [.. new[] { items[0] }];", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [];", "SortKey++;", "", "", "")]
+    [InlineData("HashSet<HeroReadModel> set = [.. Array.Empty<HeroReadModel>()];", "SortKey++;", "", "", "")]
+    [InlineData("HashSet<HeroReadModel> set = [new HeroReadModel()];", "SortKey++;", "", "", "")]
+    [InlineData("List<HeroReadModel> list = [items[0]];", "SortKey++;", "", "", "")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0]];", "", "SortKey++;", "", "")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("SortedSet<HeroReadModel> set = [items[0]];", "", "", "SortKey++;", "")]
+    [InlineData("SortedSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "", "SortKey++;", "")]
+    [InlineData("SortedSet<HeroReadModel> set = [new HeroReadModel(), items[0]];", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("SortedSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "", "other!.SortKey++;", "PANEF143")]
+    [InlineData("SortedSet<HeroReadModel> set = [.. new[] { items[0] }];", "", "", "SortKey++;", "")]
+    [InlineData("SortedSet<HeroReadModel> set = [.. items];", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = []; set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0]]; _ = Enumerable.Contains(set, new HeroReadModel());", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("try { HashSet<HeroReadModel> set = [items[0]]; } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+    public async Task CollectionExpressionComparerEffects(string operation, string hash, string equals, string compare, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]

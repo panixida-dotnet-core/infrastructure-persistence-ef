@@ -239,6 +239,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
             .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IDynamicMemberReferenceOperation
                 or IDynamicIndexerAccessOperation or IObjectCreationOperation or ITypeParameterObjectCreationOperation
+                or ICollectionExpressionOperation { ConstructMethod: not null }
                 or IArrayCreationOperation or IPropertyReferenceOperation or IAwaitOperation or IArrayElementReferenceOperation
                 or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
@@ -467,6 +468,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
+        var comparerCollection = operation is ICollectionExpressionOperation expression && evaluator.IsComparerCollectionExpression(expression)
+            ? expression : null;
+        if (comparerCollection is not null)
+        {
+            state.Assign(new EmptyCollection(comparerCollection), QueryEvidence.Both, []);
+            state.RecordCopiedElements(comparerCollection, []);
+        }
+
         var receiver = operation switch
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
@@ -497,6 +506,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     && (evaluator.IsTaskExpression(child) || child.Type?.IsReferenceType == true)))
             {
                 evaluator.CaptureEvaluation(child, state);
+            }
+
+            if (comparerCollection is not null && comparerCollection.Elements.Contains(child))
+            {
+                ApplyCollectionExpressionInsertion(comparerCollection, child, state, exceptional);
             }
         }
 
@@ -3219,6 +3233,24 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ApplyCallbackTargets(creation, state, targets, count: null, exceptional);
     }
 
+    private void ApplyCollectionExpressionInsertion(ICollectionExpressionOperation collection, IOperation element, QueryState state,
+        QueryState? exceptional)
+    {
+        var spread = (element as ISpreadOperation)?.Operand;
+        var count = spread is null ? 1 : evaluator.KnownElementCount(spread);
+        if (count == 0)
+        {
+            return;
+        }
+
+        ApplyStoredComparers(collection, ImmutableHashSet.Create<IOperation>(collection), spread ?? element, state, exceptional, bulk: count != 1);
+        state.Forget(new EmptyCollection(collection));
+        if (evaluator.HasReferenceElements)
+        {
+            RecordTransferredElements(collection, spread is null ? element : null, spread, state);
+        }
+    }
+
     private IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source,
         IEnumerable<QueryValue.DefaultComparerCallback> methods, QueryValue.CallbackArgument receiver, QueryValue.CallbackArgument argument, QueryState state) =>
         methods.Select(method => (Target: (IOperation?)source, Callback: DefaultComparerTarget(method, receiver, argument, state)));
@@ -3412,7 +3444,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var origins = evaluator.InputOrigins(source, state);
-        var sets = origins.Where(origin => origin is IObjectCreationOperation && evaluator.IsSet(origin.Type)).ToImmutableHashSet();
+        var sets = origins.Where(origin => evaluator.IsSet(origin.Type) && (origin is IObjectCreationOperation
+            || origin is ICollectionExpressionOperation expression && evaluator.IsComparerCollectionExpression(expression))).ToImmutableHashSet();
         if (sets.IsEmpty)
         {
             return false;
@@ -3444,19 +3477,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 yield return (target.Operation, callback.ForComparer(target.Method));
             }
 
-            if (owner is not IObjectCreationOperation creation)
-            {
-                yield break;
-            }
-
-            foreach (var target in evaluator.DefaultCollectionComparerMethods(creation, state, compare))
+            foreach (var target in evaluator.DefaultCollectionComparerMethods(owner, state, compare))
             {
                 var method = target.Method;
                 var equalityMethod = method.Name == "Equals" || method.ExplicitInterfaceImplementations.Any(member => member.Name == "Equals");
                 var key = target.Components.IsDefaultOrEmpty ? candidate
                     : new QueryValue.CallbackArgument(candidate.Evidence, ImmutableHashSet.Create(value));
                 var stored = target.Components.IsDefaultOrEmpty ? entries : state.GetOrigins(new KeyedCollectionKeys(owner));
-                if (!target.Components.IsDefaultOrEmpty && evaluator.CollectionConstructorSource(creation) is { } initial)
+                if (!target.Components.IsDefaultOrEmpty && owner is IObjectCreationOperation creation
+                    && evaluator.CollectionConstructorSource(creation) is { } initial)
                 {
                     stored = stored.Add(initial);
                 }

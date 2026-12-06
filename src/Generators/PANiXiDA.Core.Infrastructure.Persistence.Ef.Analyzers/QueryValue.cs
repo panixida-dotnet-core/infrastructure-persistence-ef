@@ -644,20 +644,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsComparerCollection(ITypeSymbol? type) => IsSet(type) || IsDictionary(type);
 
+    internal bool IsComparerCollectionExpression(ICollectionExpressionOperation expression) =>
+        expression.ConstructMethod is { MethodKind: MethodKind.Constructor } method && IsComparerCollection(method.ContainingType);
+
     private bool IsOrderedComparerCollection(ITypeSymbol type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"));
 
-    internal IEnumerable<DefaultComparerCallback> DefaultCollectionComparerMethods(IObjectCreationOperation creation, QueryState state, bool compare)
+    internal IEnumerable<DefaultComparerCallback> DefaultCollectionComparerMethods(IOperation owner, QueryState state, bool compare)
     {
-        if (creation.Type is not INamedTypeSymbol collection || !IsComparerCollection(collection) || collection.TypeArguments.FirstOrDefault() is not { } key
-            || ResolveTypeParameter(key) is not INamedTypeSymbol element)
+        if (owner.Type is not INamedTypeSymbol collection || !IsComparerCollection(collection) || collection.TypeArguments.FirstOrDefault() is not { } key
+            || ResolveTypeParameter(key) is not INamedTypeSymbol element
+            || (owner is not IObjectCreationOperation && (owner is not ICollectionExpressionOperation expression || !IsComparerCollectionExpression(expression))))
         {
             return [];
         }
 
         var ordered = IsOrderedComparerCollection(collection);
-        var comparator = CollectionComparerArguments(creation).FirstOrDefault();
+        var comparator = owner is IObjectCreationOperation creation ? CollectionComparerArguments(creation).FirstOrDefault() : null;
         if (!UsesDefaultComparer(comparator, state, equality: !ordered))
         {
             return [];
