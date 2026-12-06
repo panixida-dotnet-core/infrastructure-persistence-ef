@@ -987,6 +987,38 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "List and array searches observe default equality on the actual elements and value")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "other!.SortKey++;", "")]
+    [InlineData("_ = new List<HeroReadModel> { new() }.Contains(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = new List<HeroReadModel>().Contains(items[0]);", "other!.SortKey++;", "")]
+    [InlineData("_ = items.Contains(null!);", "SortKey++;", "")]
+    [InlineData("_ = items.IndexOf(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.IndexOf(new HeroReadModel(), 0, 0);", "SortKey++;", "")]
+    [InlineData("_ = items.LastIndexOf(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Remove(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Array.IndexOf(items.ToArray(), new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("Func<HeroReadModel, bool> contains = items.Contains; _ = contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("try { _ = items.Contains(new HeroReadModel()); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    public async Task CollectionEqualitySearches(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read()
+            {
+                var items = {{Sorted}}.ToList();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { {{effect}} return ReferenceEquals(this, other); }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Default ordering comparers follow the source comparison and its operands")]
     [InlineData("_ = items.Order().ToArray();", "SortKey++;", "PANEF143")]
     [InlineData("_ = items.OrderDescending().ToArray();", "other!.SortKey++;", "PANEF143")]
@@ -4070,6 +4102,42 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, "PANEF143");
+    }
+
+    [Theory(DisplayName = "Task completion exposes faulted helper mutations to consuming handlers")]
+    [InlineData("try { await Change(); } catch { }", "PANEF143")]
+    [InlineData("try { await Change().ConfigureAwait(false); } catch { }", "PANEF143")]
+    [InlineData("var pending = Change(); try { await pending; } catch { }", "PANEF143")]
+    [InlineData("var pending = Change(); try { await pending.ConfigureAwait(false); } catch { }", "PANEF143")]
+    [InlineData("Task Forward() => Change(); try { await Forward(); } catch { }", "PANEF143")]
+    [InlineData("Func<Task> change = Change; try { await change(); } catch { }", "PANEF143")]
+    [InlineData("try { Change().GetAwaiter().GetResult(); } catch { }", "PANEF143")]
+    [InlineData("try { Change().Wait(); } catch { }", "PANEF143")]
+    [InlineData("try { await Task.WhenAll(Change(), Task.CompletedTask); } catch { }", "PANEF143")]
+    [InlineData("try { Task.WaitAll(Change(), Task.CompletedTask); } catch { }", "PANEF143")]
+    [InlineData("try { await Task.Run(Change); } catch { }", "PANEF143")]
+    [InlineData("try { await Task.Run(async () => await Change()); } catch { }", "PANEF143")]
+    [InlineData("try { await Change().WaitAsync(TimeSpan.FromSeconds(1)); } catch { }", "PANEF143")]
+    [InlineData("try { _ = ChangeResult().Result; } catch { }", "PANEF143")]
+    [InlineData("try { await Change(); } catch { query = prior; }", "")]
+    [InlineData("await Change();", "")]
+    public async Task AsyncHelperFaultPaths(string consume, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var prior = query;
+                async Task Change()
+                {
+                    await Task.Yield();
+                    if (choice) { query = {{Project}}; throw new Exception(); }
+                }
+                async ValueTask<int> ChangeResult() { await Change(); return 0; }
+                {{consume}}
+                return query.ToArray();
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Task.Run observes delegate effects when it completes")]

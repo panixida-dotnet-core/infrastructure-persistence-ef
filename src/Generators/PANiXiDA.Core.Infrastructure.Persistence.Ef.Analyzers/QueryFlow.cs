@@ -515,7 +515,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyAwait(awaited, state, exceptional);
                 break;
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
-                CompleteTasks(task, state);
+                CompleteTasks(task, state, exceptional);
                 break;
             case IPropertyReferenceOperation property when ReadsProperty(property):
                 if (property.Property.ContainingType.IsAnonymousType
@@ -901,14 +901,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void StoreElement(IOperation element, IOperation collection, QueryState state) =>
         state.StoreElement(element, evaluator.Evaluate(element, state), evaluator.Origins(collection, state));
 
-    private void CompleteTasks(IOperation operation, QueryState state) =>
-        CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state, evaluator.MaySuppressTaskExceptions(operation, state));
+    private void CompleteTasks(IOperation operation, QueryState state, QueryState? exceptional) =>
+        CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state, evaluator.MaySuppressTaskExceptions(operation, state), exceptional);
 
     private void ApplyAwait(IAwaitOperation awaited, QueryState state, QueryState? exceptional)
     {
         if (evaluator.CustomAwait(awaited) is not { GetAwaiterMethod: { } acquisition } binding)
         {
-            CompleteTasks(awaited.Operation, state);
+            CompleteTasks(awaited.Operation, state, exceptional);
             return;
         }
 
@@ -927,7 +927,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.StoreSourceResult(awaited, state.Get(awaited), state.GetOrigins(awaited));
         if (binding.GetResultMethod is { } frameworkResult && evaluator.IsAwaiterAccess(frameworkResult))
         {
-            CompleteTasks(awaited, state);
+            CompleteTasks(awaited, state, exceptional);
             return;
         }
 
@@ -979,36 +979,36 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 exceptional: exceptional)
             : null;
 
-    private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state, bool suppressThrowing)
+    private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state, bool suppressThrowing, QueryState? exceptional)
     {
         if (tasks.Length == 1)
         {
-            CompleteTask(tasks[0], state, suppressThrowing);
+            CompleteTask(tasks[0], state, suppressThrowing, exceptional);
         }
         else if (tasks.Length > 1)
         {
             state.ReplaceWith(Merge(tasks.Select(task =>
             {
                 var path = state.Copy();
-                CompleteTask(task, path, suppressThrowing);
+                CompleteTask(task, path, suppressThrowing, exceptional);
                 return path;
             })));
         }
     }
 
-    private void CompleteTask(IOperation task, QueryState state, bool suppressThrowing = false)
+    private void CompleteTask(IOperation task, QueryState state, bool suppressThrowing, QueryState? exceptional)
     {
         var members = state.TakeTaskGroup(task);
         if (members.Length == 1)
         {
-            CompleteTasks([.. members[0]], state, suppressThrowing);
+            CompleteTasks([.. members[0]], state, suppressThrowing, exceptional);
         }
         else if (members.Length > 1)
         {
             var completed = members.Select(member =>
             {
                 var path = state.Copy();
-                CompleteTasks([.. member], path, suppressThrowing);
+                CompleteTasks([.. member], path, suppressThrowing, exceptional);
                 return path;
             }).ToArray();
             state.ApplyConcurrentCompletions(completed);
@@ -1016,14 +1016,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (task is IInvocationOperation call && state.TakeAsyncCallbacks(task))
         {
+            var callbackExceptions = suppressThrowing ? null : exceptional;
             var invocation = new QueryValue.InvocationTarget(call);
             if (evaluator.RunsCallbackAsTask(invocation.Method))
             {
-                CompleteScheduledCallback(invocation, state, suppressThrowing);
+                CompleteScheduledCallback(invocation, state, suppressThrowing, callbackExceptions);
             }
             else if (evaluator.IsAsyncSequenceTerminal(invocation.Method))
             {
-                ApplyCallbackEffects(invocation, state, count: null);
+                ApplyCallbackEffects(invocation, state, count: null, callbackExceptions);
             }
             else if (functions.DeferredMethods.TryGetValue(call, out var methods))
             {
@@ -1034,11 +1035,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var bound = BindMethodGroup(call, reference);
                     if (evaluator.RunsCallbackAsTask(reference.Method))
                     {
-                        CompleteScheduledCallback(bound, path, suppressThrowing);
+                        CompleteScheduledCallback(bound, path, suppressThrowing, callbackExceptions);
                     }
                     else
                     {
-                        ApplyCallbackEffects(bound, path, count: null);
+                        ApplyCallbackEffects(bound, path, count: null, callbackExceptions);
                     }
 
                     return path;
@@ -1047,14 +1048,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
-        state.CompleteTask(task, suppressThrowing);
+        state.CompleteTask(task, suppressThrowing, exceptional);
     }
 
-    private void CompleteScheduledCallback(QueryValue.InvocationTarget call, QueryState state, bool suppressThrowing)
+    private void CompleteScheduledCallback(QueryValue.InvocationTarget call, QueryState state, bool suppressThrowing, QueryState? exceptional)
     {
         if (evaluator.IsTaskContinuation(call.Method) && call.Receiver is { } antecedent)
         {
-            CompleteTasks([.. evaluator.AwaitableOrigins(antecedent, state)], state, suppressThrowing: true);
+            CompleteTasks([.. evaluator.AwaitableOrigins(antecedent, state)], state, suppressThrowing: true, exceptional: null);
         }
 
         if (suppressThrowing)
@@ -1065,7 +1066,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var pending = state.Get(call.Operation);
         var origins = state.GetOrigins(call.Operation);
-        if (ApplyCallbackEffects(call, state, count: 1) && evaluator.HasTaskCallbackResult(call.Method))
+        if (ApplyCallbackEffects(call, state, count: 1, exceptional) && evaluator.HasTaskCallbackResult(call.Method))
         {
             state.Assign(call.Operation, pending & state.Get(call.Operation), origins.Union(state.GetOrigins(call.Operation)));
         }
@@ -2137,7 +2138,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (evaluator.TaskCompletionSource(call) is { } task)
         {
-            CompleteTasks(task, state);
+            CompleteTasks(task, state, exceptional);
         }
 
         var waitsForAll = evaluator.IsWaitAll(call.Method);
@@ -2149,7 +2150,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.RecordTaskGroup(call.Operation, state.GetTaskGroup(members.Single()));
                 if (waitsForAll)
                 {
-                    CompleteTask(call.Operation, state);
+                    CompleteTask(call.Operation, state, suppressThrowing: false, exceptional);
                 }
             }
         }
@@ -2421,7 +2422,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
         if (call.Source is { } source)
         {
-            if (call.Method.Name is "Contains" or "ContainsAsync" && call.SecondInput is { } searched)
+            if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
             {
                 arguments = [Element(source), Value(searched)];
             }
@@ -2799,12 +2800,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var observed = enumerate ? state.Copy() : null;
             var deferredCompletion = method.IsAsync && call is IInvocationOperation asyncCall
                 && (callback.PreservesTaskResult || !evaluator.IsAwaited(asyncCall));
+            var trackTaskFault = method.IsAsync && !method.ReturnsVoid && call is IInvocationOperation && !enumerate && !callback.PreservesTaskResult;
             var possibleCompletion = deferredCompletion && !enumerate ? state.Copy() : null;
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, boundEvaluator, cancellationToken, functions)
                 .AnalyzeRegion(function.Root, entry, observed ?? possibleCompletion, returnsReference: returnsReference,
-                    consumeReturnedSequences: callback.EnumeratesResult, captureExceptions: exceptional is not null && !method.IsAsync);
-            if (result.EscapedException is { } escaped)
+                    consumeReturnedSequences: callback.EnumeratesResult, captureExceptions: trackTaskFault || (exceptional is not null && !method.IsAsync));
+            if (!method.IsAsync && result.EscapedException is { } escaped)
             {
                 exceptional?.Intersect(escaped);
             }
@@ -2827,10 +2829,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 possible.Intersect(completion ?? new QueryState());
                 if (!callback.PreservesTaskResult)
                 {
-                    possible.RecordCompletion(call, state, completion, possibleCompletion);
+                    possible.RecordCompletion(call, state, completion, possibleCompletion, trackTaskFault ? result.EscapedException : null);
                 }
 
                 completion = possible;
+            }
+            else if (trackTaskFault && result.EscapedException is { } faulted)
+            {
+                completion ??= state.Copy();
+                completion.RecordCompletion(call, state, completed: null, observed: null, faulted);
             }
 
             if (callback.ReturnsKey && completion is not null)

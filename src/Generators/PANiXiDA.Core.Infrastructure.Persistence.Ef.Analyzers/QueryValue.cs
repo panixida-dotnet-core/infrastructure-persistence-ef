@@ -1642,6 +1642,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (s_collectionCallbackOperators.Contains(method.Name)
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
+        || CollectionEqualitySearchType(method) is not null
         || (method.Name is "Sort" or "BinarySearch" or "Contains" or "SequenceEqual" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
@@ -1770,19 +1771,35 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             yield return compare;
         }
 
-        if (!UsesDefaultEquality(name, call.Method) || (count == 0 && !HasDeferredSecondarySources(call.Method))
-            || ResolveTypeParameter(call.Method.TypeArguments[0]) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: true))
+        var collectionType = CollectionEqualitySearchType(call.Method);
+        var equalityType = collectionType ?? (UsesDefaultEquality(name, call.Method) ? call.Method.TypeArguments[0] : null);
+        if (equalityType is null || (count == 0 && !HasDeferredSecondarySources(call.Method))
+            || ResolveTypeParameter(equalityType) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: true))
         {
             yield break;
         }
 
-        var comparesOnly = name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+        if (collectionType is not null && (call.Argument("count")?.Value.ConstantValue is { HasValue: true, Value: 0 }
+            || call.SecondInput?.Value.ConstantValue is { HasValue: true, Value: null }))
+        {
+            yield break;
+        }
+
+        var comparesOnly = collectionType is not null || name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         foreach (var method in DefaultEqualityMethods(type, hashes: !comparesOnly,
             compares: comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method)))
         {
             yield return method;
         }
     }
+
+    private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
+    {
+        "Contains" or "IndexOf" or "LastIndexOf" or "Remove" when IsList(method.ContainingType) => method.ContainingType.TypeArguments[0],
+        "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
+            => method.TypeArguments[0],
+        _ => null
+    };
 
     private IEnumerable<IMethodSymbol> DefaultEqualityMethods(INamedTypeSymbol type, bool hashes, bool compares)
     {

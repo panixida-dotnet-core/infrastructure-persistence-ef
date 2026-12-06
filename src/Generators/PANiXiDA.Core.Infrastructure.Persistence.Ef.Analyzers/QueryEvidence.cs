@@ -308,13 +308,14 @@ internal sealed class QueryState
 
     internal void ForgetStorage(object storage) => AssignStorage(storage, QueryEvidence.None, ImmutableHashSet<IOperation>.Empty);
 
-    internal void RecordCompletion(IOperation task, QueryState started, QueryState? completed, QueryState? observed)
+    internal void RecordCompletion(IOperation task, QueryState started, QueryState? completed, QueryState? observed, QueryState? faulted)
     {
         var successful = ChangesTo(completed);
         var suppressing = ChangesTo(observed);
-        if (successful.Count > 0 || suppressing.Count > 0)
+        var faulting = ChangesTo(faulted);
+        if (successful.Count > 0 || suppressing.Count > 0 || faulting.Count > 0)
         {
-            _pendingTasks[task] = new TaskCompletion(successful, suppressing);
+            _pendingTasks[task] = new TaskCompletion(successful, suppressing, faulting);
         }
 
         ImmutableDictionary<object, CompletionChange> ChangesTo(QueryState? result) => result is null
@@ -323,7 +324,7 @@ internal sealed class QueryState
                 .ToImmutableDictionary(pair => pair.Key, pair => new CompletionChange(Read(pair.Key), result.Read(pair.Key)));
     }
 
-    internal void CompleteTask(IOperation task, bool suppressThrowing)
+    internal void CompleteTask(IOperation task, bool suppressThrowing, QueryState? exceptional)
     {
         if (!_pendingTasks.TryGetValue(task, out var completion))
         {
@@ -331,7 +332,19 @@ internal sealed class QueryState
         }
 
         _pendingTasks.Remove(task);
-        foreach (var pair in suppressThrowing ? completion.Suppressing : completion.Successful)
+        if (!suppressThrowing && exceptional is not null && completion.Faulting.Count > 0)
+        {
+            var faulted = Copy();
+            faulted.ApplyCompletion(completion.Faulting);
+            exceptional.Intersect(faulted);
+        }
+
+        ApplyCompletion(suppressThrowing ? completion.Suppressing : completion.Successful);
+    }
+
+    private void ApplyCompletion(ImmutableDictionary<object, CompletionChange> changes)
+    {
+        foreach (var pair in changes)
         {
             var current = Read(pair.Key);
             _values[pair.Key] = current.SameAs(pair.Value.Pending) ? pair.Value.Completed : current.Merge(pair.Value.Completed);
@@ -545,7 +558,8 @@ internal sealed class QueryState
             && change.Pending.SameAs(pair.Value.Pending) && change.Completed.SameAs(pair.Value.Completed)));
 
     private static bool SameChanges(TaskCompletion first, TaskCompletion second) =>
-        SameChanges(first.Successful, second.Successful) && SameChanges(first.Suppressing, second.Suppressing);
+        SameChanges(first.Successful, second.Successful) && SameChanges(first.Suppressing, second.Suppressing)
+        && SameChanges(first.Faulting, second.Faulting);
 
     private object Key(object storage) => storage is CaptureId capture ? (_scope, capture) : storage;
 
@@ -607,10 +621,12 @@ internal sealed class QueryState
         internal bool SameAs(DelegateCombination other) => Removes == other.Removes && First.SetEquals(other.First) && Second.SetEquals(other.Second);
     }
 
-    private readonly struct TaskCompletion(ImmutableDictionary<object, CompletionChange> successful, ImmutableDictionary<object, CompletionChange> suppressing)
+    private readonly struct TaskCompletion(ImmutableDictionary<object, CompletionChange> successful,
+        ImmutableDictionary<object, CompletionChange> suppressing, ImmutableDictionary<object, CompletionChange> faulting)
     {
         internal ImmutableDictionary<object, CompletionChange> Successful { get; } = successful;
         internal ImmutableDictionary<object, CompletionChange> Suppressing { get; } = suppressing;
+        internal ImmutableDictionary<object, CompletionChange> Faulting { get; } = faulting;
     }
 
     private readonly struct CompletionChange(QueryValueState pending, QueryValueState completed)
