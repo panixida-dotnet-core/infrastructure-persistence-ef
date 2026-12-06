@@ -822,6 +822,124 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Custom await observes completion on the acquired awaiter")]
+    [InlineData("return true;", "SortKey++;", "", "PANEF143")]
+    [InlineData("SortKey++; return true;", "", "", "PANEF143")]
+    [InlineData("return false;", "", "SortKey++;", "PANEF143")]
+    [InlineData("return true;", "", "SortKey++;", "")]
+    [InlineData("return false;", "", "", "")]
+    public async Task SourceAwaiterCompletion(string completed, string getResult, string onCompleted, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                await items[0];
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public int SortKey { get; set; }
+                public HeroReadModel GetAwaiter() => this;
+                public bool IsCompleted { get { {{completed}} } }
+                public void GetResult() { {{getResult}} }
+                void System.Runtime.CompilerServices.INotifyCompletion.OnCompleted(Action continuation)
+                {
+                    {{onCompleted}}
+                    continuation();
+                }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "A separate awaiter can mutate the model captured during acquisition")]
+    public async Task CapturedAwaiterCompletion()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                await items[0];
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public Completion GetAwaiter() => new() { Model = this };
+            }
+            internal sealed class Completion : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public HeroReadModel Model = null!;
+                public bool IsCompleted => true;
+                public void GetResult() => Model.SortKey++;
+                public void OnCompleted(Action continuation) => continuation();
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Critical awaiters register the continuation through UnsafeOnCompleted")]
+    [InlineData("", "SortKey++;", "PANEF143")]
+    [InlineData("SortKey++;", "", "")]
+    public async Task CriticalAwaiterCompletion(string safeRegistration, string unsafeRegistration, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                await items[0];
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : System.Runtime.CompilerServices.ICriticalNotifyCompletion
+            {
+                public int SortKey { get; set; }
+                public HeroReadModel GetAwaiter() => this;
+                public bool IsCompleted => false;
+                public void GetResult() { }
+                public void OnCompleted(Action continuation) { {{safeRegistration}} continuation(); }
+                public void UnsafeOnCompleted(Action continuation) { {{unsafeRegistration}} continuation(); }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "The result of a custom await comes from its bound GetResult")]
+    [InlineData(Sorted + ".ToArray()", "")]
+    [InlineData(Project + ".ToArray()", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }", "PANEF143,PANEF145")]
+    public async Task QueryAwaiterCompletion(string result, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read() =>
+                await new Completion { Result = {{result}} };
+            """, expected, """
+            internal sealed class Completion : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public HeroReadModel[] Result = [];
+                public Completion GetAwaiter() => this;
+                public bool IsCompleted => true;
+                public HeroReadModel[] GetResult() => Result;
+                public void OnCompleted(Action continuation) => continuation();
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Custom acquisition can forward the ordered result of a framework awaiter")]
+    public async Task FrameworkAwaiterCompletion()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read() =>
+                await new Completion { Result = {{Sorted}}.ToArray() };
+            """, "", """
+            internal sealed class Completion
+            {
+                public HeroReadModel[] Result = [];
+                public System.Runtime.CompilerServices.TaskAwaiter<HeroReadModel[]> GetAwaiter() => Task.FromResult(Result).GetAwaiter();
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Value-type fields and properties preserve the references of nested members")]
     [InlineData("var box = new Box { Value = holder }; box.Value.Model.SortKey++;", "PANEF143")]
     [InlineData("var box = new Box { Value = new Holder { Model = items[0] } }; box.Value.Model.SortKey++;", "PANEF143")]

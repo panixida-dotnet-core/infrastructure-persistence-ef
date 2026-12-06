@@ -456,8 +456,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 break;
             case IAwaitOperation awaited:
-                ApplyAwaiterAcquisition(awaited, state);
-                CompleteTasks(awaited.Operation, state);
+                ApplyAwait(awaited, state);
                 break;
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
                 CompleteTasks(task, state);
@@ -786,26 +785,79 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void CompleteTasks(IOperation operation, QueryState state) =>
         CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state, evaluator.MaySuppressTaskExceptions(operation, state));
 
-    private void ApplyAwaiterAcquisition(IAwaitOperation awaited, QueryState state)
+    private void ApplyAwait(IAwaitOperation awaited, QueryState state)
     {
-        if (evaluator.CustomAwaiterAcquisition(awaited) is not { } acquisition)
+        if (evaluator.CustomAwait(awaited) is not { GetAwaiterMethod: { } acquisition } binding)
         {
+            CompleteTasks(awaited.Operation, state);
             return;
         }
 
+        state.ForgetSourceResult(awaited);
         var implementation = acquisition.GetConstructedReducedFrom() ?? acquisition;
-        if (evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation,
-                receiver: implementation.IsStatic ? null : awaited.Operation,
-                valueArguments: implementation.IsStatic ? [awaited.Operation] : []) is { } result)
+        var acquired = AnalyzeAwaiterMember(implementation, awaited, state, implementation.IsStatic ? null : awaited.Operation,
+            implementation.IsStatic ? [awaited.Operation] : []);
+        if (acquired is null)
         {
-            state.ReplaceWith(result);
+            InvalidateExposedValue(awaited.Operation, state);
+            state.StoreSourceResult(awaited, QueryEvidence.None, []);
+            return;
+        }
+
+        state.ReplaceWith(acquired);
+        state.StoreSourceResult(awaited, state.Get(awaited), state.GetOrigins(awaited));
+        if (binding.GetResultMethod is { } frameworkResult && evaluator.IsAwaiterAccess(frameworkResult))
+        {
+            CompleteTasks(awaited, state);
+            return;
+        }
+
+        var awaiterType = acquisition.ReturnType;
+        var completed = AnalyzeAwaiterMember(binding.IsCompletedProperty?.GetMethod, awaited, state, awaited);
+        if (completed is null)
+        {
+            InvalidateExposedValue(awaited, state, awaiterType);
         }
         else
         {
-            InvalidateExposedValue(awaited.Operation, state);
+            state.ReplaceWith(completed);
+        }
+
+        var completionValues = completed?.GetOrigins(awaited) ?? [];
+        if (completionValues.IsEmpty || !completionValues.All(origin => origin.ConstantValue is { HasValue: true, Value: true }))
+        {
+            var registered = AnalyzeAwaiterMember(evaluator.AwaitContinuation(awaiterType), awaited, state, awaited, [null]);
+            if (registered is null)
+            {
+                InvalidateExposedValue(awaited, state, awaiterType);
+            }
+            else if (completionValues.Count > 0 && completionValues.All(origin => origin.ConstantValue is { HasValue: true, Value: false }))
+            {
+                state.ReplaceWith(registered);
+            }
+            else
+            {
+                state.Intersect(registered);
+            }
+        }
+
+        if (AnalyzeAwaiterMember(binding.GetResultMethod, awaited, state, awaited) is { } result)
+        {
+            state.ReplaceWith(result);
+            state.StoreSourceResult(awaited, state.Get(awaited), state.GetOrigins(awaited));
+        }
+        else
+        {
+            InvalidateExposedValue(awaited, state, awaiterType);
+            state.StoreSourceResult(awaited, QueryEvidence.None, []);
         }
     }
+
+    private QueryState? AnalyzeAwaiterMember(IMethodSymbol? implementation, IAwaitOperation awaited, QueryState state, IOperation? receiver,
+        ImmutableArray<IOperation?> arguments = default) =>
+        evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
+            ? AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation, receiver: receiver, valueArguments: arguments)
+            : null;
 
     private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state, bool suppressThrowing)
     {
@@ -1416,18 +1468,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return result;
     }
 
-    private void InvalidateExposedValue(IOperation operation, QueryState state)
+    private void InvalidateExposedValue(IOperation operation, QueryState state, ITypeSymbol? valueType = null)
     {
         var value = operation is IArgumentOperation argument ? argument.Value : operation;
-        if (evaluator.IsCollectionType(value.Type))
+        valueType ??= value.Type;
+        if (evaluator.IsCollectionType(valueType))
         {
             Invalidate(state, operation, QueryEvidence.Both);
         }
 
-        if (value.Type?.IsReferenceType == true)
+        if (valueType?.IsReferenceType == true)
         {
             state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(operation, state,
-                requiresMember: !evaluator.CanRepresentElement(value.Type)));
+                requiresMember: !evaluator.CanRepresentElement(valueType)));
         }
     }
 

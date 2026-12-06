@@ -1151,19 +1151,33 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? call.Receiver : null;
     }
 
-    private bool IsAwaiterAccess(IMethodSymbol method) =>
+    internal bool IsAwaiterAccess(IMethodSymbol method) =>
         (method.Name == "GetAwaiter" && (IsAwaitable(method.ContainingType) || IsConfiguredAwaitable(method.ContainingType)))
         || (method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType));
 
-    internal IMethodSymbol? CustomAwaiterAcquisition(IAwaitOperation operation)
+    internal AwaitExpressionInfo? CustomAwait(IAwaitOperation operation)
     {
         if (operation.Syntax is not AwaitExpressionSyntax syntax)
         {
             return null;
         }
 
-        var method = module.Compilation.GetSemanticModel(syntax.SyntaxTree).GetAwaitExpressionInfo(syntax).GetAwaiterMethod;
-        return method is not null && !IsAwaiterAccess(method) ? method : null;
+        var binding = module.Compilation.GetSemanticModel(syntax.SyntaxTree).GetAwaitExpressionInfo(syntax);
+        return binding.GetAwaiterMethod is { } method && !IsAwaiterAccess(method) ? binding : null;
+    }
+
+    internal IMethodSymbol? AwaitContinuation(ITypeSymbol awaiter)
+    {
+        if (awaiter is not INamedTypeSymbol named)
+        {
+            return null;
+        }
+
+        var critical = module.Type("System.Runtime.CompilerServices.ICriticalNotifyCompletion");
+        var unsafeRegistration = named.AllInterfaces.Any(contract => PersistenceSymbols.IsDefinition(contract, critical));
+        var notification = unsafeRegistration ? critical : module.Type("System.Runtime.CompilerServices.INotifyCompletion");
+        var member = notification?.GetMembers(unsafeRegistration ? "UnsafeOnCompleted" : "OnCompleted").OfType<IMethodSymbol>().SingleOrDefault();
+        return member is null ? null : named.FindImplementationForInterfaceMember(member) as IMethodSymbol;
     }
 
     private bool IsTaskAwaiter(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter"))
