@@ -336,6 +336,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IArgumentOperation argument:
                 evaluator.CaptureEvaluation(argument, state);
+                if (argument.Parameter is { RefKind: RefKind.None, Type: { } type } && UsesValueMemberStorage(type))
+                {
+                    state.CopyMemberValues(MemberOwners(argument.Value, state), argument);
+                }
+
                 break;
             case IArrayElementReferenceOperation slice when evaluator.IsArraySlice(slice):
                 RecordCopiedElements(slice, [slice.ArrayReference], state);
@@ -431,6 +436,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
 
                 var collectionSource = evaluator.CollectionConstructorSource(creation);
+                RecordCollectionComparers(creation, collectionSource, state);
                 if (collectionSource is not null)
                 {
                     ApplyDeferredEffects(collectionSource, state);
@@ -555,8 +561,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return member.IsStatic ? [new ObjectMember(null, member)] : [];
         }
 
-        return [.. evaluator.InputOrigins(owner, state).Select(origin => new ObjectMember(origin, member.OriginalDefinition))];
+        return [.. MemberOwners(owner, state).Select(origin => new ObjectMember(origin, member.OriginalDefinition))];
     }
+
+    private IEnumerable<object> MemberOwners(IOperation owner, QueryState state)
+    {
+        if (UsesValueMemberStorage(owner.Type) && Storage(owner) is { } storage && state.StorageTargets(storage) is { Count: > 0 } locations)
+        {
+            return locations;
+        }
+
+        return evaluator.InputOrigins(owner, state);
+    }
+
+    private static bool UsesValueMemberStorage(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsTupleType: false, SpecialType: SpecialType.None };
 
     private void ReadMember(IOperation reference, ISymbol member, IOperation? owner, QueryState state)
     {
@@ -974,6 +993,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var storage = Storage(target);
+        if (storage is not null && UsesValueMemberStorage(target.Type))
+        {
+            var locations = state.StorageTargets(storage);
+            var sources = value is null ? [] : MemberOwners(value, input).ToArray();
+            var original = locations.Count > 1 && ReferenceEquals(state, input) ? input.Copy() : input;
+            foreach (var location in locations)
+            {
+                state.CopyMemberValues(sources, location, original, replaces: locations.Count == 1);
+            }
+        }
+
         if (QueryValue.TupleVariable(target) is { } tupleVariable)
         {
             CopyTupleValues(tupleVariable, target.Type, value, state, input);
@@ -1525,6 +1555,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyDeferredEffects(source, state);
         }
 
+        ApplyStoredComparers(call, state);
+
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
             RecordCopiedElements(call.Operation, [chunkSource], state);
@@ -1810,6 +1842,61 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         ApplyCallbackTargets(creation, state, comparers.Select(target => (Target: (IOperation?)target, Callback: callback)), count: null);
     }
 
+    private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
+    {
+        foreach (var argument in evaluator.CollectionComparerArguments(creation))
+        {
+            Assign(state, new CollectionComparer(creation, evaluator.IsEqualityComparer(argument.Parameter)), argument);
+            state.Assign(new EmptyCollection(creation), source is null || evaluator.KnownElementCount(source) == 0
+                ? QueryEvidence.Both : QueryEvidence.None, []);
+        }
+    }
+
+    private void ApplyStoredComparers(QueryValue.InvocationTarget call, QueryState state)
+    {
+        if (call.Receiver is not { } receiver || !evaluator.IsComparerCollection(call.Method.ContainingType))
+        {
+            return;
+        }
+
+        var owners = evaluator.InputOrigins(receiver, state);
+        if (call.Method.Name == "Clear" && owners.Count == 1)
+        {
+            state.Assign(new EmptyCollection(owners.Single()), QueryEvidence.Both, []);
+            return;
+        }
+
+        if (!evaluator.UsesStoredComparer(call.Method) || call.Argument(0) is not { } value)
+        {
+            return;
+        }
+
+        var bulk = call.Method.Name is "UnionWith" or "ExceptWith" or "IntersectWith" or "SymmetricExceptWith";
+        var values = evaluator.IsDictionary(call.Method.ContainingType) ? evaluator.KeyOrigins(owners, state) : owners;
+        var origins = evaluator.InputOrigins(value, state).Union(values);
+        var item = new QueryValue.CallbackArgument(evaluator.InputEvidence(value, state) & QueryEvidence.Mapped, origins);
+        var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
+        var targets = owners.SelectMany(Callbacks).Select(target => (Target: (IOperation?)target, Callback: callback));
+        ApplyCallbackTargets(call.Operation, state, targets, count: null);
+
+        if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
+        {
+            foreach (var owner in owners)
+            {
+                state.Forget(new EmptyCollection(owner));
+            }
+        }
+
+        IEnumerable<IOperation> Callbacks(IOperation owner)
+        {
+            var empty = state.Get(new EmptyCollection(owner)) == QueryEvidence.Both;
+            var equality = evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: true)), state, equality: true,
+                hashesOnly: empty && !bulk);
+            return empty && !bulk ? equality : equality.Concat(
+                evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: false)), state, equality: false));
+        }
+    }
+
     private bool ApplyCallbackTargets(IOperation call, QueryState state,
         IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count)
     {
@@ -1972,6 +2059,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                         }
 
                         Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
+                        if (parameter.RefKind == RefKind.None && UsesValueMemberStorage(parameter.Type))
+                        {
+                            entry.CopyMemberValues([argument], parameter, state);
+                        }
                     }
                 }
             }

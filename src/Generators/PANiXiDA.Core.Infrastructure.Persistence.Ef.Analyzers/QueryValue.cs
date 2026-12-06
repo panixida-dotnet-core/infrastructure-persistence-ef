@@ -358,8 +358,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return creation.Arguments.Where(argument => IsEqualityComparer(argument.Parameter)
                 || count is not 1 && IsOrderingComparer(argument.Parameter))
-            .SelectMany(argument => ComparerCallbacks(argument, state, IsEqualityComparer(argument.Parameter), comparesOnly: false, hashesOnly: count == 1));
+            .SelectMany(argument => ComparerCallbacks(InputOrigins(argument, state), state, IsEqualityComparer(argument.Parameter), hashesOnly: count == 1));
     }
+
+    internal IEnumerable<IArgumentOperation> CollectionComparerArguments(IObjectCreationOperation creation) => IsComparerCollection(creation.Type)
+        ? creation.Arguments.Where(argument => IsOrderingComparer(argument.Parameter) || IsEqualityComparer(argument.Parameter)) : [];
+
+    internal bool IsComparerCollection(ITypeSymbol? type) => IsSet(type) || IsDictionary(type);
+
+    internal bool UsesStoredComparer(IMethodSymbol method) => !method.IsStatic && IsComparerCollection(method.ContainingType)
+        && method.Name is "Add" or "TryAdd" or "Contains" or "ContainsKey" or "TryGetValue" or "Remove"
+            or "UnionWith" or "IntersectWith" or "ExceptWith" or "SymmetricExceptWith";
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
@@ -1321,7 +1330,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? constant.Value switch { int value => value, long value => value, _ => null } : null;
     }
 
-    private int? KnownElementCount(IOperation? source)
+    internal int? KnownElementCount(IOperation? source)
     {
         if (source is IArgumentOperation argument)
         {
@@ -1478,7 +1487,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && (PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IComparer`1"))
             || PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.IComparer")));
 
-    private bool IsEqualityComparer(IParameterSymbol? parameter) => parameter is not null
+    internal bool IsEqualityComparer(IParameterSymbol? parameter) => parameter is not null
         && PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IEqualityComparer`1"));
 
     internal bool UsesComparer(InvocationTarget call, IParameterSymbol? parameter)
@@ -1500,13 +1509,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var equality = IsEqualityComparer(call.Parameter(comparer));
         var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
-        return ComparerCallbacks(comparer, state, equality, comparesOnly, hashesOnly);
+        return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly);
     }
 
-    private IEnumerable<IOperation> ComparerCallbacks(IArgumentOperation comparer, QueryState state, bool equality, bool comparesOnly, bool hashesOnly)
+    internal IEnumerable<IOperation> ComparerCallbacks(IEnumerable<IOperation> comparerOrigins, QueryState state, bool equality,
+        bool comparesOnly = false, bool hashesOnly = false)
     {
         var comparerType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
-        return InputOrigins(comparer, state).OfType<IInvocationOperation>()
+        return comparerOrigins.OfType<IInvocationOperation>()
             .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true } method
                 && PersistenceSymbols.IsDefinition(method.ContainingType, comparerType))
             .SelectMany(factory => factory.Arguments)

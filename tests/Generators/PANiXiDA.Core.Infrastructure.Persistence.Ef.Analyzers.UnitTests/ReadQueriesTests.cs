@@ -680,6 +680,53 @@ public sealed class ReadQueriesTests
             """, "PANEF143", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Collection operations invoke the comparer stored at construction")]
+    [InlineData("var set = new HashSet<int>(equality); set.Add(1);", "PANEF143")]
+    [InlineData("var set = new HashSet<int>(equality); var alias = set; alias.Add(1);", "PANEF143")]
+    [InlineData("var set = new HashSet<int>(equality); _ = set.Count;", "")]
+    [InlineData("var set = new HashSet<int>(equality); var other = new HashSet<int>(); other.Add(1);", "")]
+    [InlineData("var comparer = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); var set = new HashSet<int>(comparer); set.Add(1);", "")]
+    [InlineData("var map = new Dictionary<int, int>(equality); map.Add(1, 2);", "PANEF143")]
+    [InlineData("var set = new SortedSet<int>(order); set.Add(1);", "")]
+    [InlineData("var set = new SortedSet<int>(order); set.Add(1); set.Add(2);", "PANEF143")]
+    public async Task StoredComparerCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var equality = EqualityComparer<int>.Create((left, right) => left == right, _ => ++items[0].SortKey);
+                var order = Comparer<int>.Create((_, _) => ++items[0].SortKey);
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
+    [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("var copy = holder; copy.Model = new(); copy.Model.SortKey++;", "")]
+    [InlineData("Holder copy = default; copy = holder; holder.Model = new(); copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("ref var alias = ref holder; alias.Model = new(); holder.Model.SortKey++;", "")]
+    [InlineData("static void Clear(Holder value) => value.Model = new(); Clear(holder); holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("static void Clear(ref Holder value) => value.Model = new(); Clear(ref holder); holder.Model.SortKey++;", "")]
+    public async Task StructMemberCopies(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var holder = new Holder { Model = items[0] };
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal struct Holder { public HeroReadModel Model; }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

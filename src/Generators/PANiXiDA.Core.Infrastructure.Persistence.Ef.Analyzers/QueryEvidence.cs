@@ -20,10 +20,21 @@ internal readonly struct KeyedCollectionKeys(IOperation collection)
     internal IOperation Collection { get; } = collection;
 }
 
-internal readonly struct ObjectMember(IOperation? instance, ISymbol symbol)
+internal readonly struct ObjectMember(object? instance, ISymbol symbol)
 {
-    internal IOperation? Instance { get; } = instance;
+    internal object? Instance { get; } = instance;
     internal ISymbol Symbol { get; } = symbol;
+}
+
+internal readonly struct CollectionComparer(IOperation instance, bool equality)
+{
+    internal IOperation Instance { get; } = instance;
+    internal bool Equality { get; } = equality;
+}
+
+internal readonly struct EmptyCollection(IOperation instance)
+{
+    internal IOperation Instance { get; } = instance;
 }
 
 internal sealed class QueryState
@@ -123,29 +134,37 @@ internal sealed class QueryState
         _values.Remove(new SourceResult(operation));
     }
 
-    internal void ForgetMemberValues(IOperation instance)
+    internal void ForgetMemberValues(object instance)
     {
-        foreach (var member in _values.Keys.OfType<ObjectMember>().Where(member => member.Instance == instance).ToArray())
+        foreach (var member in _values.Keys.OfType<ObjectMember>().Where(member => Equals(member.Instance, instance)).ToArray())
         {
             _values.Remove(member);
         }
     }
 
-    internal void CopyMemberValues(ImmutableHashSet<IOperation> sources, IOperation instance)
+    internal void CopyMemberValues(IEnumerable<object> sources, object instance, QueryState? input = null, bool replaces = true)
     {
-        var members = _values.Keys.OfType<ObjectMember>().Where(member => member.Instance is { } source && sources.Contains(source))
+        input ??= this;
+        var owners = sources.ToImmutableHashSet();
+        var members = input._values.Keys.OfType<ObjectMember>().Where(member => member.Instance is { } source && owners.Contains(source))
             .GroupBy(member => member.Symbol, SymbolEqualityComparer.Default);
         var values = members.Select(group =>
         {
-            var evidence = group.Aggregate(QueryEvidence.Both, (known, member) => known & Get(member));
-            var origins = group.SelectMany(member => GetOrigins(member)).ToImmutableHashSet();
-            return (Member: group.Key!, Evidence: group.Count() == sources.Count ? evidence : QueryEvidence.None, Origins: origins);
+            var evidence = group.Aggregate(QueryEvidence.Both, (known, member) => known & input.Get(member));
+            var origins = group.SelectMany(member => input.GetOrigins(member)).ToImmutableHashSet();
+            return (Member: group.Key!, Evidence: group.Count() == owners.Count ? evidence : QueryEvidence.None, Origins: origins);
         }).ToArray();
 
-        ForgetMemberValues(instance);
+        if (replaces)
+        {
+            ForgetMemberValues(instance);
+        }
+
         foreach (var value in values)
         {
-            Assign(new ObjectMember(instance, value.Member), value.Evidence, value.Origins);
+            var target = new ObjectMember(instance, value.Member);
+            Assign(target, replaces ? value.Evidence : Get(target) & value.Evidence,
+                replaces ? value.Origins : GetOrigins(target).Union(value.Origins));
         }
     }
 
