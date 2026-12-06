@@ -3981,6 +3981,13 @@ public sealed class ReadQueriesTests
     [InlineData("var collection = new LinkedList<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(); collection.AddLast(new HeroReadModel()); _ = collection.FindLast(items[0]);", "other!.SortKey++;", "PANEF143")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(); _ = collection.Find(items[0]);", "other!.SortKey++;", "")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { items[0] }); _ = collection.Remove(items[1]);", "SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { new HeroReadModel() }); _ = collection.Remove(value: items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(items); collection.Remove(collection.First!);", "SortKey++;", "")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(); _ = collection.Remove(items[0]);", "other!.SortKey++;", "")]
+    [InlineData("var collection = new LinkedList<HeroReadModel?>(items); _ = collection.Remove(value: null);", "SortKey++;", "")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(items); try { _ = collection.Remove(new HeroReadModel()); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); try { _ = collection.Contains(new()); } catch (InvalidOperationException) { }",
         "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
     public async Task QueueStackComparerEffects(string operation, string effect, string expected)

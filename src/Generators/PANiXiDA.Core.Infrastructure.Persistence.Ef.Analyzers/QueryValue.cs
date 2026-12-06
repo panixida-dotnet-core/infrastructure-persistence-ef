@@ -2338,7 +2338,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsSequentialCollectionSearch(IMethodSymbol method) => method is { IsStatic: false, Parameters.Length: 1 }
         && (method.Name == "Contains" && IsSequentialCollection(method.ContainingType)
-            || method.Name is "Find" or "FindLast" && IsLinkedList(method.ContainingType));
+            || (method.Name is "Find" or "FindLast" || method is { Name: "Remove", ReturnType.SpecialType: SpecialType.System_Boolean })
+                && IsLinkedList(method.ContainingType));
 
 
     internal bool IsSpanSearch(IMethodSymbol method) => method.Name is "IndexOf" or "LastIndexOf" or "Count" && HasSpanComparisonSignature(method);
