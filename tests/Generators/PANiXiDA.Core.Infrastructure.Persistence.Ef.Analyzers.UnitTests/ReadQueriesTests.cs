@@ -4746,6 +4746,46 @@ public sealed class ReadQueriesTests
             """, expected, types + "\ninternal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Source type initializers execute at the first applicable operation")]
+    [InlineData("static Touch() { Mutate(); }", "public Touch() { }", "_ = new Touch();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = new Touch();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "Touch.Call();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = new DerivedTouch();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = typeof(Touch);", "")]
+    [InlineData("static Touch() { } internal static readonly int Value = Mutate();", "", "_ = new Touch();", "PANEF143")]
+    [InlineData("static Touch() { } internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
+    [InlineData("internal static readonly int Value = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
+    [InlineData("internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); throw new InvalidOperationException(); }", "",
+        "try { _ = new Touch(); } catch (TypeInitializationException) { }", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); _ = new Touch(); Holder.Model = items[0]; _ = new Touch();", "")]
+    [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = new Touch();", "")]
+    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch();", "PANEF143")]
+    [InlineData("static Touch() { }", "", "_ = new Touch();", "")]
+    public async Task TypeInitializerEffects(string initializer, string constructor, string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal class Touch
+            {
+                {{initializer}}
+                {{constructor}}
+                public static void Call() { }
+                private static int Mutate() { Holder.Model.SortKey = int.MaxValue; return 1; }
+            }
+            internal sealed class DerivedTouch : Touch;
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Source enumerable consumption observes its actual receiver and deferred body")]
     [InlineData("_ = input.Count();", "_model.SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = input.First();", "_model.SortKey = int.MaxValue;", "PANEF143")]

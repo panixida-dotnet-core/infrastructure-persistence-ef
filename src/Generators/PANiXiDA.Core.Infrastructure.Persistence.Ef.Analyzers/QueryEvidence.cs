@@ -42,6 +42,11 @@ internal readonly struct YieldedElements(ControlFlowGraph scope)
     internal ControlFlowGraph Scope { get; } = scope;
 }
 
+internal readonly struct InitializedType(INamedTypeSymbol type)
+{
+    internal INamedTypeSymbol Type { get; } = type;
+}
+
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;

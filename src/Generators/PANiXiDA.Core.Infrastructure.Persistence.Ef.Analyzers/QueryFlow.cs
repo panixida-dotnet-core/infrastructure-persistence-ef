@@ -456,6 +456,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
+        var (initializedType, staticFieldAccess) = operation switch
+        {
+            IObjectCreationOperation { Constructor: { } constructor } => (constructor.ContainingType, false),
+            IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Constructor } constructor } => (constructor.ContainingType, false),
+            IInvocationOperation { TargetMethod: { IsStatic: true, MethodKind: not MethodKind.LocalFunction } method } => (method.ContainingType, false),
+            IFieldReferenceOperation { Field: { IsStatic: true, IsConst: false } field } when ReadsMember(operation) => (field.ContainingType, true),
+            IPropertyReferenceOperation { Property: { IsStatic: true } property } when ReadsMember(operation)
+                => (property.ContainingType, evaluator.IsAutoProperty(property)),
+            IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: { IsStatic: true } item } } => (item.ContainingType, false),
+            _ => (null, false)
+        };
+        if (initializedType is not null)
+        {
+            ApplyTypeInitializer(initializedType, state, exceptional, staticFieldAccess);
+        }
+
         switch (operation)
         {
             case IFlowCaptureOperation capture:
@@ -1345,6 +1361,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input, QueryState? exceptional)
     {
+        if (target is IFieldReferenceOperation { Field: { IsStatic: true, IsConst: false } staticField })
+        {
+            ApplyTypeInitializer(staticField.ContainingType, state, exceptional, staticFieldAccess: true);
+        }
+        else if (target is IPropertyReferenceOperation { Property: { IsStatic: true } staticProperty })
+        {
+            ApplyTypeInitializer(staticProperty.ContainingType, state, exceptional, evaluator.IsAutoProperty(staticProperty));
+        }
+
         if (target is IPropertyReferenceOperation property
             && ApplyAccessor(property, property.Property.SetMethod, property.Instance, state, value, exceptional))
         {
@@ -1572,6 +1597,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var bound = evaluator.WithMethodBinding(constructedMethod);
             for (var type = method.ContainingType; type is not null; type = type.BaseType)
             {
+                ApplyTypeInitializer(type, entry, exceptional);
                 if (AnalyzeInstanceInitializers(type, bound, entry, instance, exceptional) is not { } initialized)
                 {
                     return null;
@@ -1586,6 +1612,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 if (SourceHelperGraph(baseMethod) is { } baseBody)
                 {
+                    ApplyTypeInitializer(baseConstructor!.ContainingType, entry, exceptional);
                     return AnalyzeFunction(baseBody, baseMethod, call, entry, bindArguments: false, receiver: receiver,
                         constructedMethod: baseConstructor, exceptional: exceptional);
                 }
@@ -1604,13 +1631,58 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         if (!functions.Initializers.TryGetValue(type, out var initializers))
         {
-            initializers = bound.InstanceInitializers(type, cancellationToken).ToImmutableArray();
+            initializers = bound.MemberInitializers(type, isStatic: false, cancellationToken).ToImmutableArray();
             functions.Initializers.Add(type, initializers);
         }
 
+        return AnalyzeInitializers(initializers, bound, entry, exceptional, receiver);
+    }
+
+    private void ApplyTypeInitializer(INamedTypeSymbol type, QueryState state, QueryState? exceptional, bool staticFieldAccess = false)
+    {
+        var definition = type.OriginalDefinition;
+        var marker = new InitializedType(type);
+        if (definition.DeclaringSyntaxReferences.IsEmpty || state.Get(marker) == QueryEvidence.Both)
+        {
+            return;
+        }
+
+        if (!functions.TypeInitializers.TryGetValue(definition, out var initializer))
+        {
+            var constructor = evaluator.SourceHelper(definition.StaticConstructors.FirstOrDefault(method => !method.IsImplicitlyDeclared));
+            var graphs = evaluator.MemberInitializers(definition, isStatic: true, cancellationToken).ToImmutableArray();
+            if (constructor is not null && SourceHelperGraph(constructor) is { } body)
+            {
+                graphs = graphs.Add(body);
+            }
+
+            initializer = (constructor is not null, graphs);
+            functions.TypeInitializers.Add(definition, initializer);
+        }
+
+        if ((!initializer.Explicit && !staticFieldAccess) || initializer.Graphs.IsEmpty)
+        {
+            return;
+        }
+
+        state.Assign(marker, QueryEvidence.Both, []);
+        var bound = evaluator.WithMethodBinding(type.StaticConstructors.FirstOrDefault());
+        if (AnalyzeInitializers(initializer.Graphs, bound, state.Copy(), exceptional) is { } completed)
+        {
+            state.ReplaceWith(completed);
+        }
+    }
+
+    private QueryState? AnalyzeInitializers(ImmutableArray<ControlFlowGraph> initializers, QueryValue bound, QueryState entry,
+        QueryState? exceptional, QueryValue.CallbackArgument? receiver = null)
+    {
         foreach (var initializer in initializers)
         {
-            entry.AssignReceiver(initializer, receiver.Evidence, receiver.Origins);
+            if (receiver is { } instance)
+            {
+                entry.AssignReceiver(initializer, instance.Evidence, instance.Origins);
+            }
+
             var result = new QueryFlow(initializer, bound, cancellationToken, functions)
                 .AnalyzeRegion(initializer.Root, entry, captureExceptions: exceptional is not null);
             if (result.EscapedException is { } escaped)
@@ -3494,6 +3566,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IMethodSymbol, ControlFlowGraph?> SourceHelpers { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<INamedTypeSymbol, ImmutableArray<ControlFlowGraph>> Initializers { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, (bool Explicit, ImmutableArray<ControlFlowGraph> Graphs)> TypeInitializers { get; } =
+            new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];

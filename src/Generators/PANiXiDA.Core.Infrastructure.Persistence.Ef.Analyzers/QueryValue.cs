@@ -196,7 +196,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (method is not
             {
-                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet
+                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.PropertyGet or MethodKind.PropertySet
                     or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator
                     or MethodKind.ExplicitInterfaceImplementation,
                 IsAbstract: false, IsExtern: false
@@ -457,7 +457,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return null;
     }
 
-    internal IEnumerable<ControlFlowGraph> InstanceInitializers(INamedTypeSymbol type, CancellationToken cancellationToken)
+    internal IEnumerable<ControlFlowGraph> MemberInitializers(INamedTypeSymbol type, bool isStatic, CancellationToken cancellationToken)
     {
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
@@ -470,9 +470,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var semantic = module.Compilation.GetSemanticModel(reference.SyntaxTree);
             var candidates = declaration.Members.SelectMany(member => member switch
             {
-                FieldDeclarationSyntax field when !field.Modifiers.Any(SyntaxKind.StaticKeyword) && !field.Modifiers.Any(SyntaxKind.ConstKeyword)
+                FieldDeclarationSyntax field when field.Modifiers.Any(SyntaxKind.StaticKeyword) == isStatic && !field.Modifiers.Any(SyntaxKind.ConstKeyword)
                     => field.Declaration.Variables.Select(variable => variable.Initializer).OfType<EqualsValueClauseSyntax>(),
-                PropertyDeclarationSyntax { Initializer: { } initializer } property when !property.Modifiers.Any(SyntaxKind.StaticKeyword)
+                PropertyDeclarationSyntax { Initializer: { } initializer } property when property.Modifiers.Any(SyntaxKind.StaticKeyword) == isStatic
                     => [initializer],
                 _ => []
             });
