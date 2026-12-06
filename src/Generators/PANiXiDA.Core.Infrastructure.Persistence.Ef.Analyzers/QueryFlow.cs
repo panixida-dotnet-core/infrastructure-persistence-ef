@@ -241,10 +241,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true }
-                || CanOverflow(operation) || CanFailCast(operation));
+                || CanOverflow(operation) || CanFailCast(operation) || UsesDynamicOperator(operation));
 
     private static bool CanFailCast(IOperation operation)
     {
+        if (operation is IConversionOperation dynamicConversion && UsesDynamicConversion(dynamicConversion))
+        {
+            return true;
+        }
+
         if (operation is not IConversionOperation
             { IsTryCast: false, Conversion.IsImplicit: false, Operand.Type: { } source, Type: { } target } conversion)
         {
@@ -260,6 +265,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || (source.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
                 && target.IsValueType && target.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T);
     }
+
+    private static bool UsesDynamicConversion(IConversionOperation operation) => operation is
+    { IsTryCast: false, Operand.Type.TypeKind: TypeKind.Dynamic, Type: { } target }
+        && target.TypeKind != TypeKind.Dynamic && target.SpecialType != SpecialType.System_Object;
+
+    private static bool UsesDynamicOperator(IOperation operation) => operation switch
+    {
+        IBinaryOperation { OperatorMethod: null } binary => HasDynamicOperand(binary.LeftOperand, binary.RightOperand),
+        ICompoundAssignmentOperation { OperatorMethod: null } compound => HasDynamicOperand(compound.Target, compound.Value),
+        IUnaryOperation { OperatorMethod: null, Operand.Type.TypeKind: TypeKind.Dynamic } => true,
+        IIncrementOrDecrementOperation { OperatorMethod: null, Target.Type.TypeKind: TypeKind.Dynamic } => true,
+        _ => false
+    };
+
+    private static bool HasDynamicOperand(IOperation left, IOperation right) =>
+        left.Type?.TypeKind == TypeKind.Dynamic || right.Type?.TypeKind == TypeKind.Dynamic;
 
     private static bool CanOverflow(IOperation operation)
     {
@@ -393,8 +414,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IDynamicIndexerAccessOperation indexer => indexer.Operation,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IBinaryOperation { OperatorMethod: not null } binary => binary.LeftOperand,
+            IBinaryOperation binary when UsesDynamicOperator(binary) => binary.LeftOperand,
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation => concatenation.LeftOperand,
             ICompoundAssignmentOperation { OperatorMethod: not null } compound => compound.Target,
+            ICompoundAssignmentOperation compound when UsesDynamicOperator(compound) => compound.Target,
             IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
             _ => null
@@ -579,11 +602,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IConversionOperation { OperatorMethod: { } conversionOperator } conversion when !evaluator.IsStorageViewConversion(conversion):
                 ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], exceptional);
                 break;
+            case IConversionOperation conversion when UsesDynamicConversion(conversion) && !evaluator.IsStandardDynamicConversion(conversion, state):
+                InvalidateDynamicInput(conversion.Operand, state);
+                break;
             case IUnaryOperation { OperatorMethod: { } unaryOperator } unary:
                 ApplyOperator(unary, unaryOperator, state, [unary.Operand], exceptional);
                 break;
+            case IUnaryOperation unary when UsesDynamicOperator(unary):
+                InvalidateDynamicInput(unary.Operand, state);
+                break;
             case IBinaryOperation { OperatorMethod: { } binaryOperator } binary:
                 ApplyOperator(binary, binaryOperator, state, [binary.LeftOperand, binary.RightOperand], exceptional);
+                break;
+            case IBinaryOperation binary when UsesDynamicOperator(binary):
+                InvalidateDynamicInput(binary.LeftOperand, state);
+                InvalidateDynamicInput(binary.RightOperand, state);
                 break;
             case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation:
                 ApplyStringConversion(concatenation, concatenation.LeftOperand, state, exceptional);
@@ -591,6 +624,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case ICompoundAssignmentOperation { OperatorMethod: { } compoundOperator } compound:
                 ApplyOperator(compound, compoundOperator, state, [compound.Target, compound.Value], exceptional);
+                AssignTarget(compound.Target, compound, state, state, exceptional);
+                break;
+            case ICompoundAssignmentOperation compound when UsesDynamicOperator(compound):
+                InvalidateDynamicInput(compound.Target, state);
+                InvalidateDynamicInput(compound.Value, state);
                 AssignTarget(compound.Target, compound, state, state, exceptional);
                 break;
             case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } append:
@@ -610,6 +648,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     state.StoreSourceResult(increment, previousEvidence, previousOrigins);
                 }
 
+                break;
+            case IIncrementOrDecrementOperation increment when UsesDynamicOperator(increment):
+                InvalidateDynamicInput(increment.Target, state);
+                AssignTarget(increment.Target, increment, state, state, exceptional);
                 break;
             case ISpreadOperation spread:
                 ApplyDeferredEffects(spread.Operand, state, exceptional);

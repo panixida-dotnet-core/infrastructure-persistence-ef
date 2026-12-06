@@ -240,6 +240,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? originType : null;
     }
 
+    internal bool IsStandardDynamicConversion(IConversionOperation conversion, QueryState state) =>
+        conversion.Type is { } target && ExactReceiverType(conversion.Operand, state) is { } source
+        && module.Compilation.ClassifyCommonConversion(source, target) is { IsImplicit: true, IsUserDefined: false };
+
     internal static IMethodSymbol? VirtualImplementation(INamedTypeSymbol type, IMethodSymbol target)
     {
         if (target.ContainingType.TypeKind == TypeKind.Interface)

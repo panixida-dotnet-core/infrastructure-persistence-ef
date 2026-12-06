@@ -1268,6 +1268,39 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Dynamically dispatched operators invalidate evidence exposed by their evaluated operands")]
+    [InlineData("_ = ((dynamic)items[0]) + 1;", "PANEF143")]
+    [InlineData("_ = 1 + ((dynamic)items[0]);", "PANEF143")]
+    [InlineData("_ = -((dynamic)items[0]);", "PANEF143")]
+    [InlineData("dynamic model = items[0]; model += 1;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; model++;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; _ = model + Replace(); int Replace() { model = new HeroReadModel(); return 1; }", "PANEF143")]
+    [InlineData("_ = (int)((dynamic)items[0]);", "PANEF143")]
+    [InlineData("_ = (HeroReadModel)((dynamic)items[0]);", "")]
+    [InlineData("_ = (object)((dynamic)items[0]);", "")]
+    [InlineData("_ = ((dynamic)new HeroReadModel()) + 1;", "")]
+    public async Task DynamicOperatorEffects(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statement}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public static explicit operator int(HeroReadModel model) => model.SortKey = int.MaxValue;
+                public static HeroReadModel operator +(HeroReadModel model, int value) { model.SortKey = value; return model; }
+                public static HeroReadModel operator +(int value, HeroReadModel model) => model + value;
+                public static int operator -(HeroReadModel model) => model.SortKey = int.MinValue;
+                public static HeroReadModel operator ++(HeroReadModel model) { model.SortKey++; return model; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Dynamic reads observe an actual source getter and retain plain field and property behavior")]
     [InlineData("_ = ((dynamic)items[0]).Touch;", "SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("dynamic model = items[0]; _ = model.Touch;", "SortKey++;", "PANEF143")]
