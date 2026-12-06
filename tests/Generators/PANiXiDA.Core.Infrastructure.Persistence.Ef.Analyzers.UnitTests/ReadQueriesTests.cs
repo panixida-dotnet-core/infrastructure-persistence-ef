@@ -1477,6 +1477,88 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Ordering comparers receive the keys returned by their bound selectors")]
+    [InlineData("_ = items.OrderBy(item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.OrderByDescending(item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.OrderBy(static _ => 0).ThenBy(item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.MinBy(item => item.Self);", "PANEF143")]
+    [InlineData("_ = items.OrderBy(item => (item.Self, 0)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.OrderBy(item => item.Self, Comparer<HeroReadModel>.Create((left, _) => ++left.SortKey)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.OrderBy(item => item.Other).ToArray();", "")]
+    [InlineData("_ = items.OrderBy(item => item.SortKey).ToArray();", "")]
+    [InlineData("_ = items.OrderBy(item => item.Self);", "")]
+    [InlineData("_ = new[] { items[0] }.OrderBy(item => item.Self).ToArray();", "")]
+    public async Task OrderingSelectorComparerEffects(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public HeroReadModel Self => this;
+                public HeroReadModel Other => new();
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { SortKey++; return 0; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Synthesized record formatting evaluates readable instance members")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = string.Concat(\"item\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = string.Format(\"{0}\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = $\"{new HeroReadModel()}\";", "public int Shown => ++SortKey;", "")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown => SortKey;", "")]
+    [InlineData("_ = $\"{items[0]}\";", "private int Hidden => ++SortKey;", "")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown { private get => ++SortKey; set { } }", "PANEF143")]
+    [InlineData("_ = $\"{items[0]}\";", "public int this[int key] => ++SortKey;", "")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey; public override string ToString() => \"hero\";", "")]
+    [InlineData("_ = $\"{items[0]}\";", "private bool PrintMembers(System.Text.StringBuilder builder) { SortKey++; return false; }", "PANEF143")]
+    [InlineData("try { _ = $\"{items[0]}\"; } catch (InvalidOperationException) { }",
+        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PANEF143")]
+    public async Task SynthesizedRecordPrintingEffects(string operation, string definition, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                {{definition}}
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Synthesized record formatting dispatches the printed base property to its override")]
+    public async Task SynthesizedRecordPrintingVirtualGetter()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = $"{items[0]}";
+                return items;
+            }
+            """, "PANEF143", """
+            internal record BaseReadModel { public virtual int Shown { get; } }
+            internal sealed partial record HeroReadModel : BaseReadModel
+            {
+                public int SortKey { get; set; }
+                public override int Shown => ++SortKey;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Direct default comparer calls dispatch to the actual evaluated operands")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PANEF143")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PANEF143")]

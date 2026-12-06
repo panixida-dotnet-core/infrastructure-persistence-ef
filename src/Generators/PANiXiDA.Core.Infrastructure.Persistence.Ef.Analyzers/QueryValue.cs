@@ -297,6 +297,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return target is null ? null : VirtualImplementation(type, target);
     }
 
+    internal IMethodSymbol? RecordPrintMembers(INamedTypeSymbol type) => type.GetMembers("PrintMembers").OfType<IMethodSymbol>()
+        .FirstOrDefault(method => method is { IsStatic: false, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 1 }
+            && PersistenceSymbols.IsDefinition(method.Parameters[0].Type, module.Type("System.Text.StringBuilder")));
+
     internal IMethodSymbol? ObjectEquals(INamedTypeSymbol type)
     {
         var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("Equals")
@@ -1588,6 +1592,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static bool IsOrderingExtremum(string name) =>
         name is "Min" or "Max" or "MinBy" or "MaxBy" or "MinAsync" or "MaxAsync" or "MinByAsync" or "MaxByAsync";
 
+    internal IArgumentOperation? OrderingSelector(InvocationTarget call) => IsLinq(call.Method.ContainingType)
+        && (IsLinqOrdering(call.Method.Name) || IsOrderingExtremum(call.Method.Name)) ? call.Argument("keySelector") : null;
+
     private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
 
     private static bool IsElementOperator(IMethodSymbol method) => s_elementOperators.Contains(method.Name)
@@ -2402,7 +2409,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsLinqSequence(ITypeSymbol type) => type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IAsyncEnumerable`1"))
-        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IQueryable`1"));
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IQueryable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IOrderedEnumerable`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.IOrderedQueryable`1"));
 
     private bool IsSetFilter(IMethodSymbol method) => method.Name is "Except" or "ExceptBy" or "Intersect" or "IntersectBy"
         && IsLinq(method.ContainingType);

@@ -1773,6 +1773,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
+                if (implementation.IsImplicitlyDeclared && implementation.Name == "ToString" && type.IsRecord)
+                {
+                    ApplyRecordPrinting(type, type, call, operand, state, exceptional);
+                }
+
                 return;
             }
 
@@ -1786,6 +1791,54 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         InvalidateExposedValue(operand, state, value.Type);
+    }
+
+    private void ApplyRecordPrinting(INamedTypeSymbol type, INamedTypeSymbol actualType, IOperation call, IOperation receiver,
+        QueryState state, QueryState? exceptional)
+    {
+        if (evaluator.RecordPrintMembers(type) is not { } print)
+        {
+            return;
+        }
+
+        if (!print.IsImplicitlyDeclared)
+        {
+            ApplyPrinter(print);
+            return;
+        }
+
+        if (type.BaseType is { IsRecord: true } parent)
+        {
+            ApplyRecordPrinting(parent, actualType, call, receiver, state, exceptional);
+        }
+
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+        {
+            if (property is { IsStatic: false, IsIndexer: false, IsOverride: false, DeclaredAccessibility: Accessibility.Public, GetMethod: { } getter })
+            {
+                var implementation = QueryValue.VirtualImplementation(actualType, getter) ?? getter;
+                if (implementation.AssociatedSymbol is not IPropertySymbol readable || !evaluator.IsAutoProperty(readable))
+                {
+                    ApplyPrinter(implementation);
+                }
+            }
+        }
+
+        void ApplyPrinter(IMethodSymbol implementation)
+        {
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+            {
+                if (AnalyzeFunction(body, method, call, state, bindArguments: false, receiver: receiver, constructedMethod: implementation,
+                    exceptional: exceptional) is { } result)
+                {
+                    state.ReplaceWith(result);
+                }
+            }
+            else
+            {
+                InvalidateExposedValue(receiver, state);
+            }
+        }
     }
 
     private void ApplyTextFormatting(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
@@ -2727,7 +2780,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var projectionSelector = projectsElements && !flattensElements ? call.Argument("resultSelector") : null;
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
-        var keySelector = createsKeyedCollection ? call.Argument("keySelector") : null;
+        var keySelector = createsKeyedCollection ? call.Argument("keySelector") : evaluator.OrderingSelector(call);
         var keyStorage = new KeyedCollectionKeys(call.Operation);
         if (keySelector is not null)
         {
@@ -2835,6 +2888,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var key = new QueryValue.CallbackArgument(evidence, origins);
                     arguments = [key, key];
                 }
+            }
+            else if (evaluator.OrderingSelector(call) is not null && new KeyedCollectionKeys(call.Operation) is var orderingKey
+                && state.GetOrigins(orderingKey) is { IsEmpty: false } selectedKeys)
+            {
+                var key = new QueryValue.CallbackArgument(state.Get(orderingKey), selectedKeys);
+                arguments = [key, key];
             }
             else if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
             {
