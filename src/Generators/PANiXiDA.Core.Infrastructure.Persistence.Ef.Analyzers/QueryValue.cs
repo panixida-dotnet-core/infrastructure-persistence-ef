@@ -1697,10 +1697,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool UsesCollectionFastPath(IMethodSymbol method) => method is { IsStatic: true, TypeArguments.Length: 1 }
-        && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1) || method.Name == "TryGetNonEnumeratedCount")
+        && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1)
+            || method.Name == "TryGetNonEnumeratedCount" || UsesListElementFastPath(method))
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal (IMethodSymbol? Count, IMethodSymbol? Copy) CollectionFastPath(IOperation receiver, ITypeSymbol element, bool copies, QueryState state)
+    internal static bool UsesListElementFastPath(IMethodSymbol method) => method.Name is "ElementAt" or "ElementAtOrDefault" or "Last" or "LastOrDefault"
+        || ((method.Name is "First" or "FirstOrDefault" or "Single" or "SingleOrDefault") && method.Parameters.All(parameter => parameter.Name != "predicate"));
+
+    internal (IMethodSymbol? Count, IMethodSymbol? Access) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
         if (ExactReceiverType(value, state) is not { } type)
@@ -1708,9 +1712,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return default;
         }
 
-        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(element));
+        var constructor = operation.MethodKind == MethodKind.Constructor;
+        var element = ResolveBoundType((constructor ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0]);
+        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(element);
         var count = Getter(generic);
-        if (copies)
+        if (UsesListElementFastPath(operation))
+        {
+            var list = module.Type("System.Collections.Generic.IList`1")?.Construct(element);
+            var indexer = list?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(property => property.IsIndexer)?.GetMethod;
+            return indexer is not null && VirtualImplementation(type, indexer) is { } implementation ? (count, implementation) : default;
+        }
+
+        if (constructor || operation.Name is "ToArray" or "ToList")
         {
             var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
             return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);

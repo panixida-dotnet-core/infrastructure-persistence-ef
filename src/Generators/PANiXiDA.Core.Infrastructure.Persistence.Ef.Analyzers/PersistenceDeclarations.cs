@@ -128,14 +128,15 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
     private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates)
     {
-        var namespaces = candidates.Select(parts => module.AssemblyName + "." + string.Join(".", parts)).ToArray();
+        var locations = candidates.Select(parts => (Directory: parts, Namespace: module.AssemblyName + "." + string.Join(".", parts))).ToArray();
+        var declaredNamespace = _type.ContainingNamespace.ToDisplayString();
         var directory = module.Options.RelativeDirectory(declaration.SyntaxTree.FilePath);
-        if (!namespaces.Contains(_type.ContainingNamespace.ToDisplayString(), StringComparer.Ordinal)
-            || (directory is not null && !candidates.Any(parts => parts.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase))))
+        if (!locations.Any(location => location.Namespace == declaredNamespace
+            && (directory is null || location.Directory.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase))))
         {
-            var expected = candidates.Length == 0
+            var expected = locations.Length == 0
                 ? "a feature for a concrete aggregate root in its module"
-                : string.Join(", ", candidates.Select((parts, index) => $"'{string.Join("/", parts)}' ({namespaces[index]})"));
+                : string.Join(", ", locations.Select(location => $"'{string.Join("/", location.Directory)}' ({location.Namespace})"));
             Report(rule, declaration, $"'{_type.Name}' must use the directory and namespace for {expected}.");
         }
     }

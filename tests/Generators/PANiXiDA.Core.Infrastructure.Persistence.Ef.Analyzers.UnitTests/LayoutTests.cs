@@ -130,6 +130,8 @@ public sealed class LayoutTests
     [InlineData(true, "Outside/Config.cs", "PANEF084,PANEF086")]
     [InlineData(false, "Outside/Config.cs", "PANEF085,PANEF087")]
     [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PANEF086")]
+    [InlineData(true, "Persistence/Features/Children/Write/Config.cs", "PANEF084,PANEF086")]
+    [InlineData(false, "Persistence/Features/Children/Write/Config.cs", "PANEF085,PANEF087")]
     [InlineData(false, "Outside/Config.Designer.cs", "")]
     public async Task ConfigurationPlacement(bool auditable, string path, string expected)
     {
@@ -161,6 +163,25 @@ public sealed class LayoutTests
             }
             """)], ["layout", "ef_mapping"], references: s_domain.Value);
         Assert.Equal(["PANEF081", "PANEF082", "PANEF130"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Aggregate location matches a single directory and namespace pair")]
+    [InlineData("Heroes", "Heroes", true, "")]
+    [InlineData("Children", "Heroes", true, "PANEF082")]
+    [InlineData("Heroes", "Children", true, "PANEF082")]
+    [InlineData("Children", "Children", true, "")]
+    [InlineData("Children", "Heroes", false, "")]
+    [InlineData("Children", "Unrecognized", false, "PANEF082")]
+    public async Task AggregateLocationPair(string folder, string featureNamespace, bool projectDirectory, string expected)
+    {
+        var options = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: projectDirectory);
+        var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync(
+            [($"Persistence/Features/{folder}/Read/DbModels/ItemReadDbModel.cs", $$"""
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+                namespace Sample.Game.Infrastructure.Persistence.Features.{{featureNamespace}}.Read.DbModels;
+                internal sealed class ItemReadDbModel : AuditableReadDbModel<int>;
+                """)], options, references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
     [Fact(DisplayName = "A non-module project and an opt-out module do not enforce persistence layout")]

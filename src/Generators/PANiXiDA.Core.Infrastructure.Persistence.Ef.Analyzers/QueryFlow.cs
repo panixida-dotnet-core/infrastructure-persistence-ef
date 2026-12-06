@@ -2823,7 +2823,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.UsesCollectionFastPath(call.Method) && call.Source is { } fastPathSource)
         {
             ApplyCollectionFastPath(call.Method, fastPathSource, state, exceptional, QueryValue.ReadsEnumeratedElements(call),
-                QueryValue.AdvancesAtMostOnce(call));
+                QueryValue.AdvancesAtMostOnce(call), call.Argument("index"));
         }
         else
         {
@@ -3854,24 +3854,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
     private void ApplyCollectionFastPath(IMethodSymbol operation, IOperation source, QueryState state, QueryState? exceptional,
-        bool readsElements, bool atMostOne)
+        bool readsElements, bool atMostOne, IArgumentOperation? index = null)
     {
-        var constructor = operation.MethodKind == MethodKind.Constructor;
-        var element = (constructor ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
-        var copies = constructor || operation.Name is "ToArray" or "ToList";
+        var (offset, fromEnd) = IndexArgument(index?.Value);
+        var needsCount = operation.Name != "ElementAt" || fromEnd is not false;
         var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
 
         QueryState Analyze(IOperation origin)
         {
             var input = state.Copy();
-            var (count, copy) = evaluator.CollectionFastPath(origin, element, copies, input);
-            if (count is not null)
+            var (count, access) = evaluator.CollectionFastPath(origin, operation, input);
+            if (count is not null || access is not null)
             {
-                if (Run(count, origin, input, returnsResult: copy is not null, out var sizes) is { } measured)
+                ImmutableHashSet<IOperation> sizes = [];
+                var measured = count is not null && needsCount ? Run(count, origin, input, returnsResult: access is not null, out sizes) : input;
+                if (measured is not null)
                 {
-                    return copy is not null && (sizes.IsEmpty || sizes.Any(size => size.ConstantValue is not { HasValue: true, Value: int length } || length > 0))
-                        ? Run(copy, origin, measured, returnsResult: false, out _) ?? measured : measured;
+                    var proceeds = operation.Name == "ElementAt" || sizes.IsEmpty || sizes.Any(CanAccess);
+                    return access is not null && proceeds ? Run(access, origin, measured, returnsResult: false, out _) ?? measured : measured;
                 }
             }
             else if (operation.Name != "TryGetNonEnumeratedCount")
@@ -3880,6 +3881,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             return input;
+        }
+
+        bool CanAccess(IOperation size)
+        {
+            if (size.ConstantValue is not { HasValue: true, Value: int length })
+            {
+                return true;
+            }
+
+            return operation.Name switch
+            {
+                "Single" or "SingleOrDefault" => length == 1,
+                "ElementAtOrDefault" when offset is { } position && fromEnd is { } end => (uint)(end ? length - position : position) < (uint)length,
+                _ => length > 0
+            };
         }
 
         QueryState? Run(IMethodSymbol implementation, IOperation receiver, QueryState input, bool returnsResult,
@@ -3893,8 +3909,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             var token = body.OriginalOperation;
             var callback = new Callback([], enumeratesResult: false, returnsResult: returnsResult);
+            var arguments = implementation.AssociatedSymbol is IPropertySymbol { IsIndexer: true } && index?.Value.Type?.SpecialType == SpecialType.System_Int32
+                ? ImmutableArray.Create<IOperation?>(index) : [];
             var result = AnalyzeFunction(body, method, token, input, bindArguments: false, callback: callback, receiver: receiver,
-                constructedMethod: implementation, exceptional: exceptional);
+                valueArguments: arguments, constructedMethod: implementation, exceptional: exceptional);
             if (returnsResult && result is not null)
             {
                 origins = result.GetOrigins(token);
@@ -3904,6 +3922,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return result;
         }
     }
+
+    private static (int? Offset, bool? FromEnd) IndexArgument(IOperation? index) => index switch
+    {
+        { Type.SpecialType: SpecialType.System_Int32 } => (Integer(index), false),
+        IUnaryOperation { OperatorKind: UnaryOperatorKind.Hat } end => (Integer(end.Operand), true),
+        IConversionOperation conversion when conversion.Operand.Type?.SpecialType == SpecialType.System_Int32 => (Integer(conversion.Operand), false),
+        IInvocationOperation { TargetMethod.Name: "FromStart" or "FromEnd" } factory =>
+            (Integer(factory.Arguments[0].Value), factory.TargetMethod.Name == "FromEnd"),
+        IObjectCreationOperation creation => (Integer(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value),
+            creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "fromEnd")?.Value.ConstantValue is { HasValue: true, Value: bool end }
+                ? end : null),
+        IPropertyReferenceOperation { Property.Name: "Start" or "End" } bound => (0, bound.Property.Name == "End"),
+        _ => (null, null)
+    };
+
+    private static int? Integer(IOperation? operation) => operation?.ConstantValue is { HasValue: true, Value: int value } ? value : null;
 
     private void ApplyLazyValue(IPropertyReferenceOperation property, IOperation receiver, QueryState state, QueryState? exceptional)
     {

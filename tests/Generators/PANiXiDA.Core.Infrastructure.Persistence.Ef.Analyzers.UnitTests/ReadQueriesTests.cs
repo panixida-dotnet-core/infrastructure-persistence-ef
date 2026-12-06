@@ -5820,6 +5820,65 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "LINQ element fast paths call the actual list Count and indexer")]
+    [InlineData("_ = input.First();", "PANEF143")]
+    [InlineData("_ = input.FirstOrDefault(-1);", "PANEF143")]
+    [InlineData("_ = input.Last();", "PANEF143")]
+    [InlineData("_ = input.LastOrDefault(static value => value > 0);", "PANEF143")]
+    [InlineData("_ = input.Single();", "PANEF143")]
+    [InlineData("_ = input.SingleOrDefault(-1);", "PANEF143")]
+    [InlineData("_ = input.ElementAt(0);", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault(0);", "PANEF143")]
+    [InlineData("_ = input.ElementAt(^1);", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault(^1);", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault(^0);", "")]
+    [InlineData("_ = input.ElementAt(Index.FromStart(0));", "", "_model.SortKey++;", "")]
+    [InlineData("_ = input.ElementAt(Index.FromEnd(1));", "PANEF143", "_model.SortKey++;", "")]
+    [InlineData("_ = input.ElementAt(0);", "", "_model.SortKey++;", "")]
+    [InlineData("_ = input.First();", "", "", "_model.SortKey++;", 0)]
+    [InlineData("_ = input.SingleOrDefault();", "", "", "_model.SortKey++;", 2)]
+    [InlineData("_ = input.ElementAtOrDefault(1);", "")]
+    [InlineData("_ = input.ElementAtOrDefault(-1);", "")]
+    [InlineData("_ = input.First();", "PANEF143", "_model.SortKey++;", "", 0)]
+    [InlineData("_ = input.First(static value => value > 0);", "")]
+    [InlineData("_ = input.Single(static value => value > 0);", "")]
+    [InlineData("_ = input.First();", "", "", "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
+        int size = 1, string enumerate = "")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                IEnumerable<int> input = new TouchList(items[0]);
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchList : IList<int>
+            {
+                private readonly HeroReadModel _model;
+                public TouchList(HeroReadModel model) => _model = model;
+                int ICollection<int>.Count { get { {{count}} return {{size}}; } }
+                int IList<int>.this[int index] { get { {{indexer}} return 1; } set { } }
+                public bool IsReadOnly => true;
+                public void Add(int item) { }
+                public void Clear() { }
+                public bool Contains(int item) => false;
+                public void CopyTo(int[] array, int index) { }
+                public bool Remove(int item) => false;
+                public int IndexOf(int item) => -1;
+                public void Insert(int index, int item) { }
+                public void RemoveAt(int index) { }
+                public IEnumerator<int> GetEnumerator() { {{enumerate}} yield return 1; }
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Lazy values execute only the factory attached to the accessed instance")]
     [InlineData("_ = lazy.Value;", "PANEF143")]
     [InlineData("var alias = lazy; _ = alias.Value;", "PANEF143")]
