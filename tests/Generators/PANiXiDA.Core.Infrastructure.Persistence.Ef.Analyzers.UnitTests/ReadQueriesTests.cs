@@ -1031,6 +1031,93 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Virtual getters account for the receiver and known interface dispatch")]
+    [InlineData("_ = items[0].Touch;", "public virtual int Touch { get { SortKey++; return 0; } }", "PANEF143")]
+    [InlineData("_ = items[0].Touch;", "public virtual int Touch => SortKey;", "PANEF143")]
+    [InlineData("_ = items[0].Touch;", "public int Touch => SortKey;", "")]
+    [InlineData("_ = new HeroReadModel().Touch;", "public virtual int Touch { get { SortKey++; return 0; } }", "")]
+    public async Task VirtualGetterEffects(string operation, string getter, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $"internal partial record HeroReadModel {{ public int SortKey {{ get; set; }} {getter} }}", modelAsSealed: false);
+    }
+
+    [Theory(DisplayName = "An interface property uses the exact model accessor when the receiver is known")]
+    [InlineData("SortKey++;", "PANEF143")]
+    [InlineData("_ = SortKey;", "")]
+    public async Task ExactVirtualGetterDispatch(string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                IModelProperty model = items[0];
+                _ = model.Touch;
+                return items;
+            }
+            """, expected, $$"""
+            internal interface IModelProperty { int Touch { get; } }
+            internal sealed partial record HeroReadModel : IModelProperty
+            {
+                public int SortKey { get; set; }
+                int IModelProperty.Touch { get { {{effect}} return 0; } }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Eager interpolated strings follow the source formatting receiver")]
+    [InlineData("""string text = $"model: {items[0]}";""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = $"{(object)items[0],8:X}";""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = $"{items[0]}";""", "_ = SortKey;", "")]
+    [InlineData("""_ = $"{new HeroReadModel()}";""", "SortKey++;", "")]
+    [InlineData("""_ = $"{items[0].SortKey}";""", "SortKey++;", "")]
+    [InlineData("""FormattableString text = $"model: {items[0]}";""", "SortKey++;", "")]
+    [InlineData("""IFormattable text = $"model: {items[0]}";""", "SortKey++;", "")]
+    public async Task StringInterpolationEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{effect}} return "hero"; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Interpolated formatting uses the bound formatting interface")]
+    [InlineData("IFormattable", """string IFormattable.ToString(string? format, IFormatProvider? provider) { SortKey++; return "hero"; }""")]
+    [InlineData("ISpanFormattable", """string IFormattable.ToString(string? format, IFormatProvider? provider) => "hero"; bool ISpanFormattable.TryFormat(Span<char> destination, out int written, ReadOnlySpan<char> format, IFormatProvider? provider) { SortKey++; written = 0; return true; }""")]
+    public async Task InterpolationFormattingInterfaces(string contract, string implementation)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = $"{items[0]:X}";
+                return items;
+            }
+            """, "PANEF143", $$"""
+            internal sealed partial record HeroReadModel : {{contract}}
+            {
+                public int SortKey { get; set; }
+                {{implementation}}
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]

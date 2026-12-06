@@ -269,6 +269,26 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return target is null ? null : VirtualImplementation(type, target);
     }
 
+    internal bool FormatsInterpolation(IInterpolationOperation operation) =>
+        operation.Parent is IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } text
+        && (text.Parent is not IConversionOperation conversion
+            || (!PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.FormattableString"))
+                && !PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.IFormattable"))));
+
+    internal IMethodSymbol? InterpolationFormattingMethod(INamedTypeSymbol type)
+    {
+        var span = module.Type("System.ISpanFormattable")?.GetMembers("TryFormat").OfType<IMethodSymbol>().SingleOrDefault();
+        if (span is not null && module.Type("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler") is not null
+            && type.FindImplementationForInterfaceMember(span) is IMethodSymbol spanImplementation)
+        {
+            return spanImplementation;
+        }
+
+        var formattable = module.Type("System.IFormattable")?.GetMembers("ToString").OfType<IMethodSymbol>().SingleOrDefault();
+        return formattable is not null && type.FindImplementationForInterfaceMember(formattable) is IMethodSymbol implementation
+            ? implementation : ObjectToString(type);
+    }
+
     internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
     {
         foreach (var reference in method.DeclaringSyntaxReferences)

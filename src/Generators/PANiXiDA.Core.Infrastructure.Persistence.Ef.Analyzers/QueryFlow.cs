@@ -215,6 +215,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IBinaryOperation { OperatorMethod: not null }
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
+                or IInterpolationOperation
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true });
 
     private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(BasicBlock block, ControlFlowRegion limit,
@@ -495,7 +496,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IPropertyReferenceOperation property when ReadsProperty(property):
                 if (property.Property.ContainingType.IsAnonymousType
-                    || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state) && property.Property.Type.IsReferenceType))
+                    || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state, exceptional: exceptional)
+                        && property.Property.Type.IsReferenceType))
                 {
                     ReadMember(property, property.Property, property.Instance, state);
                 }
@@ -525,6 +527,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } append:
                 ApplyStringConversion(append, append.Value, state, exceptional);
                 AssignTarget(append.Target, append, state, state);
+                break;
+            case IInterpolationOperation interpolation when evaluator.FormatsInterpolation(interpolation):
+                ApplyStringConversion(interpolation, interpolation.Expression, state, exceptional, interpolated: true);
                 break;
             case IIncrementOrDecrementOperation { OperatorMethod: { } incrementOperator } increment:
                 ApplyOperator(increment, incrementOperator, state, [increment.Target]);
@@ -1377,7 +1382,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return false;
     }
 
-    private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional)
+    private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional, bool interpolated = false)
     {
         var value = operand;
         while (value is IConversionOperation { OperatorMethod: null } conversion)
@@ -1390,7 +1395,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        if (evaluator.ExactReceiverType(operand, state) is { } type && evaluator.ObjectToString(type) is { } implementation)
+        if (evaluator.ExactReceiverType(operand, state) is { } type
+            && (interpolated ? evaluator.InterpolationFormattingMethod(type) : evaluator.ObjectToString(type)) is { } implementation)
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
@@ -1398,7 +1404,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-                && AnalyzeFunction(body, method, call, state, receiver: operand, constructedMethod: implementation, exceptional: exceptional) is { } result)
+                && AnalyzeFunction(body, method, call, state, bindArguments: false, receiver: operand, constructedMethod: implementation,
+                    exceptional: exceptional) is { } result)
             {
                 state.ReplaceWith(result);
                 return;
@@ -1449,15 +1456,34 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return helper;
     }
 
-    private bool ApplyAccessor(IOperation call, IMethodSymbol? accessor, IOperation? receiver, QueryState state, IOperation? assignedValue = null)
+    private bool ApplyAccessor(IOperation call, IMethodSymbol? accessor, IOperation? receiver, QueryState state, IOperation? assignedValue = null,
+        QueryState? exceptional = null)
     {
-        if (evaluator.SourceHelper(accessor) is not { } method || SourceHelperGraph(method) is not { } body)
+        var implementation = accessor;
+        var virtualDispatch = receiver is not null && receiver.Syntax is not BaseExpressionSyntax
+            && accessor is { IsSealed: false } && (accessor.IsVirtual || accessor.IsOverride || accessor.IsAbstract);
+        var resolved = !virtualDispatch;
+        if (virtualDispatch && evaluator.ExactReceiverType(receiver!, state) is { } type
+            && QueryValue.VirtualImplementation(type, accessor!) is { } target)
         {
+            implementation = target;
+            resolved = true;
+        }
+
+        if (evaluator.SourceHelper(implementation, dispatchResolved: resolved) is not { } method || SourceHelperGraph(method) is not { } body)
+        {
+            if (virtualDispatch && (!resolved || implementation?.AssociatedSymbol is not IPropertySymbol property || !evaluator.IsAutoProperty(property))
+                && evaluator.CanRepresentElement(receiver!.Type))
+            {
+                InvalidateExposedValue(receiver, state);
+            }
+
             return false;
         }
 
         var values = method.MethodKind == MethodKind.PropertyGet ? [] : ImmutableArray.Create(assignedValue);
-        var result = AnalyzeFunction(body, method, call, state, receiver: receiver, valueArguments: values, constructedMethod: accessor);
+        var result = AnalyzeFunction(body, method, call, state, receiver: receiver, valueArguments: values, constructedMethod: implementation,
+            exceptional: exceptional);
         if (result is null)
         {
             result = UnknownCallEffects(call, state);
