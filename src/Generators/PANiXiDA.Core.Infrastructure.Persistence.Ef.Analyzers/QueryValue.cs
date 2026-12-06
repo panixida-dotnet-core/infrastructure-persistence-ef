@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -13,6 +15,9 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
     QueryEvidence pagination, QueryEvidence basePagination)
 {
+    private static readonly Regex s_compositeFormatItems = new(
+        @"\{\{|\}\}|\{(?<index>[0-9]+) *(?:, *(?<alignment>-?[0-9]+) *)?(?::[^{}]*)?\}|[{}]", RegexOptions.CultureInvariant);
+
     private readonly ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> _typeArguments =
         ImmutableDictionary.Create<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
 
@@ -275,10 +280,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (!PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.FormattableString"))
                 && !PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.IFormattable"))));
 
-    internal IMethodSymbol? InterpolationFormattingMethod(INamedTypeSymbol type)
+    internal IMethodSymbol? FormattingMethod(INamedTypeSymbol type, bool allowsSpan)
     {
         var span = module.Type("System.ISpanFormattable")?.GetMembers("TryFormat").OfType<IMethodSymbol>().SingleOrDefault();
-        if (span is not null && module.Type("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler") is not null
+        if (allowsSpan && span is not null && module.Type("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler") is not null
             && type.FindImplementationForInterfaceMember(span) is IMethodSymbol spanImplementation)
         {
             return spanImplementation;
@@ -287,6 +292,80 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var formattable = module.Type("System.IFormattable")?.GetMembers("ToString").OfType<IMethodSymbol>().SingleOrDefault();
         return formattable is not null && type.FindImplementationForInterfaceMember(formattable) is IMethodSymbol implementation
             ? implementation : ObjectToString(type);
+    }
+
+    internal ImmutableArray<(int Index, bool AllowsSpan)> FormatItems(InvocationTarget call, QueryState state)
+    {
+        if (call.Argument("format") is not { } format)
+        {
+            return default;
+        }
+
+        var compositeType = module.Type("System.Text.CompositeFormat");
+        var parsed = PersistenceSymbols.IsDefinition(format.Value.Type, compositeType);
+        var origins = InputOrigins(format, state);
+        if (format.Value.ConstantValue is { HasValue: true, Value: null }
+            || (!origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null })))
+        {
+            return [];
+        }
+
+        var pattern = format.Value.ConstantValue is { HasValue: true, Value: string direct } ? direct : null;
+        if (pattern is null && origins.Count == 1)
+        {
+            var origin = origins.Single();
+            if (origin is IInvocationOperation { TargetMethod: { Name: "Parse", IsStatic: true } parse, Arguments.Length: 1 } creation
+                && PersistenceSymbols.IsDefinition(parse.ContainingType, compositeType))
+            {
+                origin = creation.Arguments[0].Value;
+            }
+
+            pattern = origin.ConstantValue is { HasValue: true, Value: string text } ? text : null;
+        }
+
+        if (pattern is null)
+        {
+            return default;
+        }
+
+        var items = ImmutableArray.CreateBuilder<(int Index, bool AllowsSpan)>();
+        foreach (Match match in s_compositeFormatItems.Matches(pattern))
+        {
+            if (match.Length == 1)
+            {
+                return default;
+            }
+
+            if (match.Groups["index"] is { Success: true } index)
+            {
+                var alignment = match.Groups["alignment"];
+                var width = 0;
+                if (!int.TryParse(index.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var position)
+                    || (alignment.Success && !int.TryParse(alignment.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out width)))
+                {
+                    return default;
+                }
+
+                items.Add((position, parsed || width <= 0));
+            }
+        }
+
+        return items.ToImmutable();
+    }
+
+    internal bool MayUseCustomFormatter(InvocationTarget call, QueryState state)
+    {
+        if (call.Argument("provider") is not { } provider)
+        {
+            return false;
+        }
+
+        var culture = module.Type("System.Globalization.CultureInfo");
+        var origins = InputOrigins(provider, state);
+        return origins.IsEmpty || origins.Any(origin => origin.ConstantValue is not { HasValue: true, Value: null }
+            && (origin is not IPropertyReferenceOperation { Property: { Name: "InvariantCulture", IsStatic: true } property }
+                || !PersistenceSymbols.IsDefinition(property.ContainingType, culture))
+            && (origin is not IObjectCreationOperation creation || !PersistenceSymbols.IsDefinition(creation.Type, culture)));
     }
 
     internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)

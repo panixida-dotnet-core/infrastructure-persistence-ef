@@ -344,7 +344,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyEffects(child, state, exceptional, observed);
             if (child == receiver || operation is ITupleOperation
                 || (operation is IArrayInitializerOperation or ICollectionExpressionOperation
-                    && (evaluator.IsTaskExpression(child) || child.Type?.TypeKind == TypeKind.Delegate)))
+                    && (evaluator.IsTaskExpression(child) || child.Type?.IsReferenceType == true)))
             {
                 evaluator.CaptureEvaluation(child, state);
             }
@@ -447,6 +447,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDynamicInvocationOperation dynamicCall:
                 ApplyDynamicInvocation(dynamicCall, state);
                 break;
+            case IInvocationOperation { TargetMethod: { Name: "Format", IsStatic: true, ContainingType.SpecialType: SpecialType.System_String } } format:
+                ApplyCompositeFormatting(format, state, exceptional);
+                break;
             case IInvocationOperation invocation:
                 if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
                     && ApplyVirtualModelCall(invocation, modelReceiver, state, exceptional))
@@ -529,7 +532,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 AssignTarget(append.Target, append, state, state);
                 break;
             case IInterpolationOperation interpolation when evaluator.FormatsInterpolation(interpolation):
-                ApplyStringConversion(interpolation, interpolation.Expression, state, exceptional, interpolated: true);
+                ApplyStringConversion(interpolation, interpolation.Expression, state, exceptional, formatting: true);
                 break;
             case IIncrementOrDecrementOperation { OperatorMethod: { } incrementOperator } increment:
                 ApplyOperator(increment, incrementOperator, state, [increment.Target]);
@@ -1434,7 +1437,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return false;
     }
 
-    private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional, bool interpolated = false)
+    private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional,
+        bool formatting = false, bool allowsSpan = true)
     {
         var value = operand;
         while (value is IConversionOperation { OperatorMethod: null } conversion)
@@ -1448,7 +1452,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         if (evaluator.ExactReceiverType(operand, state) is { } type
-            && (interpolated ? evaluator.InterpolationFormattingMethod(type) : evaluator.ObjectToString(type)) is { } implementation)
+            && (formatting ? evaluator.FormattingMethod(type, allowsSpan) : evaluator.ObjectToString(type)) is { } implementation)
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
@@ -1465,6 +1469,85 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         InvalidateExposedValue(operand, state, value.Type);
+    }
+
+    private void ApplyCompositeFormatting(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
+    {
+        var call = new QueryValue.InvocationTarget(invocation);
+        var items = evaluator.FormatItems(call, state);
+        if (!items.IsDefault && items.IsEmpty)
+        {
+            return;
+        }
+
+        var custom = evaluator.MayUseCustomFormatter(call, state);
+        if (call.Argument("args") is not { } packed)
+        {
+            var arguments = invocation.Arguments.Where(argument => argument.Parameter?.Name is "arg0" or "arg1" or "arg2")
+                .OrderBy(argument => argument.Parameter!.Ordinal).Cast<IOperation>().ToImmutableArray();
+            Apply(arguments, state);
+            return;
+        }
+
+        var origins = evaluator.InputOrigins(packed, state);
+        var paths = origins.Select(origin =>
+        {
+            var path = state.Copy();
+            switch (origin)
+            {
+                case IArrayCreationOperation { Initializer: { } initializer }:
+                    Apply(initializer.ElementValues, path);
+                    break;
+                case ICollectionExpressionOperation collection when collection.Elements.All(element => element is not ISpreadOperation):
+                    Apply(collection.Elements, path);
+                    break;
+                default:
+                    path.InvalidateElementOrdering(evaluator.ElementCollectionOrigins([origin], path));
+                    break;
+            }
+
+            return path;
+        });
+        if (Merge(paths) is { } merged)
+        {
+            state.ReplaceWith(merged);
+        }
+
+        void Apply(ImmutableArray<IOperation> arguments, QueryState path)
+        {
+            if (items.IsDefault)
+            {
+                foreach (var argument in arguments)
+                {
+                    var aligned = path.Copy();
+                    Format(argument, aligned, allowsSpan: false);
+                    Format(argument, path, allowsSpan: true);
+                    path.Intersect(aligned);
+                }
+
+                return;
+            }
+
+            foreach (var item in items)
+            {
+                if (item.Index < arguments.Length)
+                {
+                    Format(arguments[item.Index], path, item.AllowsSpan);
+                }
+            }
+        }
+
+        void Format(IOperation argument, QueryState path, bool allowsSpan)
+        {
+            if (custom)
+            {
+                InvalidateDynamicInput(argument, path);
+            }
+            else
+            {
+                ApplyStringConversion(invocation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+            }
+        }
     }
 
     private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)

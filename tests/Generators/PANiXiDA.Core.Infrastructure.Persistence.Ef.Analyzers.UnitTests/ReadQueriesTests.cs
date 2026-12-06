@@ -1178,6 +1178,67 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Composite formatting follows the model arguments selected by the format")]
+    [InlineData("""_ = string.Format("{0}", items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format("{1}", new HeroReadModel(), items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format(arg1: items[0], format: "{1}", arg0: new HeroReadModel());""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format("{1}", items[0], new HeroReadModel());""", "SortKey++;", "")]
+    [InlineData("""_ = string.Format("{{0}}", items[0]);""", "SortKey++;", "")]
+    [InlineData("""_ = string.Format("literal", items[0]);""", "SortKey++;", "")]
+    [InlineData("""_ = string.Format(pattern, items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""try { _ = string.Format((string)null!, items[0]); } catch (ArgumentNullException) { }""", "SortKey++;", "")]
+    [InlineData("""_ = string.Format("{0}", items[0]);""", "_ = SortKey;", "")]
+    [InlineData("""_ = string.Format("{1}", new object?[] { null, items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""object value = items[0]; object[] arguments = [value]; value = new HeroReadModel(); _ = string.Format("{0}", arguments);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", items[0]);""", "_ = SortKey;", "")]
+    [InlineData("""_ = string.Format(null, System.Text.CompositeFormat.Parse("{0}"), items[0]);""", "SortKey++;", "PANEF143")]
+    public async Task CompositeFormattingEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(string pattern)
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{effect}} return "hero"; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Composite formatting chooses the applicable span or string interface")]
+    [InlineData("{0}", "", "SortKey++;", "PANEF143")]
+    [InlineData("{0,8:X}", "", "SortKey++;", "")]
+    [InlineData("{0,-8:X}", "", "SortKey++;", "PANEF143")]
+    [InlineData("{0,8:X}", "SortKey++;", "", "PANEF143")]
+    public async Task CompositeFormattingInterfaces(string format, string textEffect, string spanEffect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = string.Format("{{format}}", items[0]);
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : ISpanFormattable
+            {
+                public int SortKey { get; set; }
+                string IFormattable.ToString(string? format, IFormatProvider? provider) { {{textEffect}} return "hero"; }
+                bool ISpanFormattable.TryFormat(Span<char> destination, out int written, ReadOnlySpan<char> format, IFormatProvider? provider)
+                {
+                    {{spanEffect}}
+                    written = 0;
+                    return true;
+                }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
