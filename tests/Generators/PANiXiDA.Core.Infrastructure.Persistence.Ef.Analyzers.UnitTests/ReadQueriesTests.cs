@@ -2156,6 +2156,40 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Fallback formatting callbacks receive the explicit format provider")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", new Formatter());", "return null;",
+        "if (provider is HeroReadModel model) model.SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", new Formatter());", "return null;",
+        "if (provider is HeroReadModel model) model.SortKey++;", "")]
+    [InlineData("_ = string.Format(\"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey++;", "")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return this;",
+        "if (provider is HeroReadModel model) model.SortKey++;", "")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", new Formatter()); } catch (InvalidOperationException) { }", "return null;",
+        "if (provider is HeroReadModel model) { model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task FallbackFormattingProviderEffects(string operation, string getFormat, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IFormatProvider, ICustomFormatter
+            {
+                public int SortKey { get; set; }
+                object? IFormatProvider.GetFormat(Type? formatType) { {{getFormat}} }
+                string ICustomFormatter.Format(string? format, object? arg, IFormatProvider? provider) => "custom";
+            }
+            internal sealed class Formatter : IFormattable
+            {
+                string IFormattable.ToString(string? format, IFormatProvider? provider) { {{effect}} return "value"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "String joining and concatenation observe source conversions of their actual values")]
     [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = string.Join<HeroReadModel>(',', items);""", "SortKey++;", "PANEF143")]
@@ -3660,6 +3694,43 @@ public sealed class ReadQueriesTests
                     items[0].SortKey++;
                     return new TouchSequence();
                 }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Collection expressions execute source constructors before evaluating elements")]
+    [InlineData("TouchCollection values = [1];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
+    [InlineData("TouchCollection values = [];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
+    [InlineData("TouchCollection values = [.. new[] { 1 }];", "", "private readonly int _state = Holder.Mutate();", "PANEF143")]
+    [InlineData("TouchCollection values = [Switch()];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
+    [InlineData("Holder.Model = new HeroReadModel(); TouchCollection values = [1];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "")]
+    [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }",
+        "public TouchCollection() { if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); } }", "", "PANEF143")]
+    public async Task CollectionExpressionSourceConstructorEffects(string operation, string constructor, string initializer, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                int Switch() { Holder.Model = new HeroReadModel(); return 1; }
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchCollection : IEnumerable<int>
+            {
+                {{constructor}}
+                {{initializer}}
+                public void Add(int value) { }
+                public IEnumerator<int> GetEnumerator() => Enumerable.Empty<int>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class Holder
+            {
+                internal static HeroReadModel Model = null!;
+                internal static int Mutate() => ++Model.SortKey;
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
@@ -5706,6 +5777,13 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.ToList();", "", "", "", "", false, "_model.SortKey++;", 0)]
     [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = new List<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = new List<int>(input);", "PANEF143")]
+    [InlineData("_ = new List<int>(input);", "", "", "_model.SortKey++; ")]
+    [InlineData("_ = new List<int>(input);", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = new List<int>(input);", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("try { _ = new List<int>(input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1)
     {
@@ -5740,6 +5818,46 @@ public sealed class ReadQueriesTests
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
+    }
+
+    [Theory(DisplayName = "Lazy values execute only the factory attached to the accessed instance")]
+    [InlineData("_ = lazy.Value;", "PANEF143")]
+    [InlineData("var alias = lazy; _ = alias.Value;", "PANEF143")]
+    [InlineData("_ = (choice ? new Lazy<int>(() => 1) : lazy).Value;", "PANEF143")]
+    [InlineData("_ = lazy.IsValueCreated;", "")]
+    [InlineData("_ = new Lazy<int>(() => 1).Value;", "")]
+    [InlineData("_ = lazy.Value; query = " + Sorted + "; _ = lazy.Value;", "")]
+    [InlineData("_ = new Lazy<int>(Factory).Value;", "PANEF143")]
+    [InlineData("try { _ = new Lazy<int>(() => { Factory(); throw new InvalidOperationException(); }).Value; } catch (InvalidOperationException) { }", "PANEF143")]
+    [InlineData("_ = new Lazy<int>(() => Factory()).Value;", "PANEF143")]
+    public async Task LazyFactoryEffects(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                int Factory() { query = {{Project}}; return 0; }
+                var lazy = new Lazy<int>(() => { query = {{Project}}; return 0; });
+                {{operation}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "A returned lazy value carries the actual factory query evidence")]
+    [InlineData(Sorted, "")]
+    [InlineData(Project, "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    public async Task ReturnedLazyFactoryQuery(string query, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var lazy = new Lazy<IQueryable<HeroReadModel>>(() => {{query}});
+                _ = lazy.Value;
+                return lazy.Value.ToArray();
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Field-like events invoke the handlers registered on their receiver")]

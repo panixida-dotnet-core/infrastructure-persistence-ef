@@ -476,6 +476,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.RecordCopiedElements(comparerCollection, []);
         }
 
+        if (operation is ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } expressionConstructor } construction)
+        {
+            ApplyTypeInitializer(expressionConstructor.ContainingType, state, exceptional);
+            if (evaluator.SourceHelper(expressionConstructor) is { } method)
+            {
+                state.ForgetMemberValues(construction);
+                state.ReplaceWith(AnalyzeSourceHelper(method, construction, state, bindArguments: false, receiver: construction,
+                    exceptional: exceptional, constructedMethod: expressionConstructor));
+            }
+        }
+
         var receiver = operation switch
         {
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
@@ -674,9 +685,24 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 RecordCollectionComparers(creation, collectionSource, state);
                 if (collectionSource is not null)
                 {
-                    ApplyDeferredEffects(collectionSource, state, exceptional);
+                    if (creation.Constructor is { } materializer && evaluator.UsesCollectionConstructorFastPath(creation))
+                    {
+                        ApplyCollectionFastPath(materializer, collectionSource, state, exceptional, readsElements: true, atMostOne: false);
+                    }
+                    else
+                    {
+                        ApplyDeferredEffects(collectionSource, state, exceptional);
+                    }
+
                     ApplyConstructorComparers(creation, collectionSource, state, exceptional);
                     RecordCopiedElements(creation, [collectionSource], state);
+                }
+
+                if (evaluator.LazyFactory(creation) is { } factory)
+                {
+                    state.Assign(new LazyFactory(creation), QueryEvidence.Both, evaluator.CallableOrigins(factory, state));
+                    state.Forget(new LazyValue(creation));
+                    state.Forget(new LazyInitialized(creation));
                 }
 
                 if (evaluator.IsDictionary(creation.Type))
@@ -692,6 +718,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
                 CompleteTasks(task, state, exceptional);
+                break;
+            case IPropertyReferenceOperation { Instance: { } lazy } property when evaluator.IsLazyValue(property.Property):
+                ApplyLazyValue(property, lazy, state, exceptional);
                 break;
             case IPropertyReferenceOperation property when property.Property.ReturnsByRef || ReadsMember(property):
                 ApplyDictionaryIndexerComparers(property, state, exceptional);
@@ -1897,7 +1926,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional,
-        bool formatting = false, bool allowsSpan = true)
+        bool formatting = false, bool allowsSpan = true, IOperation? provider = null)
     {
         var value = operand;
         while (value is IConversionOperation { OperatorMethod: null } conversion)
@@ -1939,7 +1968,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
                 && AnalyzeFunction(body, method, call, state, bindArguments: false, receiver: operand, constructedMethod: implementation,
-                    exceptional: exceptional) is { } result)
+                    exceptional: exceptional, valueArguments: provider is not null && !method.Parameters.IsEmpty ? [provider] : []) is { } result)
             {
                 state.ReplaceWith(result);
                 return;
@@ -2169,7 +2198,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (formatters.IsEmpty)
             {
-                ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+                ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan, provider: provider);
                 return;
             }
 
@@ -2204,7 +2233,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+            ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan, provider: provider);
             return path;
         }
     }
@@ -2793,7 +2822,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
         if (evaluator.UsesCollectionFastPath(call.Method) && call.Source is { } fastPathSource)
         {
-            ApplyCollectionFastPath(call, fastPathSource, state, exceptional);
+            ApplyCollectionFastPath(call.Method, fastPathSource, state, exceptional, QueryValue.ReadsEnumeratedElements(call),
+                QueryValue.AdvancesAtMostOnce(call));
         }
         else
         {
@@ -3823,15 +3853,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
-    private void ApplyCollectionFastPath(QueryValue.InvocationTarget call, IOperation source, QueryState state, QueryState? exceptional)
+    private void ApplyCollectionFastPath(IMethodSymbol operation, IOperation source, QueryState state, QueryState? exceptional,
+        bool readsElements, bool atMostOne)
     {
+        var constructor = operation.MethodKind == MethodKind.Constructor;
+        var element = (constructor ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
+        var copies = constructor || operation.Name is "ToArray" or "ToList";
         var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
 
         QueryState Analyze(IOperation origin)
         {
             var input = state.Copy();
-            var (count, copy) = evaluator.CollectionFastPath(origin, call.Method, input);
+            var (count, copy) = evaluator.CollectionFastPath(origin, element, copies, input);
             if (count is not null)
             {
                 if (Run(count, origin, input, returnsResult: copy is not null, out var sizes) is { } measured)
@@ -3840,10 +3874,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                         ? Run(copy, origin, measured, returnsResult: false, out _) ?? measured : measured;
                 }
             }
-            else if (call.Method.Name != "TryGetNonEnumeratedCount")
+            else if (operation.Name != "TryGetNonEnumeratedCount")
             {
-                ApplyDeferredEffects([origin], input, exceptional, call.Method.Parameters[0].Type, QueryValue.ReadsEnumeratedElements(call),
-                    QueryValue.AdvancesAtMostOnce(call));
+                ApplyDeferredEffects([origin], input, exceptional, operation.Parameters[0].Type, readsElements, atMostOne);
             }
 
             return input;
@@ -3870,6 +3903,61 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             return result;
         }
+    }
+
+    private void ApplyLazyValue(IPropertyReferenceOperation property, IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        state.ForgetSourceResult(property);
+        var origins = evaluator.InputOrigins(receiver, state);
+        if (!origins.Any(origin => state.HasValue(new LazyFactory(origin))))
+        {
+            return;
+        }
+
+        state.ReplaceWith(Merge(origins.Select(Analyze)));
+        state.StoreSourceResult(property, state.Get(property), state.GetOrigins(property));
+
+        QueryState Analyze(IOperation origin)
+        {
+            var input = state.Copy();
+            input.Forget(property);
+            var factory = new LazyFactory(origin);
+            var value = new LazyValue(origin);
+            var initialized = new LazyInitialized(origin);
+            if (input.Get(initialized) == QueryEvidence.Both)
+            {
+                input.Assign(property, input.Get(value), input.GetOrigins(value));
+            }
+            else if (input.GetOrigins(factory) is { IsEmpty: false } targets)
+            {
+                var callback = new Callback([], enumeratesResult: false, returnsResult: true);
+                var evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
+                    callback: callback, exceptional: exceptional)).OfType<QueryState>());
+                if (evaluated is not null)
+                {
+                    evaluated.Assign(value, evaluated.Get(property), evaluated.GetOrigins(property));
+                    evaluated.Assign(initialized, QueryEvidence.Both, []);
+                    return evaluated;
+                }
+            }
+
+            return input;
+        }
+    }
+
+    private readonly struct LazyFactory(IOperation instance)
+    {
+        internal IOperation Instance { get; } = instance;
+    }
+
+    private readonly struct LazyValue(IOperation instance)
+    {
+        internal IOperation Instance { get; } = instance;
+    }
+
+    private readonly struct LazyInitialized(IOperation instance)
+    {
+        internal IOperation Instance { get; } = instance;
     }
 
     private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional, bool readsElements = true, bool atMostOne = false) =>

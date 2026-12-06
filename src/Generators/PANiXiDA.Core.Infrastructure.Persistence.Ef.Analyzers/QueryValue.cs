@@ -619,6 +619,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
     }
 
+    internal bool UsesCollectionConstructorFastPath(IObjectCreationOperation creation) => IsList(creation.Type);
+
+    internal IArgumentOperation? LazyFactory(IObjectCreationOperation creation) => IsLazyType(creation.Type)
+        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "valueFactory") : null;
+
+    internal bool IsLazyValue(IPropertySymbol property) => property.Name == "Value" && IsLazyType(property.ContainingType);
+
+    private bool IsLazyType(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Lazy`1"));
+
     internal IEnumerable<ComparerCallback> CollectionConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var count = KnownElementCount(source);
@@ -1691,7 +1700,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1) || method.Name == "TryGetNonEnumeratedCount")
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal (IMethodSymbol? Count, IMethodSymbol? Copy) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state)
+    internal (IMethodSymbol? Count, IMethodSymbol? Copy) CollectionFastPath(IOperation receiver, ITypeSymbol element, bool copies, QueryState state)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
         if (ExactReceiverType(value, state) is not { } type)
@@ -1699,9 +1708,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return default;
         }
 
-        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(operation.TypeArguments[0]));
+        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(element));
         var count = Getter(generic);
-        if (operation.Name is "ToArray" or "ToList")
+        if (copies)
         {
             var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
             return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);
