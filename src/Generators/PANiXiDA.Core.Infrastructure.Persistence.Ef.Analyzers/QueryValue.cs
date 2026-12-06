@@ -731,6 +731,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool UsesCollectionContains(IMethodSymbol method) => method is { Name: "Contains", Parameters.Length: 2, IsStatic: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
+    internal IMethodSymbol? CollectionContainsImplementation(IOperation receiver, IMethodSymbol operation, QueryState state)
+    {
+        var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
+        var contract = GenericCollection(operation.TypeArguments[0]);
+        var contains = contract?.GetMembers("Contains").OfType<IMethodSymbol>().SingleOrDefault();
+        return contains is not null && ExactReceiverType(value, state) is { } type ? VirtualImplementation(type, contains) : null;
+    }
+
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
     private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
@@ -1760,12 +1768,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var listCopy = operation.MethodKind == MethodKind.Constructor || IsListRangeInsertion(operation);
-        var element = ResolveBoundType((listCopy ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0]);
-        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(element);
+        var element = (listCopy ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
+        var generic = GenericCollection(element);
         var count = Getter(generic);
         if (UsesListElementFastPath(operation))
         {
-            var list = module.Type("System.Collections.Generic.IList`1")?.Construct(element);
+            var list = module.Type("System.Collections.Generic.IList`1")?.Construct(ResolveBoundType(element));
             var indexer = list?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(property => property.IsIndexer)?.GetMethod;
             return indexer is not null && VirtualImplementation(type, indexer) is { } implementation ? (count, implementation) : default;
         }
@@ -1781,6 +1789,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         IMethodSymbol? Getter(INamedTypeSymbol? contract) => contract?.GetMembers("Count").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod is { } getter
             ? VirtualImplementation(type, getter) : null;
     }
+
+    private INamedTypeSymbol? GenericCollection(ITypeSymbol element) =>
+        module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(element));
 
     internal IMethodSymbol? EnumeratorAdvance(INamedTypeSymbol type)
     {

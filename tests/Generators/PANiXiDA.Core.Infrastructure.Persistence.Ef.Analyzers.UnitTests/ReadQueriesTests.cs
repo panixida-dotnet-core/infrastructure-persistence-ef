@@ -5891,8 +5891,18 @@ public sealed class ReadQueriesTests
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("try { new List<int>().InsertRange(-1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     [InlineData("try { new List<int>().InsertRange(1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = Enumerable.Contains(input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.Contains(1);", "", "", "_model.SortKey++;", "", false, "", 1, "")]
+    [InlineData("_ = Enumerable.Contains(value: 1, source: input);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("_ = input.Contains(1, comparer: null);", "", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("_ = input.Contains(1, EqualityComparer<int>.Default);", "PANEF143", "", "_model.SortKey++;", "", false, "", 1, "")]
+    [InlineData("_ = Enumerable.Contains(input, 1);", "PANEF143", "", "_model.SortKey++;", "", true, "", 1, "")]
+    [InlineData("_ = Enumerable.Contains(choice ? Array.Empty<int>() : input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
-        string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1)
+        string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {
         var contract = nonGenericOnly ? "IEnumerable<int>" : "ICollection<int>";
         var getter = nonGenericOnly ? "" : $"int ICollection<int>.Count {{ get {{ {count} return {size}; }} }}";
@@ -5916,11 +5926,41 @@ public sealed class ReadQueriesTests
                 public object SyncRoot => this;
                 public void Add(int item) { }
                 public void Clear() { }
-                public bool Contains(int item) => false;
+                public bool Contains(int item) { {{contains}} return false; }
                 public void CopyTo(int[] array, int index) { {{copy}} }
                 public void CopyTo(Array array, int index) { }
                 public bool Remove(int item) => false;
                 public IEnumerator<int> GetEnumerator() { {{enumerate}} yield return 1; }
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "LINQ collection Contains binds the supplied argument to its source implementation")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task LinqCollectionContainsValue(string searched, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                IEnumerable<HeroReadModel> source = new TouchCollection();
+                _ = source.Contains({{searched}});
+                return items;
+            }
+            """, expected, """
+            internal sealed class TouchCollection : ICollection<HeroReadModel>
+            {
+                public int Count => 0;
+                public bool IsReadOnly => true;
+                public void Add(HeroReadModel item) { }
+                public void Clear() { }
+                bool ICollection<HeroReadModel>.Contains(HeroReadModel item) { item.SortKey++; return false; }
+                public void CopyTo(HeroReadModel[] array, int index) { }
+                public bool Remove(HeroReadModel item) => false;
+                public IEnumerator<HeroReadModel> GetEnumerator() => Enumerable.Empty<HeroReadModel>().GetEnumerator();
                 System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }

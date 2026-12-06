@@ -2842,6 +2842,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
+        if (ApplyCollectionContains(call, state, exceptional))
+        {
+            return;
+        }
+
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
         if (evaluator.UsesCollectionFastPath(call.Method) && call.Source is { } fastPathSource)
@@ -2867,11 +2872,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         ApplyStoredComparers(call, state, exceptional);
-
-        if (ApplyCollectionContains(call, state, exceptional))
-        {
-            return;
-        }
 
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
@@ -3209,7 +3209,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return ApplyCallbackTargets(call.Operation, state, targets, count, exceptional);
     }
 
-    private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional, IOperation? selectedSource = null)
     {
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
         var defaultMethods = evaluator.DefaultComparerMethods(call, state).ToArray();
@@ -3219,7 +3219,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
-        if (call.Source is { } source)
+        var comparisonSource = selectedSource ?? call.Source;
+        if (comparisonSource is { } source)
         {
             if (evaluator.KeyedEqualityType(call) is not null)
             {
@@ -3287,7 +3288,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
         var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
-        if (arguments.Length == 2 && call.Source is { } receiver)
+        if (arguments.Length == 2 && comparisonSource is { } receiver)
         {
             targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1], state));
         }
@@ -3594,16 +3595,35 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return false;
         }
 
-        var origins = evaluator.InputOrigins(source, state);
-        var sets = origins.Where(origin => evaluator.IsSet(origin.Type) && (origin is IObjectCreationOperation
-            || origin is ICollectionExpressionOperation expression && evaluator.IsComparerCollectionExpression(expression))).ToImmutableHashSet();
-        if (sets.IsEmpty)
-        {
-            return false;
-        }
+        var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
+        state.ReplaceWith(Merge(paths));
+        return true;
 
-        ApplyStoredComparers(call.Operation, sets, value, state, exceptional, bulk: false);
-        return sets.Count == origins.Count;
+        QueryState Analyze(IOperation receiver)
+        {
+            var input = state.Copy();
+            if (evaluator.IsSet(receiver.Type) && (receiver is IObjectCreationOperation
+                || receiver is ICollectionExpressionOperation expression && evaluator.IsComparerCollectionExpression(expression)))
+            {
+                ApplyStoredComparers(call.Operation, ImmutableHashSet.Create(receiver), value, input, exceptional, bulk: false);
+                return input;
+            }
+
+            var implementation = evaluator.CollectionContainsImplementation(receiver, call.Method, input);
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+            {
+                return AnalyzeFunction(body, method, call.Operation, input, bindArguments: false, receiver: receiver,
+                    valueArguments: [value], constructedMethod: implementation, exceptional: exceptional) ?? input;
+            }
+
+            if (implementation is null)
+            {
+                ApplyDeferredEffects([receiver], input, exceptional, call.Method.Parameters[0].Type);
+            }
+
+            ApplyComparers(call, input, exceptional, receiver);
+            return input;
+        }
     }
 
     private void ApplyStoredComparers(IOperation call, ImmutableHashSet<IOperation> owners, IOperation value, QueryState state,
