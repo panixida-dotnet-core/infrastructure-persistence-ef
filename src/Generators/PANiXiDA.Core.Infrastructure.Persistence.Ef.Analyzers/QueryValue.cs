@@ -1578,8 +1578,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
     internal ITypeSymbol? KeyedEqualityType(InvocationTarget call) =>
-        (IsKeyedMaterialization(call.Method) || IsDeferredGrouping(call.Method)) && call.Method.TypeArguments.Length >= 2
+        (IsKeyedMaterialization(call.Method) || IsDeferredGrouping(call.Method) || IsKeyedSetOperator(call.Method)) && call.Method.TypeArguments.Length >= 2
             ? call.Method.TypeArguments[call.Argument("keySelector") is null ? 0 : 1] : null;
+
+    internal bool IsKeyedSetOperator(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && method.Name is "DistinctBy" or "UnionBy" or "IntersectBy" or "ExceptBy";
+
+    internal IArgumentOperation? KeyedSetSecondaryKeys(InvocationTarget call) => IsKeyedSetOperator(call.Method)
+        && call.Method.Name is "IntersectBy" or "ExceptBy" ? call.SecondInput : null;
 
     internal bool IsDeferredProjection(IMethodSymbol method) => IsLinq(method.ContainingType)
         && (method.Name is "Select" or "SelectMany" || (method.Name is "Zip" or "Join" or "GroupJoin"

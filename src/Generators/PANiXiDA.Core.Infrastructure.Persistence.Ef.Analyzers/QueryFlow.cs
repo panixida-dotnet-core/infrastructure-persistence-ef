@@ -1815,8 +1815,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        if (evaluator.ExactReceiverType(operand, state) is { } type
-            && (formatting ? evaluator.FormattingMethod(type, allowsSpan) : evaluator.ObjectToString(type)) is { } implementation)
+        var type = evaluator.ExactReceiverType(operand, state);
+        if (type is { IsTupleType: true } tuple)
+        {
+            for (var index = 0; index < tuple.TupleElements.Length; index++)
+            {
+                if (TryTupleElement(operand, index, state, out _, out var origins)
+                    || (operand != value && TryTupleElement(value, index, state, out _, out origins)))
+                {
+                    ApplyPrintedValues(call, origins, state, exceptional);
+                }
+            }
+
+            return;
+        }
+
+        if (type is not null && (formatting ? evaluator.FormattingMethod(type, allowsSpan) : evaluator.ObjectToString(type)) is { } implementation)
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
@@ -1876,10 +1890,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     => ReadProperty(getter),
                 _ => []
             };
-            if (Merge(values.Select(Format)) is { } formatted)
-            {
-                state.ReplaceWith(formatted);
-            }
+            ApplyPrintedValues(call, values, state, exceptional);
         }
 
         ImmutableHashSet<IOperation> StoredValues(ISymbol member) =>
@@ -1890,13 +1901,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var implementation = QueryValue.VirtualImplementation(actualType, getter) ?? getter;
             return implementation.AssociatedSymbol is IPropertySymbol property && evaluator.IsAutoProperty(property)
                 ? StoredValues(property) : ApplyPrinter(implementation, captureValue: true);
-        }
-
-        QueryState Format(IOperation value)
-        {
-            var path = state.Copy();
-            ApplyStringConversion(call, value, path, exceptional);
-            return path;
         }
 
         ImmutableHashSet<IOperation> ApplyPrinter(IMethodSymbol implementation, bool captureValue)
@@ -1924,6 +1928,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             return [];
+        }
+    }
+
+    private void ApplyPrintedValues(IOperation call, ImmutableHashSet<IOperation> values, QueryState state, QueryState? exceptional)
+    {
+        if (Merge(values.Select(value =>
+            {
+                var path = state.Copy();
+                ApplyStringConversion(call, value, path, exceptional);
+                return path;
+            })) is { } formatted)
+        {
+            state.ReplaceWith(formatted);
         }
     }
 
@@ -2866,7 +2883,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var projectionSelector = projectsElements && !flattensElements ? call.Argument("resultSelector") : null;
         var createsKeyedCollection = evaluator.IsKeyedMaterialization(call.Method) || groupsElements;
         var valueSelector = createsKeyedCollection ? call.Argument("elementSelector") : null;
-        var keySelector = createsKeyedCollection ? call.Argument("keySelector") : evaluator.OrderingSelector(call);
+        var keySelector = createsKeyedCollection || evaluator.IsKeyedSetOperator(call.Method)
+            ? call.Argument("keySelector") : evaluator.OrderingSelector(call);
         var keyStorage = new KeyedCollectionKeys(call.Operation);
         if (keySelector is not null)
         {
@@ -2969,6 +2987,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var selected = call.Argument("keySelector") is not null;
                 var origins = selected ? state.GetOrigins(keys) : evaluator.KeyOrigins(sources, state).ToImmutableHashSet();
                 var evidence = selected ? state.Get(keys) : evaluator.KeyEvidence(sources, state);
+                if (evaluator.KeyedSetSecondaryKeys(call) is { } secondary)
+                {
+                    origins = origins.Add(secondary);
+                    evidence &= evaluator.InputEvidence(secondary, state);
+                }
+
                 if (!origins.IsEmpty)
                 {
                     var key = new QueryValue.CallbackArgument(evidence, origins);

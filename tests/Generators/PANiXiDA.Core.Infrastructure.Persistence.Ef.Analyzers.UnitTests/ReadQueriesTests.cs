@@ -1477,6 +1477,66 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Deferred keyed set operators compare the actual selected keys")]
+    [InlineData("_ = items.DistinctBy(item => item).ToArray();", "PANEF143")]
+    [InlineData("_ = items.DistinctBy(item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.DistinctBy(item => (item.Self, 0)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.UnionBy(new[] { new HeroReadModel() }, item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.UnionBy(items, item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.IntersectBy(items, item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.ExceptBy(items, item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.DistinctBy(item => item.Self, ReferenceEqualityComparer.Instance).ToArray();", "")]
+    [InlineData("_ = items.DistinctBy(item => item.Other).ToArray();", "")]
+    [InlineData("_ = items.DistinctBy(item => item.Self);", "")]
+    [InlineData("_ = items.DistinctBy(item => item.SortKey).ToArray();", "")]
+    public async Task KeyedSetComparerEffects(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public HeroReadModel Self => this;
+                public HeroReadModel Other => new();
+                public override int GetHashCode() { SortKey++; return 0; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Formatting value tuples follows the actual component values")]
+    [InlineData("_ = $\"{(items[0], 0)}\";", "SortKey++;", "PANEF143")]
+    [InlineData("_ = $\"{((items[0], 0), 1)}\";", "SortKey++;", "PANEF143")]
+    [InlineData("var value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Concat(\"tuple\", (items[0], 0));", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Format(\"{0}\", (items[0], 0));", "SortKey++;", "PANEF143")]
+    [InlineData("_ = $\"{(new HeroReadModel(), 0)}\";", "SortKey++;", "")]
+    [InlineData("_ = $\"{(items[0], 0)}\";", "_ = SortKey;", "")]
+    [InlineData("try { _ = $\"{(items[0], 0)}\"; } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task ValueTupleFormattingEffects(string operation, string formatter, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{formatter}} return "hero"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Ordering comparers receive the keys returned by their bound selectors")]
     [InlineData("_ = items.OrderBy(item => item.Self).ToArray();", "PANEF143")]
     [InlineData("_ = items.OrderByDescending(item => item.Self).ToArray();", "PANEF143")]
