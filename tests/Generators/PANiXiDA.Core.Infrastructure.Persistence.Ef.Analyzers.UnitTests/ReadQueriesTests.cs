@@ -3303,6 +3303,46 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Decimal arithmetic can overflow independently of the checked context")]
+    [InlineData("_ = unchecked(value + 1m);", "", "PANEF143")]
+    [InlineData("_ = unchecked(value - 1m);", "", "PANEF143")]
+    [InlineData("_ = unchecked(value * 2m);", "", "PANEF143")]
+    [InlineData("_ = unchecked(optional + 1m);", "", "PANEF143")]
+    [InlineData("unchecked { value += 1m; }", "", "PANEF143")]
+    [InlineData("unchecked { value -= 1m; }", "", "PANEF143")]
+    [InlineData("unchecked { value *= 2m; }", "", "PANEF143")]
+    [InlineData("unchecked { value++; }", "", "PANEF143")]
+    [InlineData("unchecked { --optional; }", "", "PANEF143")]
+    [InlineData("_ = checked(value + 1m);", "", "PANEF143")]
+    [InlineData("_ = unchecked(-value);", "", "")]
+    [InlineData("_ = checked(-value);", "", "")]
+    [InlineData("_ = unchecked(value + 0m);", "", "")]
+    [InlineData("_ = unchecked(0m - value);", "", "")]
+    [InlineData("_ = unchecked(value * -1m);", "", "")]
+    [InlineData("value *= 0.5m;", "", "")]
+    [InlineData("_ = unchecked(1m + 2m);", "", "")]
+    [InlineData("_ = unchecked(value == 1m);", "", "")]
+    [InlineData("_ = unchecked(value + 1m);", "query = sorted;", "")]
+    public async Task DecimalArithmeticExceptionalPaths(string statement, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(decimal value, decimal? optional)
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change()
+                {
+                    query = candidate;
+                    {{statement}}
+                    query = sorted;
+                }
+                try { Change(); } catch (OverflowException) { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Decimal conversions can overflow independently of the checked context")]
     [InlineData("_ = unchecked((int)value);", "PANEF143")]
     [InlineData("_ = (long)value;", "PANEF143")]

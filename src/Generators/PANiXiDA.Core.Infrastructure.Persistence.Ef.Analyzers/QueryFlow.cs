@@ -307,6 +307,19 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return true;
         }
 
+        if (type?.SpecialType == SpecialType.System_Decimal && operation is not IConversionOperation)
+        {
+            return operation switch
+            {
+                IBinaryOperation { OperatorMethod: null, ConstantValue.HasValue: false } binary =>
+                    CanOverflowDecimalArithmetic(binary.OperatorKind, binary.LeftOperand, binary.RightOperand),
+                ICompoundAssignmentOperation { OperatorMethod: null } compound =>
+                    CanOverflowDecimalArithmetic(compound.OperatorKind, compound.Target, compound.Value),
+                IIncrementOrDecrementOperation { OperatorMethod: null } => true,
+                _ => false
+            };
+        }
+
         if (!HasThrowingArithmetic(type))
         {
             return false;
@@ -318,6 +331,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || operation is IUnaryOperation { IsChecked: true, OperatorKind: UnaryOperatorKind.Minus }
                 or ICompoundAssignmentOperation { IsChecked: true } or IIncrementOrDecrementOperation { IsChecked: true }
                 or IBinaryOperation { IsChecked: true, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply };
+    }
+
+    private static bool CanOverflowDecimalArithmetic(BinaryOperatorKind kind, IOperation left, IOperation right)
+    {
+        if (left.ConstantValue is { HasValue: true, Value: null } || right.ConstantValue is { HasValue: true, Value: null })
+        {
+            return false;
+        }
+
+        var first = left.ConstantValue.Value as decimal?;
+        var second = right.ConstantValue.Value as decimal?;
+        return kind switch
+        {
+            BinaryOperatorKind.Add or BinaryOperatorKind.Subtract => first != 0m && second != 0m,
+            BinaryOperatorKind.Multiply => first is not (>= -1m and <= 1m) && second is not (>= -1m and <= 1m),
+            _ => false
+        };
     }
 
     private static bool CanOverflowDecimalConversion(ITypeSymbol? source, ITypeSymbol? target) =>
