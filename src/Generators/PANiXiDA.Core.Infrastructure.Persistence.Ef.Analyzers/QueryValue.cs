@@ -303,8 +303,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? implementation : ObjectToString(type);
     }
 
-    internal ImmutableArray<(int Index, bool AllowsSpan)> FormatItems(InvocationTarget call, QueryState state)
+    internal ImmutableArray<(int Index, bool AllowsSpan)> FormatItems(InvocationTarget call, QueryState state, out bool nullFormat)
     {
+        nullFormat = false;
         if (call.Argument("format") is not { } format)
         {
             return default;
@@ -316,6 +317,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (format.Value.ConstantValue is { HasValue: true, Value: null }
             || (!origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null })))
         {
+            nullFormat = true;
             return [];
         }
 
@@ -362,13 +364,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return items.ToImmutable();
     }
 
-    internal bool MayUseCustomFormatter(InvocationTarget call, QueryState state)
-    {
-        if (call.Argument("provider") is not { } provider)
-        {
-            return false;
-        }
+    internal IMethodSymbol? FormatProviderMethod(INamedTypeSymbol receiver) => FormattingCallback(receiver, "System.IFormatProvider", "GetFormat");
 
+    internal IMethodSymbol? CustomFormatterMethod(INamedTypeSymbol receiver) => FormattingCallback(receiver, "System.ICustomFormatter", "Format");
+
+    private IMethodSymbol? FormattingCallback(INamedTypeSymbol receiver, string contract, string member) =>
+        module.Type(contract)?.GetMembers(member).OfType<IMethodSymbol>().SingleOrDefault() is { } target
+            ? VirtualImplementation(receiver, target) : null;
+
+    internal bool MayUseCustomFormatter(IOperation provider, QueryState state)
+    {
         var culture = module.Type("System.Globalization.CultureInfo");
         var origins = InputOrigins(provider, state);
         return origins.IsEmpty || origins.Any(origin => origin.ConstantValue is not { HasValue: true, Value: null }

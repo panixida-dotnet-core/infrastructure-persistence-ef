@@ -1518,13 +1518,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyCompositeFormatting(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        var items = evaluator.FormatItems(call, state);
+        var items = evaluator.FormatItems(call, state, out var nullFormat);
+        if (nullFormat)
+        {
+            return;
+        }
+
+        var provider = call.Argument("provider");
+        var formatters = provider is not null && evaluator.MayUseCustomFormatter(provider, state)
+            ? ResolveFormatters(call.Operation, provider, state, exceptional) : [];
         if (!items.IsDefault && items.IsEmpty)
         {
             return;
         }
 
-        var custom = evaluator.MayUseCustomFormatter(call, state);
         if (call.Argument("args") is not { } packed)
         {
             var arguments = new[] { call.Argument("arg0"), call.Argument("arg1"), call.Argument("arg2") }.OfType<IOperation>().ToImmutableArray();
@@ -1560,15 +1567,71 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         void Format(IOperation argument, QueryState path, bool allowsSpan)
         {
-            if (custom)
+            if (formatters is null)
             {
                 InvalidateDynamicInput(argument, path);
+                return;
             }
-            else
+
+            if (formatters.IsEmpty)
             {
                 ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+                return;
             }
+
+            path.ReplaceWith(Merge(formatters.Select(formatter => FormatWithProvider(formatter, argument, path, allowsSpan))));
         }
+
+        QueryState FormatWithProvider(IOperation formatter, IOperation argument, QueryState input, bool allowsSpan)
+        {
+            var path = input.Copy();
+            if (formatter.ConstantValue is not { HasValue: true, Value: null })
+            {
+                if (evaluator.ExactReceiverType(formatter, path) is not { } type
+                    || evaluator.CustomFormatterMethod(type) is not { } implementation
+                    || evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+                {
+                    InvalidateDynamicInput(formatter, path);
+                    InvalidateDynamicInput(argument, path);
+                    return path;
+                }
+
+                var callback = new Callback([], enumeratesResult: false, returnsResult: true);
+                if (AnalyzeFunction(body, method, call.Operation, path, bindArguments: false, callback: callback, receiver: formatter,
+                    valueArguments: [null, argument, provider], constructedMethod: implementation, exceptional: exceptional) is { } formatted)
+                {
+                    var outputs = formatted.GetOrigins(call.Operation);
+                    formatted.Forget(call.Operation);
+                    path = formatted;
+                    if (!outputs.IsEmpty && outputs.All(output => output.ConstantValue is { HasValue: true, Value: string }))
+                    {
+                        return path;
+                    }
+                }
+            }
+
+            ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+            return path;
+        }
+    }
+
+    private ImmutableHashSet<IOperation>? ResolveFormatters(IInvocationOperation call, IArgumentOperation provider, QueryState state,
+        QueryState? exceptional)
+    {
+        var callback = new Callback([], enumeratesResult: false, returnsResult: true);
+        if (evaluator.ExactReceiverType(provider.Value, state) is { } type && evaluator.FormatProviderMethod(type) is { } implementation
+            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback, receiver: provider,
+                constructedMethod: implementation, exceptional: exceptional) is { } formatted)
+        {
+            var formatters = formatted.GetOrigins(call);
+            formatted.Forget(call);
+            state.ReplaceWith(formatted);
+            return formatters.IsEmpty ? null : formatters;
+        }
+
+        InvalidateDynamicInput(provider, state);
+        return null;
     }
 
     private void ApplyStringJoining(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)

@@ -1290,6 +1290,39 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Composite formatting observes callbacks on the actual provider and formatter")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "SortKey = int.MaxValue; return null;", "", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"literal\", 0);", "SortKey++; return null;", "", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"literal\", 0);", "return this;", "SortKey++;", "")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "_ = SortKey;", "")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return null;", "SortKey++;", "")]
+    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "if (arg is HeroReadModel model) model.SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "_ = arg;", "")]
+    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return null;", "", "")]
+    [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", 0);", "SortKey++; return null;", "", "PANEF143")]
+    [InlineData("try { _ = string.Format(items[0], (string)null!, 0); } catch { }", "SortKey++; return null;", "", "")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch { }",
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); } return null;", "", "PANEF143")]
+    public async Task CompositeFormattingProvider(string operation, string getFormat, string format, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IFormatProvider, ICustomFormatter
+            {
+                public int SortKey { get; set; }
+                object? IFormatProvider.GetFormat(Type? formatType) { {{getFormat}} }
+                string ICustomFormatter.Format(string? format, object? arg, IFormatProvider? provider) { {{format}} return "hero"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "String joining and concatenation observe source conversions of their actual values")]
     [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = string.Join<HeroReadModel>(',', items);""", "SortKey++;", "PANEF143")]
