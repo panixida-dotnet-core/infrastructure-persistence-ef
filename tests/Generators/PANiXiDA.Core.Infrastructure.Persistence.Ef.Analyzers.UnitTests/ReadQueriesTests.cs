@@ -3115,6 +3115,40 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Potentially failing casts preserve exceptional helper state without treating safe casts as throws")]
+    [InlineData("_ = (string)value;", "InvalidCastException", "", "PANEF143")]
+    [InlineData("_ = (IComparable)value;", "InvalidCastException", "", "PANEF143")]
+    [InlineData("_ = (string[])value;", "InvalidCastException", "", "PANEF143")]
+    [InlineData("_ = (int)value;", "InvalidCastException", "", "PANEF143")]
+    [InlineData("_ = (int?)value;", "InvalidCastException", "", "PANEF143")]
+    [InlineData("_ = (int)optional;", "InvalidOperationException", "", "PANEF143")]
+    [InlineData("_ = (int)(object?)null!;", "NullReferenceException", "", "PANEF143")]
+    [InlineData("_ = value as string;", "InvalidCastException", "", "")]
+    [InlineData("_ = value is string;", "InvalidCastException", "", "")]
+    [InlineData("_ = (object)text;", "InvalidCastException", "", "")]
+    [InlineData("_ = (object)optional;", "InvalidCastException", "", "")]
+    [InlineData("_ = (string)(object?)null!;", "InvalidCastException", "", "")]
+    [InlineData("_ = (string)value;", "InvalidCastException", "query = sorted;", "")]
+    public async Task BuiltInCastExceptionalPaths(string statement, string catchType, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(object value, int? optional, string text)
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change()
+                {
+                    query = candidate;
+                    {{statement}}
+                    query = sorted;
+                }
+                try { Change(); } catch ({{catchType}}) { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Caller handlers observe mutations from exceptional delegate paths")]
     [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { }", "PANEF143")]
     [InlineData("Action change = delegate { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch (Exception) when (choice) { }", "PANEF143")]

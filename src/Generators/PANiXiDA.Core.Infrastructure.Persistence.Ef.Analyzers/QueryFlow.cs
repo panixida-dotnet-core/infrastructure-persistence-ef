@@ -241,7 +241,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true }
-                || CanOverflow(operation));
+                || CanOverflow(operation) || CanFailCast(operation));
+
+    private static bool CanFailCast(IOperation operation)
+    {
+        if (operation is not IConversionOperation
+            { IsTryCast: false, Conversion.IsImplicit: false, Operand.Type: { } source, Type: { } target } conversion)
+        {
+            return false;
+        }
+
+        if (conversion.Conversion.IsReference)
+        {
+            return conversion.Operand.ConstantValue is not { HasValue: true, Value: null };
+        }
+
+        return (source.IsReferenceType && (target.IsValueType || target.TypeKind == TypeKind.TypeParameter))
+            || (source.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                && target.IsValueType && target.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T);
+    }
 
     private static bool CanOverflow(IOperation operation)
     {
