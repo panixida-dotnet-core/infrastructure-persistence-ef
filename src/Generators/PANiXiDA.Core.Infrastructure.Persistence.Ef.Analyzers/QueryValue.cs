@@ -1681,6 +1681,27 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
+    internal IMethodSymbol? EnumeratorCurrent(INamedTypeSymbol type, INamedTypeSymbol? contract)
+    {
+        return (contract?.GetMembers("Current").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod) is { } target
+            ? VirtualImplementation(type, target) : null;
+    }
+
+    internal static bool ReadsEnumeratedElements(InvocationTarget call) => call.Method.Name switch
+    {
+        "Count" or "LongCount" or "Any" or "CountAsync" or "LongCountAsync" or "AnyAsync" => call.Argument("predicate") is not null,
+        "MoveNext" or "MoveNextAsync" => false,
+        _ => true
+    };
+
+    internal bool DeferredReadsEnumeratedElements(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && method.Name is "Where" or "TakeWhile" or "SkipWhile" or "Distinct" or "DistinctBy" or "Union" or "UnionBy"
+            or "Intersect" or "IntersectBy" or "Except" or "ExceptBy";
+
+    internal bool IsFieldLikeEvent(IEventSymbol symbol) => symbol.DeclaringSyntaxReferences.Any(reference =>
+        module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree)
+        && reference.GetSyntax() is VariableDeclaratorSyntax { Parent.Parent: EventFieldDeclarationSyntax });
+
     internal int? EagerCallbackCount(InvocationTarget call)
     {
         if (call.Method.Name == "For" && IsSynchronousParallel(call.Method)

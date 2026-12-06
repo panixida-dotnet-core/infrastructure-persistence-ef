@@ -4803,12 +4803,22 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "return new Cursor(_model);", "", true,
         "return false;", "_model.SortKey = int.MaxValue;")]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "", true, "return false;", "_ = _model.SortKey;")]
+    [InlineData("_ = input.ToArray();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.First();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.Count(static value => value > 0);", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.Where(static value => value > 0).Count();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.ToArray();", "return new Cursor(_model);", "", true, "return false;", "", "_model.SortKey++; return 1;")]
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+        "return AdvanceOnce();", "", "_model.SortKey++; throw new InvalidOperationException();")]
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+        "return AdvanceOnce();", "_model.SortKey++;", "throw new InvalidOperationException();")]
     [InlineData("_ = input.Take(1);", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("_ = input.Count();", "_ = _model.SortKey;", "")]
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PANEF143")]
     public async Task SourceEnumerableEffects(string statement, string iteratorBody, string expected, bool factory = false,
-        string advance = "_model.SortKey = int.MaxValue; return false;", string cleanup = "")
+        string advance = "_model.SortKey = int.MaxValue; return false;", string cleanup = "", string current = "return 1;")
     {
         var getEnumerator = factory ? iteratorBody : iteratorBody + " yield return 1;";
         await AnalyzeAsync($$"""
@@ -4830,13 +4840,54 @@ public sealed class ReadQueriesTests
             internal sealed class Cursor(HeroReadModel model) : IEnumerator<int>
             {
                 private readonly HeroReadModel _model = model;
-                public int Current => 1;
+                private bool _advanced;
+                public int Current { get { {{current}} } }
                 object System.Collections.IEnumerator.Current => Current;
                 public bool MoveNext() { {{advance}} }
+                private bool AdvanceOnce() => !_advanced && (_advanced = true);
                 public void Reset() { }
                 void IDisposable.Dispose() { {{cleanup}} }
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Field-like events invoke the handlers registered on their receiver")]
+    [InlineData("signal.Changed += Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += () => query = " + Project + "; signal.Raise();", "PANEF143")]
+    [InlineData("Action handler = Change; signal.Changed += handler; signal.Changed -= handler; signal.Raise();", "")]
+    [InlineData("signal.Changed += Change; var other = new Signal(); other.Changed -= Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; var other = new Signal(); other.Raise();", "")]
+    [InlineData("signal.Changed += Change;", "")]
+    [InlineData("var alias = signal; signal.Changed += Change; alias.Raise();", "PANEF143")]
+    [InlineData("Signal.StaticChanged += Change; Signal.RaiseStatic();", "PANEF143")]
+    [InlineData("if (choice) signal.Changed += Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; signal.Changed += Restore; signal.Raise();", "")]
+    [InlineData("signal.Changed += Restore; signal.Changed += Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Set(Change); signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; signal.Set(null); signal.Raise();", "")]
+    public async Task FieldLikeEventEffects(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var sorted = {{Sorted}};
+                var query = sorted;
+                var signal = new Signal();
+                void Change() => query = {{Project}};
+                void Restore() => query = sorted;
+                {{statement}}
+                return query.ToArray();
+            }
+            """, expected, """
+            internal sealed class Signal
+            {
+                public event Action? Changed;
+                public static event Action? StaticChanged;
+                public void Raise() => Changed?.Invoke();
+                public static void RaiseStatic() => StaticChanged?.Invoke();
+                public void Set(Action? handler) => Changed = handler;
+            }
             """);
     }
 

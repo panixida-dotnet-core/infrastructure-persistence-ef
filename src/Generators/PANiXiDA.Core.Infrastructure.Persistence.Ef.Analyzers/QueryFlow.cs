@@ -29,6 +29,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (region.Kind == ControlFlowRegionKind.Root)
         {
             entry.Forget(yieldSlot);
+            foreach (var local in graph.LocalFunctions)
+            {
+                functions.LocalFunctionOwners[local] = graph;
+            }
         }
 
         var outputs = new Dictionary<int, QueryState>();
@@ -510,6 +514,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IFieldReferenceOperation { Field.Type.IsReferenceType: true } field:
                 ReadMember(field, field.Field, field.Instance, state);
                 break;
+            case IEventReferenceOperation reference when ReadsMember(reference) && FieldLikeEvent(reference, state) is { } fieldLike:
+                ReadMember(reference, fieldLike, reference.Instance, state);
+                break;
             case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
                 break;
@@ -631,7 +638,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IEventAssignmentOperation { EventReference: IEventReferenceOperation eventReference } eventAssignment:
                 var accessor = eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod;
-                ApplyAccessor(eventAssignment, accessor, eventReference.Instance, state, eventAssignment.HandlerValue, exceptional);
+                if (!ApplyAccessor(eventAssignment, accessor, eventReference.Instance, state, eventAssignment.HandlerValue, exceptional)
+                    && FieldLikeEvent(eventReference, state) is { } eventField)
+                {
+                    var slots = MemberSlots(eventField, eventReference.Instance, state);
+                    var previous = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+                    var handler = evaluator.CallableOrigins(eventAssignment.HandlerValue, state);
+                    state.RecordDelegateCombination(eventAssignment, previous, handler, removes: !eventAssignment.Adds);
+                    foreach (var slot in slots)
+                    {
+                        state.Assign(slot, QueryEvidence.None, slots.Length == 1 ? ImmutableHashSet.Create<IOperation>(eventAssignment)
+                            : state.GetOrigins(slot).Add(eventAssignment));
+                    }
+                }
+
                 break;
             case IConversionOperation { OperatorMethod: { } conversionOperator } conversion when !evaluator.IsStorageViewConversion(conversion):
                 ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], exceptional);
@@ -831,6 +851,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IPropertyReferenceOperation property when (property.Property.Type.IsReferenceType || UsesValueMemberStorage(property.Property.Type))
                 && evaluator.IsAutoProperty(property.Property)
                 => (property.Property, property.Instance),
+            IEventReferenceOperation reference when FieldLikeEvent(reference, input) is { } fieldLike
+                => (fieldLike, reference.Instance),
             _ => (null, null)
         };
         if (member is null)
@@ -1542,15 +1564,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private ControlFlowGraph? LocalFunctionGraph(IMethodSymbol method)
     {
-        for (ControlFlowGraph? scope = graph; scope is not null; scope = scope.Parent)
-        {
-            if (scope.LocalFunctions.Contains(method, SymbolEqualityComparer.Default))
-            {
-                return scope.GetLocalFunctionControlFlowGraph(method, cancellationToken);
-            }
-        }
-
-        return null;
+        return functions.LocalFunctionOwners.TryGetValue(method, out var owner)
+            ? owner.GetLocalFunctionControlFlowGraph(method, cancellationToken) : null;
     }
 
     private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
@@ -2135,6 +2150,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || assignment.Target != target || assignment is not (ISimpleAssignmentOperation or IDeconstructionAssignmentOperation);
     }
 
+    private IEventSymbol? FieldLikeEvent(IEventReferenceOperation reference, QueryState state)
+    {
+        var symbol = reference.Event;
+        if (reference.Instance is { } instance && instance.Syntax is not BaseExpressionSyntax
+            && symbol.AddMethod is { IsSealed: false } accessor && (accessor.IsAbstract || accessor.IsVirtual || accessor.IsOverride)
+            && evaluator.ExactReceiverType(instance, state) is { } receiver
+            && QueryValue.VirtualImplementation(receiver, accessor)?.AssociatedSymbol is IEventSymbol implementation)
+        {
+            symbol = implementation;
+        }
+
+        return evaluator.IsFieldLikeEvent(symbol) ? symbol : null;
+    }
+
     private void ApplyDynamicMemberRead(IDynamicMemberReferenceOperation operation, IOperation receiver, QueryState state, QueryState? exceptional)
     {
         switch (evaluator.DynamicInstanceMember(receiver, operation.MemberName, state))
@@ -2471,7 +2500,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
         foreach (var source in evaluator.EnumerationSources(call))
         {
-            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional);
+            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional, QueryValue.ReadsEnumeratedElements(call));
         }
 
         ApplyStoredComparers(call, state, exceptional);
@@ -3300,13 +3329,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
-    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional) =>
+    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional, bool readsElements = true) =>
         ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional,
-            source is IArgumentOperation argument ? argument.Parameter?.Type : source.Type);
+            source is IArgumentOperation argument ? argument.Parameter?.Type : source.Type, readsElements);
 
-    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null, ITypeSymbol? inputType = null)
+    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null, ITypeSymbol? inputType = null,
+        bool readsElements = true)
     {
         var pending = new Queue<IOperation>(origins.Where(IsDeferredOrigin));
+        readsElements |= pending.OfType<IInvocationOperation>().Any(invocation => evaluator.DeferredReadsEnumeratedElements(invocation.TargetMethod));
         var visited = new HashSet<IOperation>();
         while (pending.Count > 0)
         {
@@ -3343,7 +3374,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                             else if (result is IObjectCreationOperation { Type: INamedTypeSymbol enumeratorType } enumerator
                                 && evaluator.EnumeratorAdvance(enumeratorType) is { } advance)
                             {
-                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, state, exceptional);
+                                var current = readsElements ? evaluator.EnumeratorCurrent(enumeratorType, implementation.ReturnType as INamedTypeSymbol) : null;
+                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, current, state, exceptional);
                             }
                         }
 
@@ -3414,28 +3446,53 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyEnumerationCursor(IOperation receiver, INamedTypeSymbol type, IMethodSymbol advance, QueryState state,
+    private void ApplyEnumerationCursor(IOperation receiver, INamedTypeSymbol type, IMethodSymbol advance, IMethodSymbol? current, QueryState state,
         QueryState? exceptional)
     {
         QueryState? failed = null;
-        var completed = Run(advance, state, exceptional is null ? null : escaped => failed = escaped);
+        Action<QueryState>? capture = exceptional is null ? null : CaptureFailure;
+        var completed = Run(advance, state, capture, returnsResult: current is not null, out var outcomes);
+        if (completed is not null && current is not null && (outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: false })))
+        {
+            var read = Run(current, completed, capture, returnsResult: false, out _);
+            completed = outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: true })
+                ? Merge(new[] { completed, read }.OfType<QueryState>()) : read;
+        }
+
         var dispose = evaluator.EnumeratorDisposal(type, advance);
-        if (completed is not null && Run(dispose, completed, ReportFailure) is { } cleaned)
+        if (completed is not null && Run(dispose, completed, ReportFailure, returnsResult: false, out _) is { } cleaned)
         {
             state.ReplaceWith(cleaned);
         }
 
-        if (failed is not null && Run(dispose, failed, ReportFailure) is { } unwound)
+        if (failed is not null && Run(dispose, failed, ReportFailure, returnsResult: false, out _) is { } unwound)
         {
             ReportFailure(unwound);
         }
 
-        QueryState? Run(IMethodSymbol? implementation, QueryState input, Action<QueryState>? capture) =>
-            evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-                ? AnalyzeFunction(body, method, body.OriginalOperation, input, bindArguments: false, receiver: receiver,
-                    constructedMethod: implementation, onEscape: capture)
-                : input.Copy();
+        QueryState? Run(IMethodSymbol? implementation, QueryState input, Action<QueryState>? escaped, bool returnsResult,
+            out ImmutableHashSet<IOperation> resultOrigins)
+        {
+            resultOrigins = [];
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+            {
+                return input.Copy();
+            }
 
+            var token = body.OriginalOperation;
+            var callback = new Callback([], enumeratesResult: false, returnsResult: returnsResult);
+            var result = AnalyzeFunction(body, method, token, input, bindArguments: false, receiver: receiver,
+                constructedMethod: implementation, callback: callback, onEscape: escaped);
+            if (returnsResult && result is not null)
+            {
+                resultOrigins = result.GetOrigins(token);
+                result.Forget(token);
+            }
+
+            return result;
+        }
+
+        void CaptureFailure(QueryState escaped) => failed = Merge(new[] { failed, escaped }.OfType<QueryState>());
         void ReportFailure(QueryState escaped) => exceptional?.Intersect(escaped);
     }
 
@@ -3570,6 +3627,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
+        internal Dictionary<IMethodSymbol, ControlFlowGraph> LocalFunctionOwners { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];
         internal Dictionary<IInvocationOperation, HashSet<IMethodReferenceOperation>> DeferredMethods { get; } = [];
         internal Dictionary<IMethodReferenceOperation, IOperation?> ReducedReceivers { get; } = [];

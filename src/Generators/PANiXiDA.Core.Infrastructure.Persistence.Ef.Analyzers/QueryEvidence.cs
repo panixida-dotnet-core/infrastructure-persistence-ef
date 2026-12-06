@@ -131,7 +131,7 @@ internal sealed class QueryState
         Assign(ValueTuple.Create(operation), evidence, origins);
 
     internal (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
-        operation is IAwaitOperation or IInvocationOperation or IPropertyReferenceOperation or IDynamicMemberReferenceOperation
+        operation is IAwaitOperation or IInvocationOperation or IPropertyReferenceOperation or IEventReferenceOperation or IDynamicMemberReferenceOperation
             or IFieldReferenceOperation { Field.Type.IsReferenceType: true }
             or IPatternOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
             or IConversionOperation { OperatorMethod: not null }
