@@ -447,6 +447,31 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 hashesOnly: count == 1, comparerContract: argument.Parameter?.Type));
     }
 
+    internal IEnumerable<IMethodSymbol> DefaultConstructorComparerMethods(IObjectCreationOperation creation, IOperation source, QueryState state)
+    {
+        var count = KnownElementCount(source);
+        if (count == 0 || !IsComparerCollection(creation.Type) || creation.Type is not INamedTypeSymbol collection
+            || collection.TypeArguments.FirstOrDefault() is not { } typeArgument || ResolveTypeParameter(typeArgument) is not INamedTypeSymbol element)
+        {
+            return [];
+        }
+
+        var ordered = PersistenceSymbols.IsDefinition(collection, module.Type("System.Collections.Generic.SortedSet`1"))
+            || PersistenceSymbols.IsDefinition(collection, module.Type("System.Collections.Generic.SortedDictionary`2"));
+        var supplied = creation.Arguments.FirstOrDefault(argument => ordered ? IsOrderingComparer(argument.Parameter) : IsEqualityComparer(argument.Parameter));
+        if (!UsesDefaultComparer(supplied, state, equality: !ordered))
+        {
+            return [];
+        }
+
+        if (!ordered)
+        {
+            return DefaultEqualityMethods(element, hashes: true, compares: count != 1);
+        }
+
+        return count != 1 && SourceComparisonMethod(element) is { } comparison ? [comparison] : [];
+    }
+
     internal IEnumerable<IArgumentOperation> CollectionComparerArguments(IObjectCreationOperation creation) => IsComparerCollection(creation.Type)
         ? creation.Arguments.Where(argument => IsOrderingComparer(argument.Parameter) || IsEqualityComparer(argument.Parameter)) : [];
 
@@ -1652,12 +1677,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var comparesOnly = name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
-        if (!comparesOnly && ObjectEqualityMethod(type, "GetHashCode", []) is { } hash)
+        foreach (var method in DefaultEqualityMethods(type, hashes: !comparesOnly,
+            compares: comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method)))
+        {
+            yield return method;
+        }
+    }
+
+    private IEnumerable<IMethodSymbol> DefaultEqualityMethods(INamedTypeSymbol type, bool hashes, bool compares)
+    {
+        if (hashes && ObjectEqualityMethod(type, "GetHashCode", []) is { } hash)
         {
             yield return hash;
         }
 
-        if (comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method))
+        if (compares)
         {
             var contract = module.Type("System.IEquatable`1")?.Construct(type);
             var member = contract?.GetMembers("Equals").OfType<IMethodSymbol>().SingleOrDefault();
@@ -1683,6 +1717,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
+        return SourceComparisonMethod(type);
+    }
+
+    private IMethodSymbol? SourceComparisonMethod(INamedTypeSymbol type)
+    {
         var generic = module.Type("System.IComparable`1")?.Construct(type);
         var nongeneric = module.Type("System.IComparable");
         var contract = generic is not null && type.AllInterfaces.Any(implemented => PersistenceSymbols.Equal(implemented, generic))
@@ -1732,6 +1771,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var supplied = call.Operation.Arguments.FirstOrDefault(argument =>
             equality ? IsEqualityComparer(call.Parameter(argument)) : IsOrderingComparer(call.Parameter(argument)));
+        return UsesDefaultComparer(supplied, state, equality);
+    }
+
+    private bool UsesDefaultComparer(IArgumentOperation? supplied, QueryState state, bool equality)
+    {
         if (supplied is null)
         {
             return true;

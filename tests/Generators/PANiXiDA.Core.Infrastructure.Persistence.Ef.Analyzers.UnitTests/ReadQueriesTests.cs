@@ -1118,6 +1118,66 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Set constructors observe source methods used by default comparers")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items, null);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items, EqualityComparer<HeroReadModel>.Create((left, right) => ReferenceEquals(left, right), _ => 0));", "SortKey++;", "", "")]
+    [InlineData("_ = new HashSet<HeroReadModel>(Array.Empty<HeroReadModel>());", "SortKey++;", "", "")]
+    [InlineData("_ = new HashSet<HeroReadModel>(new[] { items[0] });", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new SortedSet<HeroReadModel>(items);", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new SortedSet<HeroReadModel>(new[] { items[0] });", "", "SortKey++;", "")]
+    [InlineData("_ = new SortedSet<HeroReadModel>(items, Comparer<HeroReadModel>.Create((_, _) => 0));", "", "SortKey++;", "")]
+    public async Task DefaultConstructorComparers(string operation, string hash, string compare, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Tuple-valued members preserve independent copies and shared element references")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Item1.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Property = (items[0], 0) }; box.Property.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; copy.Model = new(); box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; box.Value.Model = new(); copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Model = new(); box.Value.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value = (new HeroReadModel(), 1); box.Value.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; box.Nested.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; static void Update((HeroReadModel Model, int Tag) value) => value.Model.SortKey++; Update(box.Value);", "PANEF143")]
+    public async Task TupleMemberCopies(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Box
+            {
+                public (HeroReadModel Model, int Tag) Value;
+                public (HeroReadModel Model, int Tag) Property { get; set; }
+                public ((HeroReadModel Model, int Tag) Value, int Count) Nested;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]

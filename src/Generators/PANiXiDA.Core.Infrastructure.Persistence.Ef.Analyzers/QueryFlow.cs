@@ -361,7 +361,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 evaluator.CaptureEvaluation(argument, state);
                 if (argument.Parameter is { RefKind: RefKind.None, Type: { } type } && UsesValueMemberStorage(type))
                 {
-                    state.CopyMemberValues(MemberOwners(argument.Value, state), argument);
+                    CopyValueMembers([argument], argument.Value, state, state, type);
                 }
 
                 break;
@@ -379,7 +379,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IFieldReferenceOperation { Instance: { } tuple } field when field.Field.ContainingType.IsTupleType:
                 var index = QueryValue.TupleElementIndex(field.Field);
-                if (index >= 0 && evaluator.TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
+                if (index >= 0 && TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
                 {
                     state.Assign(field, tupleEvidence, tupleOrigins);
                 }
@@ -548,7 +548,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case ITupleOperation literal:
                 for (var componentIndex = 0; componentIndex < literal.Elements.Length; componentIndex++)
                 {
-                    Assign(state, ((IOperation)literal, componentIndex), literal.Elements[componentIndex]);
+                    var component = literal.Elements[componentIndex];
+                    Assign(state, ((IOperation)literal, componentIndex), component);
+                    if (literal.Type is INamedTypeSymbol { IsTupleType: true } tupleType && componentIndex < tupleType.TupleElements.Length)
+                    {
+                        var slot = new ObjectMember(literal, TupleMember(tupleType.TupleElements[componentIndex]));
+                        Assign(state, slot, component);
+                        if (UsesValueMemberStorage(component.Type))
+                        {
+                            CopyValueMembers([slot], component, state, state, component.Type);
+                        }
+                    }
                 }
 
                 break;
@@ -604,6 +614,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private ObjectMember[] MemberSlots(ISymbol member, IOperation? owner, QueryState state)
     {
+        if (member is IFieldSymbol { ContainingType.IsTupleType: true } tupleField)
+        {
+            member = TupleMember(tupleField);
+        }
+
         if (owner is null)
         {
             return member.IsStatic ? [new ObjectMember(null, member)] : [];
@@ -623,7 +638,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private static bool UsesValueMemberStorage(ITypeSymbol? type) =>
-        type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsTupleType: false, SpecialType: SpecialType.None };
+        type is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None };
+
+    private static IFieldSymbol TupleMember(IFieldSymbol field) => (field.CorrespondingTupleField ?? field).OriginalDefinition;
+
+    private bool TryTupleElement(IOperation tuple, int index, QueryState state, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
+    {
+        if (tuple.Type is INamedTypeSymbol { IsTupleType: true } type && index < type.TupleElements.Length)
+        {
+            var member = TupleMember(type.TupleElements[index]);
+            var slots = StorageLocations(tuple, state).Select(location => new ObjectMember(location, member)).ToArray();
+            if (slots.Any(slot => state.HasValue(slot)))
+            {
+                evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
+                origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+                return true;
+            }
+        }
+
+        return evaluator.TryTupleElement(tuple, index, state, out evidence, out origins);
+    }
 
     private void ReadMember(IOperation reference, ISymbol member, IOperation? owner, QueryState state)
     {
@@ -644,8 +678,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var (member, owner) = target switch
         {
-            IFieldReferenceOperation { Field.ContainingType.IsTupleType: false } field
-                when field.Field.Type.IsReferenceType || UsesValueMemberStorage(field.Field.Type) => ((ISymbol?)field.Field, field.Instance),
+            IFieldReferenceOperation field
+                when field.Field.ContainingType.IsTupleType || field.Field.Type.IsReferenceType || UsesValueMemberStorage(field.Field.Type)
+                => ((ISymbol?)field.Field, field.Instance),
             IPropertyReferenceOperation property when (property.Property.Type.IsReferenceType || UsesValueMemberStorage(property.Property.Type))
                 && evaluator.IsAutoProperty(property.Property)
                 => (property.Property, property.Instance),
@@ -659,7 +694,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var slots = MemberSlots(member, owner, input);
         if (UsesValueMemberStorage(target.Type))
         {
-            CopyValueMembers([.. slots.Cast<object>()], value, state, input);
+            CopyValueMembers([.. slots.Cast<object>()], value, state, input, target.Type);
             return;
         }
 
@@ -677,7 +712,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void CopyValueMembers(IReadOnlyCollection<object> locations, IOperation? value, QueryState state, QueryState input)
+    private void CopyValueMembers(IReadOnlyCollection<object> locations, IOperation? value, QueryState state, QueryState input, ITypeSymbol? type)
     {
         if (locations.Count == 0)
         {
@@ -686,9 +721,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var sources = value is null ? [] : MemberOwners(value, input).ToArray();
         var original = locations.Count > 1 && ReferenceEquals(state, input) ? input.Copy() : input;
+        var components = type is INamedTypeSymbol { IsTupleType: true } tuple && value is not null
+            ? tuple.TupleElements.Select((field, index) => TryTupleElement(value, index, input, out var evidence, out var origins)
+                ? (Member: TupleMember(field), Evidence: evidence, Origins: origins)
+                : (Member: TupleMember(field), Evidence: QueryEvidence.None, Origins: ImmutableHashSet<IOperation>.Empty)).ToArray() : [];
         foreach (var location in locations)
         {
             state.CopyMemberValues(sources, location, original, replaces: locations.Count == 1);
+            foreach (var component in components)
+            {
+                var slot = new ObjectMember(location, component.Member);
+                if (locations.Count == 1)
+                {
+                    state.Assign(slot, component.Evidence, component.Origins);
+                }
+                else
+                {
+                    state.Assign(slot, state.Get(slot) & component.Evidence, state.GetOrigins(slot).Union(component.Origins));
+                }
+            }
         }
     }
 
@@ -768,7 +819,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 state.StoreSourceResult(subpattern, outputs[index].Evidence, outputs[index].Origins);
             }
-            else if (pattern.DeconstructSymbol is null && evaluator.TryTupleElement(value, index, state, out var evidence, out var origins))
+            else if (pattern.DeconstructSymbol is null && TryTupleElement(value, index, state, out var evidence, out var origins))
             {
                 state.StoreSourceResult(subpattern, evidence, origins);
             }
@@ -1022,6 +1073,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         return operation switch
         {
+            IConversionOperation { OperatorMethod: null } conversion => StorageLocations(conversion.Operand, state),
             IFieldReferenceOperation field when UsesValueMemberStorage(field.Type) =>
                 [.. MemberSlots(field.Field, field.Instance, state)],
             IPropertyReferenceOperation property when UsesValueMemberStorage(property.Type) && evaluator.IsAutoProperty(property.Property) =>
@@ -1107,7 +1159,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                             CollectAssignments(element, element, nested);
                         }
                         else if (info.Method is null && source is null && value is not null && Storage(element) is not null
-                            && evaluator.TryTupleElement(value, index, state, out var evidence, out var origins))
+                            && TryTupleElement(value, index, state, out var evidence, out var origins))
                         {
                             state.StoreEvaluation(element, evidence, origins);
                             CollectAssignments(element, element, nested);
@@ -1168,7 +1220,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var storage = Storage(target);
         if (storage is not null && UsesValueMemberStorage(target.Type))
         {
-            CopyValueMembers(state.StorageTargets(storage), value, state, input);
+            CopyValueMembers(state.StorageTargets(storage), value, state, input, target.Type);
         }
 
         if (QueryValue.TupleVariable(target) is { } tupleVariable)
@@ -1232,7 +1284,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         for (var index = 0; index < tuple.TupleElements.Length; index++)
         {
             var target = state.TupleStorage(storage, index);
-            if (value is not null && evaluator.TryTupleElement(value, index, input, out var evidence, out var origins))
+            if (value is not null && TryTupleElement(value, index, input, out var evidence, out var origins))
             {
                 state.Assign(target, evidence, origins);
             }
@@ -2135,9 +2187,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
         if (arguments.Length == 2 && call.Source is { } receiver)
         {
-            targets = targets.Concat(defaultMethods.Select(method => (Target: (IOperation?)receiver,
-                Callback: new Callback(method.Parameters.IsEmpty ? [] : [arguments[1]], enumeratesResult: false, returnsResult: false,
-                    comparerMethod: method, boundReceiver: arguments[0]))));
+            targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1]));
         }
 
         return ApplyCallbackTargets(call.Operation, state, targets, count: null);
@@ -2152,7 +2202,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var comparers = evaluator.CollectionConstructorComparers(creation, source, state).ToArray();
-        if (comparers.Length == 0)
+        var defaultMethods = evaluator.DefaultConstructorComparerMethods(creation, source, state).ToArray();
+        if (comparers.Length == 0 && defaultMethods.Length == 0)
         {
             return;
         }
@@ -2161,9 +2212,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ? evaluator.KeyOrigins(evaluator.InputOrigins(source, state), state).ToImmutableHashSet() : ImmutableHashSet.Create(source);
         var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, origins);
         var callback = new Callback([element, element], enumeratesResult: false, returnsResult: false);
-        ApplyCallbackTargets(creation, state,
-            comparers.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method))), count: null);
+        var targets = comparers.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)))
+            .Concat(DefaultComparerTargets(source, defaultMethods, element, element));
+        ApplyCallbackTargets(creation, state, targets, count: null);
     }
+
+    private static IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source, IEnumerable<IMethodSymbol> methods,
+        QueryValue.CallbackArgument receiver, QueryValue.CallbackArgument argument) =>
+        methods.Select(method => (Target: (IOperation?)source, Callback: new Callback(method.Parameters.IsEmpty ? [] : [argument],
+            enumeratesResult: false, returnsResult: false, comparerMethod: method, boundReceiver: receiver)));
 
     private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
