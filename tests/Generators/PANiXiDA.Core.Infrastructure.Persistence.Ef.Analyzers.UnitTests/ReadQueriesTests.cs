@@ -1004,6 +1004,33 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "String concatenation observes the implicit source ToString on its operands")]
+    [InlineData("""_ = "model: " + items[0];""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = items[0] + " model";""", "SortKey++;", "PANEF143")]
+    [InlineData("""object value = items[0]; _ = "model: " + value;""", "SortKey++;", "PANEF143")]
+    [InlineData("""object value = items[0]; _ = value + (value = new object()).ToString();""", "SortKey++;", "PANEF143")]
+    [InlineData("""var text = "model: "; text += items[0];""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = "model: " + items[0];""", "_ = SortKey;", "")]
+    [InlineData("""_ = "model: " + new HeroReadModel();""", "SortKey++;", "")]
+    [InlineData("""_ = "model: " + items[0].SortKey;""", "SortKey++;", "")]
+    public async Task StringConcatenationEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{effect}} return "hero"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]

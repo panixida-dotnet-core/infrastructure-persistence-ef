@@ -213,6 +213,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
                 or IBinaryOperation { OperatorMethod: not null }
+                or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
+                or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true });
 
     private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(BasicBlock block, ControlFlowRegion limit,
@@ -325,6 +327,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IEventReferenceOperation eventReference => eventReference.Instance,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IBinaryOperation { OperatorMethod: not null } binary => binary.LeftOperand,
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation => concatenation.LeftOperand,
             ICompoundAssignmentOperation { OperatorMethod: not null } compound => compound.Target,
             IImplicitIndexerReferenceOperation indexer => indexer.Instance,
             IArrayElementReferenceOperation element => element.ArrayReference,
@@ -511,9 +514,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IBinaryOperation { OperatorMethod: { } binaryOperator } binary:
                 ApplyOperator(binary, binaryOperator, state, [binary.LeftOperand, binary.RightOperand]);
                 break;
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation:
+                ApplyStringConversion(concatenation, concatenation.LeftOperand, state, exceptional);
+                ApplyStringConversion(concatenation, concatenation.RightOperand, state, exceptional);
+                break;
             case ICompoundAssignmentOperation { OperatorMethod: { } compoundOperator } compound:
                 ApplyOperator(compound, compoundOperator, state, [compound.Target, compound.Value]);
                 AssignTarget(compound.Target, compound, state, state);
+                break;
+            case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } append:
+                ApplyStringConversion(append, append.Value, state, exceptional);
+                AssignTarget(append.Target, append, state, state);
                 break;
             case IIncrementOrDecrementOperation { OperatorMethod: { } incrementOperator } increment:
                 ApplyOperator(increment, incrementOperator, state, [increment.Target]);
@@ -1364,6 +1375,37 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         InvalidateExposedValue(receiver, state);
         return false;
+    }
+
+    private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional)
+    {
+        var value = operand;
+        while (value is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        if (value.Type?.SpecialType == SpecialType.System_String || value.ConstantValue is { HasValue: true, Value: null })
+        {
+            return;
+        }
+
+        if (evaluator.ExactReceiverType(operand, state) is { } type && evaluator.ObjectToString(type) is { } implementation)
+        {
+            if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
+            {
+                return;
+            }
+
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+                && AnalyzeFunction(body, method, call, state, receiver: operand, constructedMethod: implementation, exceptional: exceptional) is { } result)
+            {
+                state.ReplaceWith(result);
+                return;
+            }
+        }
+
+        InvalidateExposedValue(operand, state, value.Type);
     }
 
     private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)

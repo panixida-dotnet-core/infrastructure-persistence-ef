@@ -218,12 +218,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal INamedTypeSymbol? ExactReceiverType(IOperation receiver, QueryState state)
     {
-        while (receiver is IConversionOperation { OperatorMethod: null } conversion)
+        var operand = receiver;
+        while (operand is IConversionOperation { OperatorMethod: null } conversion)
         {
-            receiver = conversion.Operand;
+            operand = conversion.Operand;
         }
 
-        if (receiver.Type is INamedTypeSymbol { IsSealed: true } type)
+        if (operand.Type is INamedTypeSymbol { IsSealed: true } type)
         {
             return type;
         }
@@ -259,6 +260,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         IMethodSymbol? Construct(IMethodSymbol? implementation) => implementation is { IsGenericMethod: true }
             ? implementation.ConstructedFrom.Construct(target.TypeArguments.ToArray()) : implementation;
+    }
+
+    internal IMethodSymbol? ObjectToString(INamedTypeSymbol type)
+    {
+        var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("ToString")
+            .OfType<IMethodSymbol>().SingleOrDefault(method => method.Parameters.IsEmpty);
+        return target is null ? null : VirtualImplementation(type, target);
     }
 
     internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
