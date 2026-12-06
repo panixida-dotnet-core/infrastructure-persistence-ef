@@ -1999,6 +1999,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
+    internal bool HashesArguments(IMethodSymbol method) => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.HashCode"))
+        && method is { Name: "Combine", IsStatic: true } or { Name: "Add", IsStatic: false, Arity: 1 };
+
+    internal IEnumerable<DefaultComparerCallback> ArgumentHashMethods(IArgumentOperation argument, QueryState state)
+    {
+        var type = ExactReceiverType(argument.Value, state)
+            ?? (argument.Value.Type is { } declared ? ResolveTypeParameter(declared) as INamedTypeSymbol : null);
+        return type is null ? [] : DefaultComponentComparers(type, hashes: true, compares: false, ordered: false);
+    }
+
     private IEnumerable<DefaultComparerCallback> DefaultComponentComparers(INamedTypeSymbol type, bool hashes, bool compares, bool ordered,
         ImmutableArray<(int Index, ISymbol? Member)> components = default, ImmutableHashSet<INamedTypeSymbol>? records = null, bool isBaseCall = false)
     {
@@ -2156,7 +2166,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return UsesDefaultComparer(supplied, state, equality);
     }
 
-    private bool UsesDefaultComparer(IArgumentOperation? supplied, QueryState state, bool equality)
+    internal bool UsesDefaultComparer(IArgumentOperation? supplied, QueryState state, bool equality)
     {
         if (supplied is null)
         {

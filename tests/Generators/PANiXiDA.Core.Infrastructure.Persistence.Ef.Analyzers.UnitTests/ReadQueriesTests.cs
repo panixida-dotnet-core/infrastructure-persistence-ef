@@ -1705,6 +1705,40 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Framework hash combination visits the actual argument values")]
+    [InlineData("_ = HashCode.Combine(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = HashCode.Combine(0, items[0], 1);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = HashCode.Combine(value2: items[0], value1: 0);", "SortKey++;", "PANEF143")]
+    [InlineData("Func<HeroReadModel, int> hash = HashCode.Combine; _ = hash(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = HashCode.Combine<object>(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = HashCode.Combine((items[0], 0));", "SortKey++;", "PANEF143")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0], null);", "SortKey++;", "PANEF143")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0], EqualityComparer<HeroReadModel>.Create(ReferenceEquals, value => ++value.SortKey));", "", "PANEF143")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0], ReferenceEqualityComparer.Instance);", "SortKey++;", "")]
+    [InlineData("_ = HashCode.Combine<HeroReadModel?>(null);", "SortKey++;", "")]
+    [InlineData("_ = HashCode.Combine(new HeroReadModel());", "SortKey++;", "")]
+    [InlineData("_ = HashCode.Combine(items[0]);", "_ = SortKey;", "")]
+    [InlineData("try { _ = HashCode.Combine(items[0]); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task FrameworkHashCombinationEffects(string operation, string hash, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Direct default comparer calls dispatch to the actual evaluated operands")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PANEF143")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PANEF143")]

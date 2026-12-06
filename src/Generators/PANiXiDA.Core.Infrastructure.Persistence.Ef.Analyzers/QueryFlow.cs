@@ -2593,6 +2593,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         ApplyTextFormatting(call, state, exceptional);
         ApplyDirectDefaultComparer(call, state, exceptional);
+        ApplyFrameworkHashing(call, state, exceptional);
         if (call.Method is { Name: "Equals", IsStatic: true, ContainingType.SpecialType: SpecialType.System_Object }
             && call.Argument(0) is { } left && call.Argument(1) is { } right)
         {
@@ -2734,21 +2735,52 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var methods = evaluator.DirectDefaultComparerMethods(call, first, state).ToArray();
         var second = call.Argument(1);
-        if (methods.Length == 0 || IsNull(first) || (second is not null && IsNull(second)))
+        if (methods.Length == 0 || HasNullValue(first, state) || (second is not null && HasNullValue(second, state)))
         {
             return;
         }
 
         var targets = methods.Select(method => (Target: (IOperation?)first,
-            Callback: DefaultComparerTarget(method, Operand(first, method), second is null ? default : Operand(second, method), state)));
+            Callback: DefaultComparerTarget(method, ComparerOperand(first, method, state), second is null ? default : ComparerOperand(second, method, state), state)));
         ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
-
-        QueryValue.CallbackArgument Operand(IArgumentOperation argument, QueryValue.DefaultComparerCallback method) =>
-            new(evaluator.InputEvidence(argument, state), method.Components.IsDefaultOrEmpty ? evaluator.InputOrigins(argument, state) : ImmutableHashSet.Create<IOperation>(argument));
-
-        bool IsNull(IArgumentOperation argument) => evaluator.InputOrigins(argument, state) is { IsEmpty: false } origins
-            && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
     }
+
+    private void ApplyFrameworkHashing(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (call.Method.Name is not ("Combine" or "Add") || !evaluator.HashesArguments(call.Method))
+        {
+            return;
+        }
+
+        var comparer = call.Method.Name == "Add" ? call.Argument(1) : null;
+        var hashesWithDefault = evaluator.UsesDefaultComparer(comparer, state, equality: true);
+        foreach (var parameter in call.Method.Parameters)
+        {
+            if (call.Argument(parameter.Ordinal) is not { } argument || argument == comparer || HasNullValue(argument, state))
+            {
+                continue;
+            }
+
+            var targets = hashesWithDefault ? evaluator.ArgumentHashMethods(argument, state).Select(method => (Target: (IOperation?)argument,
+                Callback: DefaultComparerTarget(method, ComparerOperand(argument, method, state), default, state))) : [];
+            if (comparer is not null)
+            {
+                var value = new QueryValue.CallbackArgument(evaluator.InputEvidence(argument, state), evaluator.InputOrigins(argument, state));
+                var callback = new Callback([value], enumeratesResult: false, returnsResult: false);
+                targets = targets.Concat(evaluator.ComparerCallbacks(evaluator.InputOrigins(comparer, state), state, equality: true,
+                    hashesOnly: true, comparerContract: call.Parameter(comparer)?.Type)
+                    .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method))));
+            }
+
+            ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        }
+    }
+
+    private QueryValue.CallbackArgument ComparerOperand(IArgumentOperation argument, QueryValue.DefaultComparerCallback method, QueryState state) =>
+        new(evaluator.InputEvidence(argument, state), method.Components.IsDefaultOrEmpty ? evaluator.InputOrigins(argument, state) : ImmutableHashSet.Create<IOperation>(argument));
+
+    private bool HasNullValue(IArgumentOperation argument, QueryState state) => evaluator.InputOrigins(argument, state) is { IsEmpty: false } origins
+        && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
 
     private void ApplyObjectEquality(IInvocationOperation call, IArgumentOperation left, IArgumentOperation right, QueryState state,
         QueryState? exceptional)
