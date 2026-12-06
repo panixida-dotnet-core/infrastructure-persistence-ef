@@ -486,7 +486,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var target = new QueryValue.InvocationTarget(invocation);
                 ApplyCollectionMutation(target, state);
                 ForgetReferenceArguments(invocation.Arguments, state);
-                ApplyInvocationEffects(target, state);
+                ApplyInvocationEffects(target, state, exceptional);
                 BindCollectionReference(target, state);
                 break;
             case IObjectCreationOperation creation:
@@ -504,8 +504,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 RecordCollectionComparers(creation, collectionSource, state);
                 if (collectionSource is not null)
                 {
-                    ApplyDeferredEffects(collectionSource, state);
-                    ApplyConstructorComparers(creation, collectionSource, state);
+                    ApplyDeferredEffects(collectionSource, state, exceptional);
+                    ApplyConstructorComparers(creation, collectionSource, state, exceptional);
                     RecordCopiedElements(creation, [collectionSource], state);
                 }
 
@@ -572,7 +572,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 break;
             case ISpreadOperation spread:
-                ApplyDeferredEffects(spread.Operand, state);
+                ApplyDeferredEffects(spread.Operand, state, exceptional);
                 break;
             case ITupleOperation literal:
                 for (var componentIndex = 0; componentIndex < literal.Elements.Length; componentIndex++)
@@ -1571,7 +1571,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (evaluator.StringSequenceElement(values) is { } element)
         {
-            ApplyDeferredEffects(values, state);
+            ApplyDeferredEffects(values, state, exceptional);
             if (element.SpecialType == SpecialType.System_String || evaluator.KnownElementCount(values) == 0)
             {
                 return;
@@ -1584,7 +1584,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var receiver = new QueryValue.CallbackArgument(evaluator.InputEvidence(values, state) & QueryEvidence.Mapped,
                         ImmutableHashSet.Create<IOperation>(values));
                     var callback = new Callback([], enumeratesResult: false, returnsResult: false, sourceMethod: implementation, boundReceiver: receiver);
-                    ApplyCallbackTargets(invocation, state, [(values, callback)], evaluator.KnownElementCount(values));
+                    ApplyCallbackTargets(invocation, state, [(values, callback)], evaluator.KnownElementCount(values), exceptional);
                 }
                 else if (!implementation.IsImplicitlyDeclared && implementation.ContainingType.SpecialType != SpecialType.System_Object
                     && evaluator.CanRepresentElement(type))
@@ -1890,7 +1890,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 AnalyzeLocalFunction(local.Method, call, state, bindArguments, callback, exceptional),
             IMethodReferenceOperation { Method.IsExtensionMethod: false } source when evaluator.SourceHelper(source.Method) is { } helper =>
                 AnalyzeSourceHelper(helper, call, state, bindArguments, callback, source, exceptional),
-            IMethodReferenceOperation method when call is IInvocationOperation invocation => ApplyMethodGroup(method, invocation, state, bindArguments, callback),
+            IMethodReferenceOperation method when call is IInvocationOperation invocation =>
+                ApplyMethodGroup(method, invocation, state, bindArguments, callback, exceptional),
             _ => null
         };
 
@@ -1966,7 +1967,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 || (first.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
                     && second.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))));
 
-    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments, Callback callback)
+    private QueryState ApplyMethodGroup(IMethodReferenceOperation reference, IInvocationOperation call, QueryState state, bool bindArguments,
+        Callback callback, QueryState? exceptional)
     {
         var effects = bindArguments ? state.Copy() : UnknownCallback(call, state, callback);
         var mutation = CollectionMutation(reference.Method);
@@ -1980,7 +1982,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var invocation = BindMethodGroup(call, reference);
             ApplyArrayMutation(invocation, effects);
             ForgetReferenceArguments(call.Arguments, effects);
-            ApplyInvocationEffects(invocation, effects);
+            ApplyInvocationEffects(invocation, effects, exceptional);
             if (!BindCollectionReference(invocation, effects))
             {
                 evaluator.StoreMethodGroupValue(invocation, effects);
@@ -2017,7 +2019,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return true;
     }
 
-    private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         if (CapturesTupleInputs(call, state))
         {
@@ -2073,12 +2075,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
+        var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
+        var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
         foreach (var source in evaluator.EnumerationSources(call))
         {
-            ApplyDeferredEffects(source, state);
+            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional);
         }
 
-        ApplyStoredComparers(call, state);
+        ApplyStoredComparers(call, state, exceptional);
 
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
@@ -2122,24 +2126,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (call.Method.Name == "Invoke" && evaluator.IsSynchronousParallel(call.Method))
         {
-            ApplyParallelInvoke(call, state);
+            ApplyParallelInvoke(call, state, exceptional);
             return;
         }
 
-        var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         if (!asyncTerminal && (!evaluator.IsEagerCallbackApi(call.Method) || !evaluator.ExecutesCallbacksLocally(call, state)))
         {
             return;
         }
 
         var count = evaluator.EagerCallbackCount(call);
-        if (ApplyCallbackEffects(call, state, count) && asyncTerminal)
+        if (ApplyCallbackEffects(call, state, count, asyncTerminal ? null : exceptional) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
         }
     }
 
-    private void ApplyParallelInvoke(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyParallelInvoke(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         if (call.Argument("actions") is not { } actions)
         {
@@ -2157,7 +2160,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             };
             var callbacks = members.SelectMany(member => evaluator.CallableOrigins(member, input).DefaultIfEmpty()
                 .Select(target => (Target: (IOperation?)target, Callback: default(Callback))));
-            ApplyCallbackTargets(call.Operation, input, callbacks, members.Length == 1 ? 1 : null);
+            ApplyCallbackTargets(call.Operation, input, callbacks, members.Length == 1 ? 1 : null, exceptional);
             return input;
         });
         if (Merge(effects) is { } merged)
@@ -2220,7 +2223,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => false
     };
 
-    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count)
+    private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count, QueryState? exceptional = null)
     {
         var aggregates = evaluator.IsSupportedAggregate(call.Method);
         if (aggregates)
@@ -2263,11 +2266,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var returnsResult = convertsCollection || (projectsElements && projectionSelector is null) || evaluator.HasTaskCallbackResult(call.Method);
-        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates,
+        var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates, exceptional,
             valueSelector ?? projectionSelector, keySelector);
         if (count != 0)
         {
-            invoked |= ApplyComparers(call, state);
+            invoked |= ApplyComparers(call, state, exceptional);
         }
 
         if ((flattensElements || projectsGroups) && resultSelector is not null && count != 0)
@@ -2275,7 +2278,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var selection = (call.Operation, resultSelector);
             state.Assign(selection, state.Get(call.Operation), state.GetOrigins(call.Operation));
             state.Assign(call.Operation, QueryEvidence.Mapped, []);
-            invoked |= ApplyCallbacks(call, state, [resultSelector], count, returnsResult: true, aggregates: false);
+            invoked |= ApplyCallbacks(call, state, [resultSelector], count, returnsResult: true, aggregates: false, exceptional);
             state.Forget(selection);
         }
 
@@ -2305,11 +2308,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         return aggregates && resultSelector is not null
-            ? ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false) : invoked;
+            ? ApplyCallbacks(call, state, [resultSelector], count: 1, returnsResult: true, aggregates: false, exceptional) : invoked;
     }
 
     private bool ApplyCallbacks(QueryValue.InvocationTarget call, QueryState state, IEnumerable<IArgumentOperation> callbacks,
-        int? count, bool returnsResult, bool aggregates, IArgumentOperation? valueSelector = null, IArgumentOperation? keySelector = null)
+        int? count, bool returnsResult, bool aggregates, QueryState? exceptional, IArgumentOperation? valueSelector = null,
+        IArgumentOperation? keySelector = null)
     {
         var targets = callbacks.SelectMany(argument =>
             {
@@ -2318,10 +2322,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     preservesTaskResult: evaluator.IsTaskContinuation(call.Method) || evaluator.IsTaskFactoryStart(call.Method));
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
             });
-        return ApplyCallbackTargets(call.Operation, state, targets, count);
+        return ApplyCallbackTargets(call.Operation, state, targets, count, exceptional);
     }
 
-    private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
+    private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
         var defaultMethods = evaluator.DefaultComparerMethods(call, state).ToArray();
@@ -2368,7 +2372,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1]));
         }
 
-        return ApplyCallbackTargets(call.Operation, state, targets, count: null);
+        return ApplyCallbackTargets(call.Operation, state, targets, count: null, exceptional);
 
         QueryValue.CallbackArgument Element(IOperation sequence) =>
             new(evaluator.InputEvidence(sequence, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(sequence));
@@ -2377,7 +2381,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             new(evaluator.InputEvidence(value, state), evaluator.InputOrigins(value, state));
     }
 
-    private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
+    private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state, QueryState? exceptional)
     {
         var comparers = evaluator.CollectionConstructorComparers(creation, source, state).ToArray();
         var defaultMethods = evaluator.DefaultConstructorComparerMethods(creation, source, state).ToArray();
@@ -2392,7 +2396,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callback = new Callback([element, element], enumeratesResult: false, returnsResult: false);
         var targets = comparers.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)))
             .Concat(DefaultComparerTargets(source, defaultMethods, element, element));
-        ApplyCallbackTargets(creation, state, targets, count: null);
+        ApplyCallbackTargets(creation, state, targets, count: null, exceptional);
     }
 
     private static IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source, IEnumerable<IMethodSymbol> methods,
@@ -2410,7 +2414,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyStoredComparers(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyStoredComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         if (call.Receiver is not { } receiver || !evaluator.IsComparerCollection(call.Method.ContainingType))
         {
@@ -2435,7 +2439,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var item = new QueryValue.CallbackArgument(evaluator.InputEvidence(value, state) & QueryEvidence.Mapped, origins);
         var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
         var targets = owners.SelectMany(Callbacks).Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
-        ApplyCallbackTargets(call.Operation, state, targets, count: null);
+        ApplyCallbackTargets(call.Operation, state, targets, count: null, exceptional);
 
         if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
         {
@@ -2456,7 +2460,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private bool ApplyCallbackTargets(IOperation call, QueryState state,
-        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count)
+        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional)
     {
         var targets = callbacks.ToArray();
         if (targets.Length == 0)
@@ -2491,21 +2495,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         QueryState? Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
         {
             var callback = target.Callback.ForInvocation(initial);
-            return (target.Target is { } operation ? AnalyzeCallbackTarget(operation, call, input, callback) : null)
+            return (target.Target is { } operation ? AnalyzeCallbackTarget(operation, call, input, callback, exceptional) : null)
                 ?? UnknownCallback(call, input, callback);
         }));
     }
 
-    private QueryState? AnalyzeCallbackTarget(IOperation operation, IOperation call, QueryState state, Callback callback)
+    private QueryState? AnalyzeCallbackTarget(IOperation operation, IOperation call, QueryState state, Callback callback, QueryState? exceptional)
     {
         if (callback.SourceMethod is not { } implementation)
         {
-            return AnalyzeDelegateTarget(operation, call, state, bindArguments: false, callback: callback);
+            return AnalyzeDelegateTarget(operation, call, state, bindArguments: false, callback: callback, exceptional: exceptional);
         }
 
         return evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
             ? AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback,
-                receiver: callback.BoundReceiver is null ? operation : null, constructedMethod: implementation)
+                receiver: callback.BoundReceiver is null ? operation : null, constructedMethod: implementation, exceptional: exceptional)
             : null;
     }
 
@@ -2668,7 +2672,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, boundEvaluator, cancellationToken, functions)
                 .AnalyzeRegion(function.Root, entry, observed ?? possibleCompletion, returnsReference: returnsReference,
-                    consumeReturnedSequences: callback.EnumeratesResult, captureExceptions: exceptional is not null && !method.IsAsync && !enumerate);
+                    consumeReturnedSequences: callback.EnumeratesResult, captureExceptions: exceptional is not null && !method.IsAsync);
             if (result.EscapedException is { } escaped)
             {
                 exceptional?.Intersect(escaped);
@@ -2725,10 +2729,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyDeferredEffects(IOperation source, QueryState state) =>
-        ApplyDeferredEffects(evaluator.InputOrigins(source, state), state);
+    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional) =>
+        ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional);
 
-    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state)
+    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null)
     {
         var pending = new Queue<IInvocationOperation>(origins.OfType<IInvocationOperation>());
         var visited = new HashSet<IInvocationOperation>();
@@ -2753,7 +2757,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            ApplyIteratorEvidence(call, state);
+            ApplyIteratorEvidence(call, state, exceptional);
         }
 
         void Visit(QueryValue.InvocationTarget call)
@@ -2784,7 +2788,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (localCallback)
             {
-                ApplyCallbackEffects(call, state, count: null);
+                ApplyCallbackEffects(call, state, count: null, exceptional);
             }
 
             if (tupleSource)
@@ -2803,7 +2807,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state)
+    private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state, QueryState? exceptional)
     {
         if (!functions.Iterators.TryGetValue(call, out var targets))
         {
@@ -2814,7 +2818,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var target in targets)
         {
             var effects = new QueryFlow(graph, target.Evaluator, cancellationToken, functions)
-                .AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true);
+                .AnalyzeFunction(target.Body, target.Method, call, state, enumerate: true, exceptional: exceptional);
             evidence &= effects?.Get(call) ?? QueryEvidence.None;
             state.Intersect(effects ?? new QueryState());
         }

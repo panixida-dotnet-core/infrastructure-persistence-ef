@@ -3128,6 +3128,42 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PANEF143")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PANEF143")]
+    [InlineData("new List<int>().ForEach(_ => Change());", "", "")]
+    [InlineData("Array.ForEach(new[] { 0 }, _ => Change());", "", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Any(_ => { Change(); return true; });", "", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Where(_ => { Change(); return true; });", "", "")]
+    [InlineData("_ = new[] { 0 }.Where(_ => { Change(); return true; }).ToArray();", "", "PANEF143")]
+    [InlineData("_ = new List<int>(new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PANEF143")]
+    [InlineData("int[] values = [.. new[] { 0 }.Where(_ => { Change(); return true; })];", "", "PANEF143")]
+    [InlineData("IEnumerable<int> Values() { Change(); yield return 0; } _ = Values().ToArray();", "", "PANEF143")]
+    [InlineData("IEnumerable<int> Values() { Change(); yield return 0; } _ = Values();", "", "")]
+    [InlineData("IEnumerable<int> Values(int _) { Change(); yield return 0; } _ = new[] { 0 }.SelectMany(Values).ToArray();", "", "PANEF143")]
+    [InlineData("_ = string.Join(\",\", new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PANEF143")]
+    [InlineData("Parallel.Invoke(Change);", "", "PANEF143")]
+    [InlineData("Action<Action<int>> forEach = new List<int> { 0 }.ForEach; forEach(_ => Change());", "", "PANEF143")]
+    [InlineData("new List<int> { 0, 1 }.Sort((left, right) => { Change(); return left.CompareTo(right); });", "", "PANEF143")]
+    [InlineData("var sorted = new SortedSet<int>(Comparer<int>.Create((left, right) => { Change(); return left.CompareTo(right); })); sorted.Add(0); sorted.Add(1);", "", "PANEF143")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "query = prior;", "")]
+    public async Task SynchronousCallbackExceptionalPaths(string statement, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                var prior = query;
+                void Change()
+                {
+                    if (choice) { query = {{Project}}; throw new Exception(); }
+                }
+                try { {{statement}} } catch { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "A fresh collection with one element runs its ForEach callback once")]
     [InlineData("new List<int> { 0 }.ForEach(_ => query = " + Sorted + ");")]
     [InlineData("Array.ForEach(new[] { 0 }, _ => query = " + Sorted + ");")]
