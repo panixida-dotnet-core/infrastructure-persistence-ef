@@ -2789,10 +2789,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
-        foreach (var source in evaluator.EnumerationSources(call))
+        if (evaluator.UsesCollectionCount(call.Method) && call.Source is { } countSource)
         {
-            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional, QueryValue.ReadsEnumeratedElements(call),
-                QueryValue.AdvancesAtMostOnce(call));
+            ApplyCollectionCount(call, countSource, state, exceptional);
+        }
+        else
+        {
+            foreach (var source in evaluator.EnumerationSources(call))
+            {
+                ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional, QueryValue.ReadsEnumeratedElements(call),
+                    QueryValue.AdvancesAtMostOnce(call));
+            }
         }
 
         ApplyStoredComparers(call, state, exceptional);
@@ -3794,6 +3801,33 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
+
+    private void ApplyCollectionCount(QueryValue.InvocationTarget call, IOperation source, QueryState state, QueryState? exceptional)
+    {
+        var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
+        state.ReplaceWith(Merge(paths));
+
+        QueryState Analyze(IOperation origin)
+        {
+            var input = state.Copy();
+            if (evaluator.CollectionCountGetter(origin, call.Method, input) is { } implementation)
+            {
+                if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+                    && AnalyzeFunction(body, method, call.Operation, input, bindArguments: false, receiver: origin,
+                        constructedMethod: implementation, exceptional: exceptional) is { } completed)
+                {
+                    return completed;
+                }
+            }
+            else if (call.Method.Name != "TryGetNonEnumeratedCount")
+            {
+                ApplyDeferredEffects([origin], input, exceptional, call.Method.Parameters[0].Type, readsElements: false,
+                    atMostOne: QueryValue.AdvancesAtMostOnce(call));
+            }
+
+            return input;
+        }
+    }
 
     private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional, bool readsElements = true, bool atMostOne = false) =>
         ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional,

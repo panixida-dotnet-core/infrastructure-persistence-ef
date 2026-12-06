@@ -5566,6 +5566,62 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "LINQ collection count fast paths invoke the actual getter without enumeration")]
+    [InlineData("_ = input.Count();", "PANEF143")]
+    [InlineData("_ = Enumerable.Any(source: input);", "PANEF143")]
+    [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "PANEF143")]
+    [InlineData("_ = input.AsEnumerable().Count();", "PANEF143")]
+    [InlineData("IEnumerable<int> source = choice ? input : Array.Empty<int>(); _ = source.Count();", "PANEF143")]
+    [InlineData("Func<IEnumerable<int>, int> count = Enumerable.Count; _ = count(input);", "PANEF143")]
+    [InlineData("Func<int> count = input.Count; _ = count();", "PANEF143")]
+    [InlineData("_ = new TouchCollection(new HeroReadModel()).Count();", "")]
+    [InlineData("_ = input.Where(x => x > 0);", "")]
+    [InlineData("_ = input.Count(static _ => true);", "")]
+    [InlineData("_ = input.Any(static _ => true);", "")]
+    [InlineData("_ = input.LongCount();", "")]
+    [InlineData("_ = input.Count();", "", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("_ = input.Count(static _ => true);", "PANEF143", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("_ = input.LongCount();", "PANEF143", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "PANEF143", "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = input.Count();", "", "_ = _model.SortKey;", "", "_model.SortKey++;")]
+    [InlineData("_ = input.Count();", "PANEF143", "", "", "_model.SortKey++;", true)]
+    public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
+        string nonGenericCount = "", bool nonGenericOnly = false)
+    {
+        var contract = nonGenericOnly ? "IEnumerable<int>" : "ICollection<int>";
+        var getter = nonGenericOnly ? "" : $"int ICollection<int>.Count {{ get {{ {count} return 1; }} }}";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                IEnumerable<int> input = new TouchCollection(items[0]);
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchCollection : {{contract}}, System.Collections.ICollection
+            {
+                private readonly HeroReadModel _model;
+                public TouchCollection(HeroReadModel model) => _model = model;
+                {{getter}}
+                int System.Collections.ICollection.Count { get { {{nonGenericCount}} return 1; } }
+                public bool IsReadOnly => true;
+                public bool IsSynchronized => false;
+                public object SyncRoot => this;
+                public void Add(int item) { }
+                public void Clear() { }
+                public bool Contains(int item) => false;
+                public void CopyTo(int[] array, int index) { }
+                public void CopyTo(Array array, int index) { }
+                public bool Remove(int item) => false;
+                public IEnumerator<int> GetEnumerator() { {{enumerate}} yield return 1; }
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Field-like events invoke the handlers registered on their receiver")]
     [InlineData("signal.Changed += Change; signal.Raise();", "PANEF143")]
     [InlineData("signal.Changed += () => query = " + Project + "; signal.Raise();", "PANEF143")]

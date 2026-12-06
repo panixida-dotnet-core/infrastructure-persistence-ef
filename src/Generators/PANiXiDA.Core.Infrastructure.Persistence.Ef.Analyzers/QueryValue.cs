@@ -1687,6 +1687,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return selected?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
+    internal bool UsesCollectionCount(IMethodSymbol method) => method is { IsStatic: true, TypeArguments.Length: 1 }
+        && ((method.Name is "Count" or "Any" && method.Parameters.Length == 1) || method.Name == "TryGetNonEnumeratedCount")
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+
+    internal IMethodSymbol? CollectionCountGetter(IOperation receiver, IMethodSymbol operation, QueryState state)
+    {
+        var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
+        if (ExactReceiverType(value, state) is not { } type)
+        {
+            return null;
+        }
+
+        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveTypeParameter(operation.TypeArguments[0]));
+        return Getter(generic) ?? Getter(module.Type("System.Collections.ICollection"));
+
+        IMethodSymbol? Getter(INamedTypeSymbol? contract) => contract?.GetMembers("Count").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod is { } getter
+            ? VirtualImplementation(type, getter) : null;
+    }
+
     internal IMethodSymbol? EnumeratorAdvance(INamedTypeSymbol type)
     {
         var async = module.Type("System.Collections.Generic.IAsyncEnumerator`1");
