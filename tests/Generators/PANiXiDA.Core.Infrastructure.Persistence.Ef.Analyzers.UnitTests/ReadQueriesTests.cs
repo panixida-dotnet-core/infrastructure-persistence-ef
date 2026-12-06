@@ -1705,6 +1705,74 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Convert.ToString follows the actual object's formatting callback")]
+    [InlineData("_ = Convert.ToString(items[0]);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = Convert.ToString(provider: null, value: items[0]);", "SortKey++;", "", "PANEF143")]
+    [InlineData("Func<object?, string?> convert = Convert.ToString; _ = convert(items[0]);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = Convert.ToString(items[0], null);", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Convert.ToString(items[0]);", "SortKey++;", "_ = SortKey;", "")]
+    [InlineData("_ = Convert.ToString(new HeroReadModel());", "SortKey++;", "", "")]
+    [InlineData("_ = Convert.ToString((object?)null);", "SortKey++;", "", "")]
+    [InlineData("try { _ = Convert.ToString(items[0]); } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "PANEF143")]
+    public async Task ConvertObjectStringEffects(string operation, string formatter, string formattable, string expected)
+    {
+        var contract = formattable.Length == 0 ? "" : ": IFormattable";
+        var formattingMethod = formattable.Length == 0 ? ""
+            : $"string IFormattable.ToString(string? format, IFormatProvider? provider) {{ {formattable} return \"hero\"; }}";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel {{contract}}
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{formatter}} return "hero"; }
+                {{formattingMethod}}
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Convert.ToString prefers the applicable IConvertible callback")]
+    public async Task ConvertObjectConvertibleEffects()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = Convert.ToString(new Convertible(items[0]));
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Convertible(HeroReadModel model) : IConvertible, IFormattable
+            {
+                private readonly HeroReadModel _model = model;
+                public string ToString(IFormatProvider? provider) { _model.SortKey++; return "hero"; }
+                public string ToString(string? format, IFormatProvider? provider) => "hero";
+                public TypeCode GetTypeCode() => TypeCode.Object;
+                public bool ToBoolean(IFormatProvider? provider) => throw new InvalidCastException();
+                public byte ToByte(IFormatProvider? provider) => throw new InvalidCastException();
+                public char ToChar(IFormatProvider? provider) => throw new InvalidCastException();
+                public DateTime ToDateTime(IFormatProvider? provider) => throw new InvalidCastException();
+                public decimal ToDecimal(IFormatProvider? provider) => throw new InvalidCastException();
+                public double ToDouble(IFormatProvider? provider) => throw new InvalidCastException();
+                public short ToInt16(IFormatProvider? provider) => throw new InvalidCastException();
+                public int ToInt32(IFormatProvider? provider) => throw new InvalidCastException();
+                public long ToInt64(IFormatProvider? provider) => throw new InvalidCastException();
+                public sbyte ToSByte(IFormatProvider? provider) => throw new InvalidCastException();
+                public float ToSingle(IFormatProvider? provider) => throw new InvalidCastException();
+                public object ToType(Type conversionType, IFormatProvider? provider) => throw new InvalidCastException();
+                public ushort ToUInt16(IFormatProvider? provider) => throw new InvalidCastException();
+                public uint ToUInt32(IFormatProvider? provider) => throw new InvalidCastException();
+                public ulong ToUInt64(IFormatProvider? provider) => throw new InvalidCastException();
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Framework hash combination visits the actual argument values")]
     [InlineData("_ = HashCode.Combine(items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = HashCode.Combine(0, items[0], 1);", "SortKey++;", "PANEF143")]
@@ -1776,6 +1844,41 @@ public sealed class ReadQueriesTests
                 public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
                 int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
             }
+            """);
+    }
+
+    [Theory(DisplayName = "List patterns evaluate source length, indexer and slice members")]
+    [InlineData("_ = new TouchList(items[0]) is [var first];", "_model.SortKey++; return 1;", "", "", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [1, .. var rest];", "return 1;", "", "_model.SortKey++;", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [1];", "return 0;", "_model.SortKey++;", "", "")]
+    [InlineData("_ = new TouchList(items[0]) is [..];", "_model.SortKey++; return 1;", "", "", "")]
+    [InlineData("_ = new TouchList(items[0]) is [_];", "return 1;", "_model.SortKey++;", "", "")]
+    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "", "_model.SortKey++;", "")]
+    [InlineData("_ = new TouchList(items[0]) is [1, ..];", "return 1;", "", "_model.SortKey++;", "")]
+    [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "", "", "")]
+    [InlineData("_ = new TouchList(new HeroReadModel()) is [1];", "_model.SortKey++; return 1;", "_model.SortKey++;", "", "")]
+    [InlineData("try { _ = new TouchList(items[0]) is [1]; } catch (InvalidOperationException) { }",
+        "_model.SortKey++; throw new InvalidOperationException();", "", "", "PANEF143")]
+    public async Task ListPatternAccessorEffects(string operation, string count, string indexer, string slice, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchList
+            {
+                private readonly HeroReadModel _model;
+                public TouchList(HeroReadModel model) => _model = model;
+                public int Count { get { {{count}} } }
+                public int this[int index] { get { {{indexer}} return 1; } }
+                public TouchList Slice(int start, int length) { {{slice}} return this; }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
     }
 

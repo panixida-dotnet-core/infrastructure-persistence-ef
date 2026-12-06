@@ -248,6 +248,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
+                || (operation is IListPatternOperation { LengthSymbol: IPropertySymbol length }
+                    && (length.ContainingType.TypeKind == TypeKind.Interface || !length.DeclaringSyntaxReferences.IsEmpty))
                 || (operation is IFieldReferenceOperation { Field: { IsStatic: true, IsConst: false } field } && mayInitialize?.Invoke(field) == true)
                 || CanFailDivision(operation) || CanOverflow(operation) || CanFailCast(operation) || UsesDynamicOperator(operation));
 
@@ -986,8 +988,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void BindListPattern(IListPatternOperation list, IOperation value, QueryState state, QueryState? exceptional, QueryState? observed)
     {
-        var evidence = evaluator.InputEvidence(value, state);
         var origins = evaluator.InputOrigins(value, state);
+        if ((!origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null }))
+            || (list.Patterns.Length == 1 && list.Patterns[0] is ISlicePatternOperation { Pattern: null }))
+        {
+            return;
+        }
+
+        var length = ApplyListPatternMember(list.LengthSymbol, value, state, exceptional);
+        var required = list.Patterns.Count(item => item is not ISlicePatternOperation);
+        var hasSlice = required != list.Patterns.Length;
+        if (length is { Origins.IsEmpty: false } known && known.Origins.All(origin => origin.ConstantValue is { HasValue: true, Value: int count }
+            && (hasSlice ? count < required : count != required)))
+        {
+            return;
+        }
+
+        var evidence = evaluator.InputEvidence(value, state);
         var elements = evaluator.CollectionElementSources(origins, state).ToImmutableHashSet();
         foreach (var item in list.Patterns)
         {
@@ -998,22 +1015,64 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     continue;
                 }
 
-                var sliceOrigins = origins;
-                if (list.InputType is IArrayTypeSymbol || slice.SliceSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
+                if (ApplyListPatternMember(slice.SliceSymbol, value, state, exceptional) is { } accessed)
                 {
-                    RecordCopiedElements(slice, [value], state);
-                    sliceOrigins = ImmutableHashSet.Create<IOperation>(slice);
+                    state.StoreSourceResult(slice, accessed.Evidence, accessed.Origins);
+                }
+                else
+                {
+                    var sliceOrigins = origins;
+                    if (list.InputType is IArrayTypeSymbol || slice.SliceSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
+                    {
+                        RecordCopiedElements(slice, [value], state);
+                        sliceOrigins = ImmutableHashSet.Create<IOperation>(slice);
+                    }
+
+                    state.StoreSourceResult(slice, evidence, sliceOrigins);
                 }
 
-                state.StoreSourceResult(slice, evidence, sliceOrigins);
                 BindPattern(slicePattern, slice, state, exceptional, observed);
             }
-            else
+            else if (item is not IDiscardPatternOperation)
             {
-                state.StoreSourceResult(item, evidence & QueryEvidence.Mapped, elements);
+                var accessed = ApplyListPatternMember(list.IndexerSymbol, value, state, exceptional);
+                if (accessed is { Origins.IsEmpty: false } knownItem && item is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: var expected } }
+                    && knownItem.Origins.All(origin => origin.ConstantValue is { HasValue: true, Value: var actual } && !Equals(actual, expected)))
+                {
+                    return;
+                }
+
+                state.StoreSourceResult(item, accessed?.Evidence ?? evidence & QueryEvidence.Mapped, accessed?.Origins ?? elements);
                 BindPattern(item, item, state, exceptional, observed);
             }
         }
+    }
+
+    private QueryValue.CallbackArgument? ApplyListPatternMember(ISymbol? member, IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        var implementation = member is IPropertySymbol property ? property.GetMethod : member as IMethodSymbol;
+        if (implementation is { } candidate && evaluator.ExactReceiverType(receiver, state) is { } actual)
+        {
+            implementation = QueryValue.VirtualImplementation(actual, candidate) ?? candidate;
+        }
+
+        if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+        {
+            return null;
+        }
+
+        var token = body.OriginalOperation;
+        var callback = new Callback([], enumeratesResult: false, returnsResult: true);
+        if (AnalyzeFunction(body, method, token, state, bindArguments: false, callback: callback, receiver: receiver,
+            constructedMethod: implementation, exceptional: exceptional) is not { } result)
+        {
+            return null;
+        }
+
+        var value = new QueryValue.CallbackArgument(result.Get(token), result.GetOrigins(token));
+        result.Forget(token);
+        state.ReplaceWith(result);
+        return value;
     }
 
     private void BindRecursivePattern(IRecursivePatternOperation pattern, IOperation value, QueryState state,
@@ -1950,6 +2009,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var isString = method.ContainingType.SpecialType == SpecialType.System_String && method.IsStatic;
         switch (method.Name)
         {
+            case "ToString" when evaluator.ConvertsObjectToString(method) && call.Argument(0) is { } converted:
+                ApplyObjectStringConversion(call, converted, state, exceptional);
+                break;
             case "Format" when isString:
             case "AppendFormat" when evaluator.IsStringBuilder(method.ContainingType):
                 ApplyCompositeFormatting(call, state, exceptional);
@@ -1976,6 +2038,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
 
                 break;
+        }
+    }
+
+    private void ApplyObjectStringConversion(QueryValue.InvocationTarget call, IArgumentOperation value, QueryState state, QueryState? exceptional)
+    {
+        var type = evaluator.ExactReceiverType(value.Value, state);
+        if (type is null || evaluator.ObjectConversionFormatter(type) is not { } implementation)
+        {
+            ApplyStringConversion(call.Operation, value, state, exceptional);
+            return;
+        }
+
+        var provider = call.Argument(1);
+        if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, call.Operation, state, bindArguments: false, receiver: value,
+                valueArguments: method.Parameters.Length == 1 ? [provider] : [null, provider],
+                constructedMethod: implementation, exceptional: exceptional) is { } result)
+        {
+            state.ReplaceWith(result);
+        }
+        else
+        {
+            InvalidateExposedValue(value, state);
         }
     }
 

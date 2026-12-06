@@ -352,10 +352,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return spanImplementation;
         }
 
-        var formattable = module.Type("System.IFormattable")?.GetMembers("ToString").OfType<IMethodSymbol>().SingleOrDefault();
-        return formattable is not null && type.FindImplementationForInterfaceMember(formattable) is IMethodSymbol implementation
-            ? implementation : ObjectToString(type);
+        return FormattingCallback(type, "System.IFormattable", "ToString") ?? ObjectToString(type);
     }
+
+    internal bool ConvertsObjectToString(IMethodSymbol method) => method is { IsStatic: true, Name: "ToString" }
+        && method.Parameters.FirstOrDefault()?.Type.SpecialType == SpecialType.System_Object
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Convert"));
+
+    internal IMethodSymbol? ObjectConversionFormatter(INamedTypeSymbol type) => FormattingCallback(type, "System.IConvertible", "ToString")
+        ?? FormattingCallback(type, "System.IFormattable", "ToString");
 
     internal ImmutableArray<(int Index, bool AllowsSpan)> FormatItems(InvocationTarget call, QueryState state, out bool nullFormat)
     {
