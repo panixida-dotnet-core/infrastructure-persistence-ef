@@ -470,12 +470,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDynamicInvocationOperation dynamicCall:
                 ApplyDynamicInvocation(dynamicCall, state);
                 break;
-            case IInvocationOperation { TargetMethod: { Name: "Format", IsStatic: true, ContainingType.SpecialType: SpecialType.System_String } } format:
-                ApplyCompositeFormatting(format, state, exceptional);
-                break;
-            case IInvocationOperation { TargetMethod: { Name: "Join" or "Concat", IsStatic: true, ContainingType.SpecialType: SpecialType.System_String } } join:
-                ApplyStringJoining(join, state, exceptional);
-                break;
             case IInvocationOperation invocation:
                 if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
                     && ApplyVirtualModelCall(invocation, modelReceiver, state, exceptional))
@@ -1498,9 +1492,32 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         InvalidateExposedValue(operand, state, value.Type);
     }
 
-    private void ApplyCompositeFormatting(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
+    private void ApplyTextFormatting(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        var call = new QueryValue.InvocationTarget(invocation);
+        var method = call.Method;
+        var isString = method.ContainingType.SpecialType == SpecialType.System_String && method.IsStatic;
+        switch (method.Name)
+        {
+            case "Format" when isString:
+            case "AppendFormat" when evaluator.IsStringBuilder(method.ContainingType):
+                ApplyCompositeFormatting(call, state, exceptional);
+                break;
+            case "Join" or "Concat" when isString:
+            case "AppendJoin" when evaluator.IsStringBuilder(method.ContainingType):
+                ApplyStringJoining(call, state, exceptional);
+                break;
+            case "Append" or "Insert" when evaluator.IsStringBuilder(method.ContainingType) && call.Argument("value") is { } value
+                && call.Parameter(value)?.Type.SpecialType == SpecialType.System_Object:
+                ApplyStringConversion(call.Operation, value, state, exceptional);
+                break;
+            case "AppendFormatted" when evaluator.IsStringBuilderHandler(method.ContainingType) && call.Argument("value") is { } formatted:
+                ApplyStringConversion(call.Operation, formatted, state, exceptional, formatting: true);
+                break;
+        }
+    }
+
+    private void ApplyCompositeFormatting(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
         var items = evaluator.FormatItems(call, state);
         if (!items.IsDefault && items.IsEmpty)
         {
@@ -1510,8 +1527,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var custom = evaluator.MayUseCustomFormatter(call, state);
         if (call.Argument("args") is not { } packed)
         {
-            var arguments = invocation.Arguments.Where(argument => argument.Parameter?.Name is "arg0" or "arg1" or "arg2")
-                .OrderBy(argument => argument.Parameter!.Ordinal).Cast<IOperation>().ToImmutableArray();
+            var arguments = new[] { call.Argument("arg0"), call.Argument("arg1"), call.Argument("arg2") }.OfType<IOperation>().ToImmutableArray();
             Apply(arguments, state);
             return;
         }
@@ -1550,20 +1566,18 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
             else
             {
-                ApplyStringConversion(invocation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
+                ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
             }
         }
     }
 
-    private void ApplyStringJoining(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
+    private void ApplyStringJoining(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        var call = new QueryValue.InvocationTarget(invocation);
         if ((call.Argument("values") ?? call.Argument("args")) is not { } values)
         {
-            foreach (var argument in invocation.Arguments.Where(argument => argument.Parameter?.Name is "arg0" or "arg1" or "arg2")
-                .OrderBy(argument => argument.Parameter!.Ordinal))
+            foreach (var argument in new[] { call.Argument("arg0"), call.Argument("arg1"), call.Argument("arg2") }.OfType<IArgumentOperation>())
             {
-                ApplyStringConversion(invocation, argument, state, exceptional);
+                ApplyStringConversion(call.Operation, argument, state, exceptional);
             }
 
             return;
@@ -1584,7 +1598,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var receiver = new QueryValue.CallbackArgument(evaluator.InputEvidence(values, state) & QueryEvidence.Mapped,
                         ImmutableHashSet.Create<IOperation>(values));
                     var callback = new Callback([], enumeratesResult: false, returnsResult: false, sourceMethod: implementation, boundReceiver: receiver);
-                    ApplyCallbackTargets(invocation, state, [(values, callback)], evaluator.KnownElementCount(values), exceptional);
+                    ApplyCallbackTargets(call.Operation, state, [(values, callback)], evaluator.KnownElementCount(values), exceptional);
                 }
                 else if (!implementation.IsImplicitlyDeclared && implementation.ContainingType.SpecialType != SpecialType.System_Object
                     && evaluator.CanRepresentElement(type))
@@ -1611,7 +1625,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             foreach (var argument in arguments)
             {
-                ApplyStringConversion(invocation, argument, path, exceptional);
+                ApplyStringConversion(call.Operation, argument, path, exceptional);
             }
         });
     }
@@ -2021,6 +2035,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
+        ApplyTextFormatting(call, state, exceptional);
+
         if (CapturesTupleInputs(call, state))
         {
             evaluator.CaptureTupleInputs(call, state);

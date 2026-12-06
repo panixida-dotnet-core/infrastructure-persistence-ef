@@ -278,6 +278,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         values.Parameter?.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence
             ? ResolveTypeParameter(sequence.TypeArguments[0]) : null;
 
+    internal bool IsStringBuilder(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Text.StringBuilder"));
+
+    internal bool IsStringBuilderHandler(INamedTypeSymbol type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Text.StringBuilder+AppendInterpolatedStringHandler"));
+
     internal bool FormatsInterpolation(IInterpolationOperation operation) =>
         operation.Parent is IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } text
         && (text.Parent is not IConversionOperation conversion

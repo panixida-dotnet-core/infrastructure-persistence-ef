@@ -1303,6 +1303,21 @@ public sealed class ReadQueriesTests
     [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = string.Concat(new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = string.Join(",", items.Select(model => { model.SortKey++; return "hero"; }));""", "_ = SortKey;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append(items[0]);""", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append(value: items[0]);""", "_ = SortKey;", "")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append(new HeroReadModel());""", "SortKey++;", "")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append((object?)null);""", "SortKey++;", "")]
+    [InlineData("""_ = new System.Text.StringBuilder().Insert(value: items[0], index: 0);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendFormat(arg0: items[0], format: "{0}");""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendFormat("{1}", items[0], "hero");""", "SortKey++;", "")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', items.AsEnumerable());""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', new[] { "hero" });""", "SortKey++;", "")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append($"{items[0]}");""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendLine($"{items[0]}");""", "SortKey++;", "PANEF143")]
+    [InlineData("""Func<object, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""try { _ = new System.Text.StringBuilder().Append(items[0]); } catch { }""",
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
     public async Task StringSequenceConversions(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
