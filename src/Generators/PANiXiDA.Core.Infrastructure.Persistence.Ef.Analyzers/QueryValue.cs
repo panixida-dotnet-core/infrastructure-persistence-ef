@@ -527,7 +527,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             for (var index = 0; index < parameters.Length; index++)
             {
-                var bound = ResolveTypeParameter(values[index]);
+                var bound = ResolveBoundType(values[index]);
                 if (!PersistenceSymbols.Equal(parameters[index], bound))
                 {
                     arguments = arguments.SetItem(parameters[index], bound);
@@ -1687,20 +1687,27 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return selected?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
-    internal bool UsesCollectionCount(IMethodSymbol method) => method is { IsStatic: true, TypeArguments.Length: 1 }
-        && ((method.Name is "Count" or "Any" && method.Parameters.Length == 1) || method.Name == "TryGetNonEnumeratedCount")
+    internal bool UsesCollectionFastPath(IMethodSymbol method) => method is { IsStatic: true, TypeArguments.Length: 1 }
+        && ((method.Name is "Count" or "Any" or "ToArray" or "ToList" && method.Parameters.Length == 1) || method.Name == "TryGetNonEnumeratedCount")
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal IMethodSymbol? CollectionCountGetter(IOperation receiver, IMethodSymbol operation, QueryState state)
+    internal (IMethodSymbol? Count, IMethodSymbol? Copy) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
         if (ExactReceiverType(value, state) is not { } type)
         {
-            return null;
+            return default;
         }
 
-        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveTypeParameter(operation.TypeArguments[0]));
-        return Getter(generic) ?? Getter(module.Type("System.Collections.ICollection"));
+        var generic = module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(operation.TypeArguments[0]));
+        var count = Getter(generic);
+        if (operation.Name is "ToArray" or "ToList")
+        {
+            var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
+            return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);
+        }
+
+        return (count ?? Getter(module.Type("System.Collections.ICollection")), null);
 
         IMethodSymbol? Getter(INamedTypeSymbol? contract) => contract?.GetMembers("Count").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod is { } getter
             ? VirtualImplementation(type, getter) : null;
@@ -2632,6 +2639,48 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal ITypeSymbol ResolveTypeParameter(ITypeSymbol type) =>
         type is ITypeParameterSymbol parameter && _typeArguments.TryGetValue(parameter, out var bound) ? bound : type;
+
+    internal INamedTypeSymbol ResolveBoundNamedType(INamedTypeSymbol type)
+    {
+        if (_typeArguments.IsEmpty || type.IsUnboundGenericType || (type.Arity == 0 && type.ContainingType is null))
+        {
+            return type;
+        }
+
+        var containing = type.ContainingType is { } parent ? ResolveBoundNamedType(parent) : null;
+        var arguments = type.TypeArguments.Select(ResolveBoundType).ToArray();
+        if (PersistenceSymbols.Equal(containing, type.ContainingType) && arguments.SequenceEqual(type.TypeArguments, SymbolEqualityComparer.Default))
+        {
+            return type;
+        }
+
+        var definition = containing?.GetTypeMembers(type.Name, type.Arity)
+            .FirstOrDefault(candidate => PersistenceSymbols.Equal(candidate.OriginalDefinition, type.OriginalDefinition)) ?? type.ConstructedFrom;
+        return arguments.Length == 0 ? definition : definition.Construct(arguments);
+    }
+
+    internal ISymbol ResolveStaticMember(ISymbol member)
+    {
+        var type = ResolveBoundNamedType(member.ContainingType);
+        return PersistenceSymbols.Equal(type, member.ContainingType) ? member : type.GetMembers(member.Name)
+            .FirstOrDefault(candidate => PersistenceSymbols.Equal(candidate.OriginalDefinition, member.OriginalDefinition)) ?? member;
+    }
+
+    private ITypeSymbol ResolveBoundType(ITypeSymbol type)
+    {
+        if (_typeArguments.IsEmpty)
+        {
+            return type;
+        }
+
+        if (type is IArrayTypeSymbol array)
+        {
+            var element = ResolveBoundType(array.ElementType);
+            return PersistenceSymbols.Equal(element, array.ElementType) ? array : module.Compilation.CreateArrayTypeSymbol(element, array.Rank);
+        }
+
+        return type is INamedTypeSymbol named ? ResolveBoundNamedType(named) : ResolveTypeParameter(type);
+    }
 
     private bool TypesEqual(ITypeSymbol? left, ITypeSymbol? right)
     {

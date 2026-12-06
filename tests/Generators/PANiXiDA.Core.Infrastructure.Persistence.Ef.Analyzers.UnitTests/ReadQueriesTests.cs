@@ -3597,6 +3597,74 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Collection expressions analyze a bound source collection builder")]
+    [InlineData("TouchSequence value = [1];", "Holder.Model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("TouchSequence value = [];", "Holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("TouchSequence value = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("TouchSequence value = [1];", "_ = Holder.Model.SortKey;", "")]
+    [InlineData("Holder.Model = new HeroReadModel(); TouchSequence value = [1];", "Holder.Model.SortKey++;", "")]
+    [InlineData("try { TouchSequence value = [1]; } catch (InvalidOperationException) { }",
+        "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("TouchSequence value = [1];", "", "PANEF143", "static TouchBuilder() { Holder.Model.SortKey++; }")]
+    public async Task CollectionBuilderEffects(string statement, string effect, string expected, string initializer = "")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            [System.Runtime.CompilerServices.CollectionBuilder(typeof(TouchBuilder), nameof(TouchBuilder.Create))]
+            internal sealed class TouchSequence : IEnumerable<int>
+            {
+                public IEnumerator<int> GetEnumerator() => Enumerable.Empty<int>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class TouchBuilder
+            {
+                {{initializer}}
+                public static TouchSequence Create(ReadOnlySpan<int> items) { {{effect}} return new TouchSequence(); }
+            }
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Source collection builders receive the captured element origins")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData(".. items", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task CollectionBuilderElementEffects(string elements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                TouchSequence value = [{{elements}}];
+                return items;
+            }
+            """, expected, """
+            [System.Runtime.CompilerServices.CollectionBuilder(typeof(TouchBuilder), nameof(TouchBuilder.Create))]
+            internal sealed class TouchSequence : IEnumerable<HeroReadModel>
+            {
+                public IEnumerator<HeroReadModel> GetEnumerator() => Enumerable.Empty<HeroReadModel>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class TouchBuilder
+            {
+                public static TouchSequence Create(ReadOnlySpan<HeroReadModel> items)
+                {
+                    items[0].SortKey++;
+                    return new TouchSequence();
+                }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
@@ -5429,6 +5497,49 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Static member effects use separate storage for each constructed generic type")]
+    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Touch();", "PANEF143")]
+    [InlineData("Holder<int>.Model = items[0]; Holder<string>.Model = new(); Holder<string>.Touch();", "")]
+    [InlineData("Holder<int>.Set(items[0]); Holder<int>.Model.SortKey++;", "PANEF143")]
+    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Property = items[0]; Holder<int>.TouchProperty();", "PANEF143")]
+    [InlineData("Holder<int>.Property = items[0]; Holder<string>.Property = new(); Holder<string>.TouchProperty();", "")]
+    [InlineData("Holder<int>.Model = items[0]; void Invoke<T>() => Holder<T>.Touch(); Invoke<int>();", "PANEF143")]
+    [InlineData("Holder<int[]>.Model = items[0]; void Invoke<T>() => Holder<T[]>.Touch(); Invoke<int>();", "PANEF143")]
+    [InlineData("Holder<List<int>>.Model = items[0]; void Invoke<T>() => Holder<List<T>>.Touch(); Invoke<int>();", "PANEF143")]
+    [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<int>.Nested<string>.Touch();", "PANEF143")]
+    [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<long>.Nested<string>.Model = new(); Outer<long>.Nested<string>.Touch();", "")]
+    [InlineData("Holder<int>.Model = items[0]; try { Holder<int>.Fail(); } catch (InvalidOperationException) { }", "PANEF143")]
+    public async Task ConstructedGenericStaticEffects(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statement}}
+                return items;
+            }
+            """, expected, """
+            internal static class Holder<T>
+            {
+                internal static HeroReadModel Model = null!;
+                internal static HeroReadModel Property { get; set; } = null!;
+                public static void Set(HeroReadModel model) => Model = model;
+                public static void Touch() => Model.SortKey = int.MaxValue;
+                public static void TouchProperty() => Property.SortKey++;
+                public static void Fail() { Model.SortKey++; throw new InvalidOperationException(); }
+            }
+            internal static class Outer<T>
+            {
+                internal static class Nested<TNested>
+                {
+                    public static HeroReadModel Model = null!;
+                    public static void Touch() => Model.SortKey++;
+                }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Static fields preserve exceptions from source type initialization")]
     [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "PANEF143")]
     [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "Touch.Value = 1;", "", "PANEF143")]
@@ -5586,11 +5697,20 @@ public sealed class ReadQueriesTests
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "PANEF143", "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("_ = input.Count();", "", "_ = _model.SortKey;", "", "_model.SortKey++;")]
     [InlineData("_ = input.Count();", "PANEF143", "", "", "_model.SortKey++;", true)]
+    [InlineData("_ = input.ToArray();", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.ToArray();", "PANEF143")]
+    [InlineData("_ = input.ToArray();", "", "", "_model.SortKey++; ")]
+    [InlineData("_ = input.ToArray();", "", "", "", "_model.SortKey++;", true, "_model.SortKey++;")]
+    [InlineData("_ = input.ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("_ = input.ToList();", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
-        string nonGenericCount = "", bool nonGenericOnly = false)
+        string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1)
     {
         var contract = nonGenericOnly ? "IEnumerable<int>" : "ICollection<int>";
-        var getter = nonGenericOnly ? "" : $"int ICollection<int>.Count {{ get {{ {count} return 1; }} }}";
+        var getter = nonGenericOnly ? "" : $"int ICollection<int>.Count {{ get {{ {count} return {size}; }} }}";
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool choice)
             {
@@ -5612,7 +5732,7 @@ public sealed class ReadQueriesTests
                 public void Add(int item) { }
                 public void Clear() { }
                 public bool Contains(int item) => false;
-                public void CopyTo(int[] array, int index) { }
+                public void CopyTo(int[] array, int index) { {{copy}} }
                 public void CopyTo(Array array, int index) { }
                 public bool Remove(int item) => false;
                 public IEnumerator<int> GetEnumerator() { {{enumerate}} yield return 1; }

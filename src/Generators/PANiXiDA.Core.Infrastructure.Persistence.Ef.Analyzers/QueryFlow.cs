@@ -256,7 +256,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool CanFailStaticFieldAccess(IFieldSymbol field, QueryState input)
     {
-        var type = field.ContainingType;
+        var type = evaluator.ResolveBoundNamedType(field.ContainingType);
         return !type.DeclaringSyntaxReferences.IsEmpty && input.Get(new InitializedType(type)) != QueryEvidence.Both
             && TypeInitializer(type.OriginalDefinition).MayThrow;
     }
@@ -803,6 +803,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 {
                     RecordCopiedElements(collectionExpression, collectionExpression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand),
                         state, collectionExpression.Elements.Where(element => element is not ISpreadOperation));
+                    ApplyCollectionBuilder(collectionExpression, state, exceptional);
                 }
                 else if (operation is IArrayCreationOperation { Initializer: { } initializer })
                 {
@@ -857,7 +858,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (owner is null)
         {
-            return member.IsStatic ? [new ObjectMember(null, member)] : [];
+            return member.IsStatic ? [new ObjectMember(null, evaluator.ResolveStaticMember(member))] : [];
         }
 
         return [.. MemberOwners(owner, state).Select(origin => new ObjectMember(origin, member.OriginalDefinition))];
@@ -1782,6 +1783,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyTypeInitializer(INamedTypeSymbol type, QueryState state, QueryState? exceptional, bool staticFieldAccess = false)
     {
+        type = evaluator.ResolveBoundNamedType(type);
         var definition = type.OriginalDefinition;
         var marker = new InitializedType(type);
         if (definition.DeclaringSyntaxReferences.IsEmpty || state.Get(marker) == QueryEvidence.Both)
@@ -2789,9 +2791,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var asyncTerminal = evaluator.IsAsyncSequenceTerminal(call.Method);
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
-        if (evaluator.UsesCollectionCount(call.Method) && call.Source is { } countSource)
+        if (evaluator.UsesCollectionFastPath(call.Method) && call.Source is { } fastPathSource)
         {
-            ApplyCollectionCount(call, countSource, state, exceptional);
+            ApplyCollectionFastPath(call, fastPathSource, state, exceptional);
         }
         else
         {
@@ -3255,6 +3257,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.HasReferenceElements)
         {
             RecordTransferredElements(collection, spread is null ? element : null, spread, state);
+        }
+    }
+
+    private void ApplyCollectionBuilder(ICollectionExpressionOperation collection, QueryState state, QueryState? exceptional)
+    {
+        if (collection.ConstructMethod is not { IsStatic: true } factory || evaluator.SourceHelper(factory) is not { } method
+            || SourceHelperGraph(method) is not { } body)
+        {
+            return;
+        }
+
+        ApplyTypeInitializer(factory.ContainingType, state, exceptional);
+        state.ForgetSourceResult(collection);
+        var callback = new Callback([], enumeratesResult: false, returnsResult: true);
+        if (AnalyzeFunction(body, method, collection, state, bindArguments: false, callback: callback, valueArguments: [collection],
+            constructedMethod: factory, exceptional: exceptional) is { } result)
+        {
+            state.ReplaceWith(result);
+            state.StoreSourceResult(collection, state.Get(collection), state.GetOrigins(collection));
         }
     }
 
@@ -3802,7 +3823,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
-    private void ApplyCollectionCount(QueryValue.InvocationTarget call, IOperation source, QueryState state, QueryState? exceptional)
+    private void ApplyCollectionFastPath(QueryValue.InvocationTarget call, IOperation source, QueryState state, QueryState? exceptional)
     {
         var paths = evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(Analyze);
         state.ReplaceWith(Merge(paths));
@@ -3810,22 +3831,44 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         QueryState Analyze(IOperation origin)
         {
             var input = state.Copy();
-            if (evaluator.CollectionCountGetter(origin, call.Method, input) is { } implementation)
+            var (count, copy) = evaluator.CollectionFastPath(origin, call.Method, input);
+            if (count is not null)
             {
-                if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-                    && AnalyzeFunction(body, method, call.Operation, input, bindArguments: false, receiver: origin,
-                        constructedMethod: implementation, exceptional: exceptional) is { } completed)
+                if (Run(count, origin, input, returnsResult: copy is not null, out var sizes) is { } measured)
                 {
-                    return completed;
+                    return copy is not null && (sizes.IsEmpty || sizes.Any(size => size.ConstantValue is not { HasValue: true, Value: int length } || length > 0))
+                        ? Run(copy, origin, measured, returnsResult: false, out _) ?? measured : measured;
                 }
             }
             else if (call.Method.Name != "TryGetNonEnumeratedCount")
             {
-                ApplyDeferredEffects([origin], input, exceptional, call.Method.Parameters[0].Type, readsElements: false,
-                    atMostOne: QueryValue.AdvancesAtMostOnce(call));
+                ApplyDeferredEffects([origin], input, exceptional, call.Method.Parameters[0].Type, QueryValue.ReadsEnumeratedElements(call),
+                    QueryValue.AdvancesAtMostOnce(call));
             }
 
             return input;
+        }
+
+        QueryState? Run(IMethodSymbol implementation, IOperation receiver, QueryState input, bool returnsResult,
+            out ImmutableHashSet<IOperation> origins)
+        {
+            origins = [];
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+            {
+                return input;
+            }
+
+            var token = body.OriginalOperation;
+            var callback = new Callback([], enumeratesResult: false, returnsResult: returnsResult);
+            var result = AnalyzeFunction(body, method, token, input, bindArguments: false, callback: callback, receiver: receiver,
+                constructedMethod: implementation, exceptional: exceptional);
+            if (returnsResult && result is not null)
+            {
+                origins = result.GetOrigins(token);
+                result.Forget(token);
+            }
+
+            return result;
         }
     }
 
