@@ -2027,7 +2027,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
         || CollectionEqualitySearchType(method) is not null
-        || (method.Name is "Sort" or "BinarySearch" or "Contains" or "SequenceEqual" && IsMemoryExtension(method));
+        || IsSpanComparison(method) || (method.Name is "Sort" or "BinarySearch" or "Contains" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
@@ -2132,19 +2132,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (IsOrderingComparer(parameter))
         {
             var name = call.Method.Name;
-            return ((linq && (IsLinqOrdering(name) || IsOrderingExtremum(name))) || (name == "Sort" && IsCollectionCallbackApi(call.Method)))
-                && KnownElementCount(call.Source) is not < 2;
+            var ordered = (linq && (IsLinqOrdering(name) || IsOrderingExtremum(name))) || (name == "Sort" && IsCollectionCallbackApi(call.Method));
+            return (name == "SequenceCompareTo" && IsSpanComparison(call.Method))
+                || (ordered && KnownElementCount(call.Source) is not < 2);
         }
 
-        var comparesSpans = (call.Method.Name is "Contains" or "SequenceEqual" && IsMemoryExtension(call.Method)) || IsSpanIndexSearch(call.Method);
+        var comparesSpans = IsSpanComparison(call.Method) || IsSpanIndexSearch(call.Method)
+            || (call.Method.Name == "Contains" && IsMemoryExtension(call.Method));
         return (linq || comparesSpans || IsKeyedMaterialization(call.Method)) && IsEqualityComparer(parameter)
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }
 
-    private bool UsesDefaultEquality(string name, IMethodSymbol method) => method.TypeArguments.Length == 1
-        && (IsLinq(method.ContainingType) || IsMemoryExtension(method))
-        && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
-            or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+    private bool UsesDefaultEquality(string name, IMethodSymbol method) => (IsSpanComparison(method) && name != "SequenceCompareTo")
+        || (method.TypeArguments.Length == 1 && (IsLinq(method.ContainingType) || IsMemoryExtension(method))
+            && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
+                or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync");
 
     internal IEnumerable<DefaultComparerCallback> DefaultComparerMethods(InvocationTarget call, QueryState state)
     {
@@ -2172,7 +2174,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             yield break;
         }
 
-        var comparesOnly = collectionType is not null || name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+        var comparesOnly = collectionType is not null || IsSpanComparison(call.Method)
+            || name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         foreach (var callback in DefaultComponentComparers(type, hashes: !comparesOnly,
             compares: comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method), ordered: false))
         {
@@ -2300,14 +2303,41 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsQueueStackSearch(IMethodSymbol method) => method is { Name: "Contains", IsStatic: false, Parameters.Length: 1 }
         && IsQueueOrStack(method.ContainingType);
 
-    internal bool IsSpanIndexSearch(IMethodSymbol method) => method is
-    {
-        Name: "IndexOf" or "LastIndexOf", TypeArguments.Length: 1,
-        Parameters.Length: 2 or 3
-    }
+
+    internal bool IsSpanIndexSearch(IMethodSymbol method) => method.Name is "IndexOf" or "LastIndexOf" && HasSpanComparisonSignature(method);
+
+    internal bool IsSpanComparison(IMethodSymbol method) => method.Name is "StartsWith" or "EndsWith" or "SequenceEqual" or "SequenceCompareTo"
+        && HasSpanComparisonSignature(method);
+
+    private bool HasSpanComparisonSignature(IMethodSymbol method) => method is { TypeArguments.Length: 1, Parameters.Length: 2 or 3 }
         && IsMemoryExtension(method) && IsSpan(method.Parameters[0].Type);
 
-    internal bool IsSpanIndexPattern(IMethodSymbol method) => IsSpan(method.Parameters[1].Type);
+    internal bool HasSpanSecondOperand(IMethodSymbol method) => IsSpan(method.Parameters[1].Type);
+
+    internal bool AreSameSpan(IOperation first, IOperation second) => SpanStorage(first) is { } storage && storage.Equals(SpanStorage(second));
+
+    private object? SpanStorage(IOperation operation)
+    {
+        var value = Unwrap(operation);
+        if (value is IInvocationOperation { TargetMethod: { Name: "AsSpan", Parameters.Length: 1 } method } wrapper && IsMemoryExtension(method)
+            && new InvocationTarget(wrapper).Source is { } source)
+        {
+            value = Unwrap(source);
+        }
+
+        return TupleVariable(value);
+
+        IOperation Unwrap(IOperation candidate)
+        {
+            var value = candidate is IArgumentOperation argument ? argument.Value : candidate;
+            while (value is IConversionOperation conversion && (conversion.OperatorMethod is null || IsStorageViewConversion(conversion)))
+            {
+                value = conversion.Operand;
+            }
+
+            return value;
+        }
+    }
 
     internal bool IsDictionaryValueSearch(IMethodSymbol method) => method is { Name: "ContainsValue", IsStatic: false, Parameters.Length: 1 }
         && IsDictionary(method.ContainingType);
@@ -2337,8 +2367,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var method = call.Method;
         var name = method.Name;
         var rangeLength = call.Argument("count") ?? call.Argument("length");
-        var canCompare = name == "BinarySearch" ? BinarySearchCanCompare(call)
-            : count is not < 2 && rangeLength?.Value.ConstantValue is not { HasValue: true, Value: < 2 };
+        var canCompare = name switch
+        {
+            "BinarySearch" => BinarySearchCanCompare(call),
+            "SequenceCompareTo" => count is not 0,
+            _ => count is not < 2 && rangeLength?.Value.ConstantValue is not { HasValue: true, Value: < 2 }
+        };
         if (!canCompare || DefaultOrderingType(call) is not { } comparisonType
             || ResolveTypeParameter(comparisonType) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: false))
         {
@@ -2363,6 +2397,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var method = call.Method;
         var name = method.Name;
+        if (name == "SequenceCompareTo" && IsSpanComparison(method))
+        {
+            return method.TypeArguments[0];
+        }
+
         if (IsLinq(method.ContainingType) && (IsLinqOrdering(name) || IsOrderingExtremum(name))
             && !method.Parameters.Any(parameter => parameter.Name == "selector"))
         {
@@ -2445,7 +2484,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var parameter = call.Parameter(comparer);
         var equality = IsEqualityComparer(parameter);
-        var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync" || IsSpanIndexSearch(call.Method);
+        var comparesOnly = IsSpanComparison(call.Method) || IsSpanIndexSearch(call.Method)
+            || call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)
             ? module.Type("System.Collections.Generic.IComparer`1")?.Construct(call.Method.TypeArguments[0]) : parameter?.Type;

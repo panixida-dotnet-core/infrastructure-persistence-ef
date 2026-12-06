@@ -3319,9 +3319,30 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var key = new QueryValue.CallbackArgument(state.Get(orderingKey), selectedKeys);
                 arguments = [key, key];
             }
+            else if (evaluator.IsSpanComparison(call.Method) && call.SecondInput is { } compared)
+            {
+                var sequence = evaluator.HasSpanSecondOperand(call.Method);
+                var sourceLength = evaluator.KnownElementCount(source);
+                var otherLength = sequence ? evaluator.KnownElementCount(compared) : 1;
+                var name = call.Method.Name;
+                var comparesElements = (sourceLength, otherLength) switch
+                {
+                    (0, _) or (_, 0) => false,
+                    (int length, int other) when name == "SequenceEqual" => length == other,
+                    (int length, int other) when name is "StartsWith" or "EndsWith" => length >= other,
+                    _ => true
+                };
+                var canSkipEqualStorage = sequence && name != "SequenceCompareTo" && call.Method.Parameters.Length == 2;
+                if (!comparesElements || (canSkipEqualStorage && evaluator.AreSameSpan(source, compared)))
+                {
+                    return false;
+                }
+
+                arguments = [Element(source), sequence ? Element(compared) : Value(compared)];
+            }
             else if (evaluator.IsSpanIndexSearch(call.Method) && call.SecondInput is { } searchedSpanValue)
             {
-                var pattern = evaluator.IsSpanIndexPattern(call.Method);
+                var pattern = evaluator.HasSpanSecondOperand(call.Method);
                 var sourceLength = evaluator.KnownElementCount(source);
                 var patternLength = pattern ? evaluator.KnownElementCount(searchedSpanValue) : 1;
                 if (sourceLength == 0 || patternLength == 0 || (sourceLength is { } size && patternLength > size)

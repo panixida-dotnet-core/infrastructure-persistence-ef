@@ -2019,6 +2019,46 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Span boundary and sequence comparisons bind their actual operands")]
+    [InlineData("_ = MemoryExtensions.StartsWith<HeroReadModel>(items.AsSpan(), new HeroReadModel[] { items[1] });", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().EndsWith(new[] { new HeroReadModel() });", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().StartsWith(new[] { items[0] });", "SortKey++;", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().EndsWith(new[] { items[0] });", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).StartsWith(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).EndsWith((HeroReadModel)null!);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new HeroReadModel[0].AsSpan().StartsWith(new[] { items[0] });", "other!.SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().EndsWith(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().StartsWith(new[] { items[0], items[1] });", "other!.SortKey++;", "")]
+    [InlineData("var span = (ReadOnlySpan<HeroReadModel>)items; _ = span.StartsWith(span);", "SortKey++;", "")]
+    [InlineData("_ = items.AsSpan().EndsWith(items.AsSpan());", "SortKey++;", "")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++right!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).StartsWith(new[] { items[0] }, comparer);", "", "PANEF143")]
+    [InlineData("try { _ = items.AsSpan().StartsWith(new[] { new HeroReadModel() }); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("_ = items.AsSpan().SequenceCompareTo(new[] { new HeroReadModel() });", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().SequenceCompareTo(new[] { items[0] });", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().SequenceCompareTo(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
+    [InlineData("var comparer = Comparer<HeroReadModel>.Create((left, right) => ++right!.SortKey); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).SequenceCompareTo(new[] { items[0] }, comparer);", "", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().SequenceEqual(new[] { items[0], items[1] });", "other!.SortKey++;", "")]
+    public async Task SpanBoundaryComparerEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { {{effect}} return ReferenceEquals(this, other); }
+                public int CompareTo(HeroReadModel? other) { {{effect}} return 0; }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "List patterns evaluate source length, indexer and slice members")]
     [InlineData("_ = new TouchList(items[0]) is [var first];", "_model.SortKey++; return 1;", "", "", "PANEF143")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
