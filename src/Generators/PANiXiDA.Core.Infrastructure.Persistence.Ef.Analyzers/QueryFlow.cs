@@ -2436,6 +2436,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         ApplyTextFormatting(call, state, exceptional);
+        ApplyDirectDefaultComparer(call, state, exceptional);
         if (call.Method is { Name: "Equals", IsStatic: true, ContainingType.SpecialType: SpecialType.System_Object }
             && call.Argument(0) is { } left && call.Argument(1) is { } right)
         {
@@ -2566,6 +2567,31 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             state.RecordAsyncCallbacks(call.Operation);
         }
+    }
+
+    private void ApplyDirectDefaultComparer(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (call.Method.Name is not ("GetHashCode" or "Equals" or "Compare") || call.Argument(0) is not { } first)
+        {
+            return;
+        }
+
+        var methods = evaluator.DirectDefaultComparerMethods(call, first, state).ToArray();
+        var second = call.Argument(1);
+        if (methods.Length == 0 || IsNull(first) || (second is not null && IsNull(second)))
+        {
+            return;
+        }
+
+        var targets = methods.Select(method => (Target: (IOperation?)first,
+            Callback: DefaultComparerTarget(method, Operand(first, method), second is null ? default : Operand(second, method), state)));
+        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+
+        QueryValue.CallbackArgument Operand(IArgumentOperation argument, QueryValue.DefaultComparerCallback method) =>
+            new(evaluator.InputEvidence(argument, state), method.Components.IsDefaultOrEmpty ? evaluator.InputOrigins(argument, state) : ImmutableHashSet.Create<IOperation>(argument));
+
+        bool IsNull(IArgumentOperation argument) => evaluator.InputOrigins(argument, state) is { IsEmpty: false } origins
+            && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
     }
 
     private void ApplyObjectEquality(IInvocationOperation call, IArgumentOperation left, IArgumentOperation right, QueryState state,

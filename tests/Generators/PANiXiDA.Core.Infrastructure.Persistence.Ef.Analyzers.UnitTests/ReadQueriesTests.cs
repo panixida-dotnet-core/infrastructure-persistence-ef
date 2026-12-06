@@ -1477,6 +1477,46 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Direct default comparer calls dispatch to the actual evaluated operands")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("IEqualityComparer<HeroReadModel> comparer = EqualityComparer<HeroReadModel>.Default; _ = comparer.GetHashCode(items[0]);",
+        "SortKey++;", "", "", "PANEF143")]
+    [InlineData("Func<HeroReadModel, int> hash = EqualityComparer<HeroReadModel>.Default.GetHashCode; _ = hash(items[0]);",
+        "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<(HeroReadModel, int)>.Default.GetHashCode((items[0], 0));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(items[0], items[1]);", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(y: items[0], x: new HeroReadModel());", "", "other!.SortKey++;", "", "PANEF143")]
+    [InlineData("_ = Comparer<HeroReadModel>.Default.Compare(items[0], items[1]);", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("IComparer<HeroReadModel> comparer = Comparer<HeroReadModel>.Default; _ = comparer.Compare(items[0], items[1]);",
+        "", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(items[0], null);", "", "SortKey++;", "", "")]
+    [InlineData("_ = Comparer<HeroReadModel>.Default.Compare(items[0], null);", "", "", "SortKey++;", "")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(new HeroReadModel());", "SortKey++;", "", "", "")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "_ = SortKey;", "", "", "")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Create(ReferenceEquals, _ => 0).GetHashCode(items[0]);", "SortKey++;", "", "", "")]
+    [InlineData("try { _ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+    public async Task DirectDefaultComparerEffects(string operation, string hash, string equals, string compare, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Set constructors observe source methods used by default comparers")]
     [InlineData("_ = new HashSet<HeroReadModel>(items);", "SortKey++;", "", "PANEF143")]
     [InlineData("_ = new HashSet<HeroReadModel>(items, null);", "SortKey++;", "", "PANEF143")]

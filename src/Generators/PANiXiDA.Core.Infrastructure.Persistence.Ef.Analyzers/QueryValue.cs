@@ -1949,6 +1949,42 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
+    internal IEnumerable<DefaultComparerCallback> DirectDefaultComparerMethods(InvocationTarget call, IArgumentOperation first, QueryState state)
+    {
+        var method = call.Method;
+        var hashes = method is { Name: "GetHashCode", Parameters.Length: 1 };
+        var ordered = method is { Name: "Compare", Parameters.Length: 2 };
+        var equals = method is { Name: "Equals", Parameters.Length: 2 };
+        if (method.IsStatic || (!hashes && !ordered && !equals) || call.Receiver is not { } receiver)
+        {
+            yield break;
+        }
+
+        var factory = module.Type(ordered ? "System.Collections.Generic.Comparer`1" : "System.Collections.Generic.EqualityComparer`1");
+        var generic = module.Type(ordered ? "System.Collections.Generic.IComparer`1" : "System.Collections.Generic.IEqualityComparer`1");
+        var nongeneric = module.Type(ordered ? "System.Collections.IComparer" : "System.Collections.IEqualityComparer");
+        if (!PersistenceSymbols.IsDefinition(method.ContainingType, factory) && !PersistenceSymbols.IsDefinition(method.ContainingType, generic)
+            && !PersistenceSymbols.IsDefinition(method.ContainingType, nongeneric))
+        {
+            yield break;
+        }
+
+        foreach (var origin in InputOrigins(receiver, state).OfType<IPropertyReferenceOperation>())
+        {
+            if (!IsDefaultComparer(origin, factory) || ResolveTypeParameter(origin.Property.ContainingType.TypeArguments[0]) is not INamedTypeSymbol declared)
+            {
+                continue;
+            }
+
+            var actual = ExactReceiverType(first.Value, state);
+            foreach (var callback in DefaultComponentComparers(hashes && actual is not null ? actual : declared, hashes, !hashes, ordered))
+            {
+                var implementation = callback.Components.IsDefaultOrEmpty && actual is not null ? VirtualImplementation(actual, callback.Method) : null;
+                yield return implementation is null ? callback : new DefaultComparerCallback(implementation, callback.Components);
+            }
+        }
+    }
+
     private IEnumerable<DefaultComparerCallback> DefaultComponentComparers(INamedTypeSymbol type, bool hashes, bool compares, bool ordered,
         ImmutableArray<int> components = default)
     {
@@ -2075,9 +2111,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         var factory = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
         return InputOrigins(supplied, state).Any(origin => origin.ConstantValue is { HasValue: true, Value: null }
-            || origin is IPropertyReferenceOperation { Property: { Name: "Default", IsStatic: true } property }
-                && PersistenceSymbols.IsDefinition(property.ContainingType, factory));
+            || origin is IPropertyReferenceOperation property && IsDefaultComparer(property, factory));
     }
+
+    private static bool IsDefaultComparer(IPropertyReferenceOperation reference, INamedTypeSymbol? factory) =>
+        reference.Property is { Name: "Default", IsStatic: true } property && PersistenceSymbols.IsDefinition(property.ContainingType, factory);
 
     private IMethodSymbol? ObjectEqualityMethod(INamedTypeSymbol type, string name, ImmutableArray<SpecialType> parameterTypes)
     {
