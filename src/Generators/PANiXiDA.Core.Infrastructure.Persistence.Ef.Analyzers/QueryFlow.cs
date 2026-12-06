@@ -332,7 +332,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IFlowCaptureOperation capture:
                 CopyTupleValues(capture.Id, capture.Value.Type, capture.Value, state, state);
                 Assign(state, capture.Id, capture.Value);
-                state.BindStorage(capture.Id, Storage(capture.Value));
+                BindStorage(state, capture.Id, capture.Value);
                 break;
             case IArgumentOperation argument:
                 evaluator.CaptureEvaluation(argument, state);
@@ -372,7 +372,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 RecordCopiedElements(slice, [slice.Instance], state);
                 break;
             case ISimpleAssignmentOperation { IsRef: true } assignment when Storage(assignment.Target) is { } storage:
-                state.BindStorage(storage, Storage(assignment.Value));
+                BindStorage(state, storage, assignment.Value);
                 break;
             case ISimpleAssignmentOperation { Parent: IAnonymousObjectCreationOperation instance, Target: IPropertyReferenceOperation property } initializer:
                 Assign(state, new ObjectMember(instance, property.Property.OriginalDefinition), initializer.Value);
@@ -569,7 +569,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private IEnumerable<object> MemberOwners(IOperation owner, QueryState state)
     {
-        if (UsesValueMemberStorage(owner.Type) && Storage(owner) is { } storage && state.StorageTargets(storage) is { Count: > 0 } locations)
+        if (UsesValueMemberStorage(owner.Type) && StorageLocations(owner, state) is { Count: > 0 } locations)
         {
             return locations;
         }
@@ -599,9 +599,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var (member, owner) = target switch
         {
-            IFieldReferenceOperation { Field: { Type.IsReferenceType: true, ContainingType.IsTupleType: false } field, Instance: var instance }
-                => ((ISymbol?)field, instance),
-            IPropertyReferenceOperation { Property.Type.IsReferenceType: true } property when evaluator.IsAutoProperty(property.Property)
+            IFieldReferenceOperation { Field.ContainingType.IsTupleType: false } field
+                when field.Field.Type.IsReferenceType || UsesValueMemberStorage(field.Field.Type) => ((ISymbol?)field.Field, field.Instance),
+            IPropertyReferenceOperation property when (property.Property.Type.IsReferenceType || UsesValueMemberStorage(property.Property.Type))
+                && evaluator.IsAutoProperty(property.Property)
                 => (property.Property, property.Instance),
             _ => (null, null)
         };
@@ -611,6 +612,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var slots = MemberSlots(member, owner, input);
+        if (UsesValueMemberStorage(target.Type))
+        {
+            CopyValueMembers([.. slots.Cast<object>()], value, state, input);
+            return;
+        }
+
         var evidence = evaluator.Evaluate(value, input);
         var origins = value is null ? [] : evaluator.Origins(value, input);
         if (slots.Length == 1)
@@ -622,6 +629,21 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var slot in slots)
         {
             state.Assign(slot, state.Get(slot) & evidence, state.GetOrigins(slot).Union(origins));
+        }
+    }
+
+    private void CopyValueMembers(IReadOnlyCollection<object> locations, IOperation? value, QueryState state, QueryState input)
+    {
+        if (locations.Count == 0)
+        {
+            return;
+        }
+
+        var sources = value is null ? [] : MemberOwners(value, input).ToArray();
+        var original = locations.Count > 1 && ReferenceEquals(state, input) ? input.Copy() : input;
+        foreach (var location in locations)
+        {
+            state.CopyMemberValues(sources, location, original, replaces: locations.Count == 1);
         }
     }
 
@@ -872,6 +894,35 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         _ => null
     };
 
+    private ImmutableHashSet<object> StorageLocations(IOperation operation, QueryState state)
+    {
+        if (Storage(operation) is { } storage)
+        {
+            return state.StorageTargets(storage);
+        }
+
+        return operation switch
+        {
+            IFieldReferenceOperation field when UsesValueMemberStorage(field.Type) =>
+                [.. MemberSlots(field.Field, field.Instance, state)],
+            IPropertyReferenceOperation property when UsesValueMemberStorage(property.Type) && evaluator.IsAutoProperty(property.Property) =>
+                [.. MemberSlots(property.Property, property.Instance, state)],
+            _ => []
+        };
+    }
+
+    private void BindStorage(QueryState state, object target, IOperation source)
+    {
+        if (UsesValueMemberStorage(source.Type) && StorageLocations(source, state) is { Count: > 0 } locations)
+        {
+            state.BindStorageTargets(target, locations);
+        }
+        else
+        {
+            state.BindStorage(target, Storage(source));
+        }
+    }
+
     private bool IsRefCollectionElement(IPropertySymbol property) => (property.ReturnsByRef || property.ReturnsByRefReadonly)
         && (property.IsIndexer || evaluator.IsSpanEnumeratorCurrent(property));
 
@@ -998,13 +1049,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var storage = Storage(target);
         if (storage is not null && UsesValueMemberStorage(target.Type))
         {
-            var locations = state.StorageTargets(storage);
-            var sources = value is null ? [] : MemberOwners(value, input).ToArray();
-            var original = locations.Count > 1 && ReferenceEquals(state, input) ? input.Copy() : input;
-            foreach (var location in locations)
-            {
-                state.CopyMemberValues(sources, location, original, replaces: locations.Count == 1);
-            }
+            CopyValueMembers(state.StorageTargets(storage), value, state, input);
         }
 
         if (QueryValue.TupleVariable(target) is { } tupleVariable)
@@ -2080,9 +2125,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     {
                         entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
                     }
-                    else if (parameter.RefKind is RefKind.Ref or RefKind.Out && Storage(argument.Value) is { } callerStorage)
+                    else if (parameter.RefKind is RefKind.Ref or RefKind.Out && StorageLocations(argument.Value, state) is { Count: > 0 } locations)
                     {
-                        entry.BindStorage(parameter, callerStorage);
+                        entry.BindStorageTargets(parameter, locations);
                     }
                     else
                     {

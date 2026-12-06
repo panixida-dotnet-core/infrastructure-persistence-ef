@@ -727,6 +727,46 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Value-type fields and properties preserve the references of nested members")]
+    [InlineData("var box = new Box { Value = holder }; box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = new Holder { Model = items[0] } }; box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Property = holder }; box.Property.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; box.Nested.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; box.Nested.Value.Model = new(); copy.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; var copy = box.Value; copy.Model = new(); copy.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Value = holder }; holder.Model = new(); box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; box.Value = new Holder { Model = new() }; box.Value.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; box.Nested = new Outer { Value = new Holder { Model = new() } }; box.Nested.Value.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Value = holder }; var other = box; other.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; static void Edit(Holder value) => value.Model.SortKey++; Edit(box.Value);", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; static void Clear(Holder value) => value.Model = new(); Clear(box.Value); box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; ref var alias = ref box.Value; alias.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; ref var alias = ref box.Value; alias.Model = new(); box.Value.Model.SortKey++;", "")]
+    [InlineData("var box = new Box { Value = holder }; static void Clear(ref Holder value) => value.Model = new(); Clear(ref box.Value); box.Value.Model.SortKey++;", "")]
+    public async Task NestedStructMemberCopies(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var holder = new Holder { Model = items[0] };
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal struct Holder { public HeroReadModel Model; }
+            internal struct Outer { public Holder Value; }
+            internal sealed class Box
+            {
+                public Holder Value;
+                public Holder Property { get; set; }
+                public Outer Nested;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Using statements preserve the actual receiver of source disposal")]
     [InlineData("using (items[0]) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
     [InlineData("using var first = items[0]; return items;", "public void Dispose() => SortKey++;", "PANEF143")]
