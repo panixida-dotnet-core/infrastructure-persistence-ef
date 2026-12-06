@@ -4752,11 +4752,23 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.Where(static item => item > 0).ToArray();", "_model.SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("foreach (var value in input) { if (value > 0) break; }", "_model.SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true)]
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true, "return false;", "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.Where(static value => value > 0).ToArray();", "return new Cursor(_model);", "PANEF143", true,
+        "return false;", "_model.SortKey = int.MaxValue;")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+        "throw new InvalidOperationException();", "_model.SortKey = int.MaxValue;")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+        "return false;", "_model.SortKey = int.MaxValue; throw new InvalidOperationException();")]
+    [InlineData("_ = input.Take(1);", "return new Cursor(_model);", "", true, "return false;", "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "return new Cursor(_model);", "", true,
+        "return false;", "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "", true, "return false;", "_ = _model.SortKey;")]
     [InlineData("_ = input.Take(1);", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("_ = input.Count();", "_ = _model.SortKey;", "")]
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PANEF143")]
-    public async Task SourceEnumerableEffects(string statement, string iteratorBody, string expected, bool factory = false)
+    public async Task SourceEnumerableEffects(string statement, string iteratorBody, string expected, bool factory = false,
+        string advance = "_model.SortKey = int.MaxValue; return false;", string cleanup = "")
     {
         var getEnumerator = factory ? iteratorBody : iteratorBody + " yield return 1;";
         await AnalyzeAsync($$"""
@@ -4780,9 +4792,9 @@ public sealed class ReadQueriesTests
                 private readonly HeroReadModel _model = model;
                 public int Current => 1;
                 object System.Collections.IEnumerator.Current => Current;
-                public bool MoveNext() { _model.SortKey = int.MaxValue; return false; }
+                public bool MoveNext() { {{advance}} }
                 public void Reset() { }
-                public void Dispose() { }
+                void IDisposable.Dispose() { {{cleanup}} }
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
@@ -4844,6 +4856,24 @@ public sealed class ReadQueriesTests
     public async Task IteratorOrder(string body, string expected)
     {
         await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ var query = {Sorted}; {body} }}", expected);
+    }
+
+    [Theory(DisplayName = "Iterator order accounts for later writes to yielded references")]
+    [InlineData("foreach (var item in items) yield return item; items[0].SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("foreach (var item in items) yield return item; if (choice) items[0].SortKey++;", "PANEF143")]
+    [InlineData("try { foreach (var item in items) yield return item; } finally { items[0].SortKey++; }", "PANEF143")]
+    [InlineData("foreach (var item in items) { yield return item; item.SortKey++; }", "PANEF143")]
+    [InlineData("foreach (var item in items) yield return item; var alias = items[0]; alias.SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToArray(); foreach (var item in items) yield return item; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("foreach (var item in items) yield return item; var separate = new HeroReadModel(); separate.SortKey++;", "")]
+    [InlineData("foreach (var item in items) yield return item; Array.Reverse(items);", "")]
+    [InlineData("foreach (var item in items) yield return item; items[0] = new HeroReadModel();", "")]
+    [InlineData("foreach (var item in items) yield return item; items[0].SortKey = int.MaxValue;", "", true)]
+    public async Task IteratorYieldedReferenceEffects(string body, string expected, bool valueModel = false)
+    {
+        var model = valueModel ? "partial record struct" : "sealed partial record";
+        await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToArray(); {body} }}", expected,
+            $"internal {model} HeroReadModel {{ public int SortKey {{ get; set; }} }}", modelDeclaration: model);
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]

@@ -37,6 +37,11 @@ internal readonly struct EmptyCollection(IOperation instance)
     internal IOperation Instance { get; } = instance;
 }
 
+internal readonly struct YieldedElements(ControlFlowGraph scope)
+{
+    internal ControlFlowGraph Scope { get; } = scope;
+}
+
 internal sealed class QueryState
 {
     private readonly Dictionary<object, QueryValueState> _values;
@@ -86,6 +91,12 @@ internal sealed class QueryState
 
     internal void AssignReceiver(ControlFlowGraph scope, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
         Assign((scope, InstanceReferenceKind.ContainingTypeInstance), evidence, origins);
+
+    internal void RecordYield(YieldedElements storage, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
+    {
+        var yielded = new QueryValueState(evidence, origins);
+        _values[storage] = _values.TryGetValue(storage, out var prior) ? prior.Merge(yielded) : yielded;
+    }
 
     internal QueryEvidence ReceiverEvidence() => ReadReceiver()?.Evidence ?? QueryEvidence.None;
 
@@ -393,7 +404,7 @@ internal sealed class QueryState
         {
             var sharedElements = collections.SelectMany(ElementSources).ToImmutableHashSet();
             var affected = _copiedElements.Where(pair => pair.Value.Overlaps(sharedElements)).Select(pair => pair.Key);
-            InvalidateContents(sharedElements.Union(affected), QueryEvidence.Sorted);
+            InvalidateContents(sharedElements.Union(affected), QueryEvidence.Sorted, includeYieldedElements: true);
         }
     }
 
@@ -470,7 +481,7 @@ internal sealed class QueryState
         }
     }
 
-    internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated)
+    internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidence invalidated, bool includeYieldedElements = false)
     {
         if (invalidated.HasFlag(QueryEvidence.Mapped))
         {
@@ -483,7 +494,7 @@ internal sealed class QueryState
         foreach (var storage in _values.Keys.ToArray())
         {
             var value = _values[storage];
-            if (value.Origins.Overlaps(origins))
+            if ((includeYieldedElements || storage is not YieldedElements) && value.Origins.Overlaps(origins))
             {
                 _values[storage] = new QueryValueState(value.Evidence & ~invalidated, value.Origins);
             }
@@ -494,7 +505,8 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or ObjectMember { Symbol.ContainingType.IsAnonymousType: true }
+            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or YieldedElements
+                or ObjectMember { Symbol.ContainingType.IsAnonymousType: true }
                 ? MergeObservedValue(storage, other)
                 : Read(storage).Merge(other.Read(storage));
         }

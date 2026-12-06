@@ -25,9 +25,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         entry = entry.Copy();
         entry.UseScope(graph);
+        var yieldSlot = new YieldedElements(graph);
+        if (region.Kind == ControlFlowRegionKind.Root)
+        {
+            entry.Forget(yieldSlot);
+        }
+
         var outputs = new Dictionary<int, QueryState>();
         var edges = new Dictionary<ControlFlowBranch, QueryState>();
-        var yields = new Dictionary<int, (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)>();
         var exceptionalInputs = new Dictionary<int, Dictionary<(int, ControlFlowRegion?), QueryState>>();
         var filterFailures = region.Kind == ControlFlowRegionKind.Filter ? new Dictionary<int, QueryState>() : null;
         var escapedExceptions = captureExceptions ? new Dictionary<(int, ControlFlowRegion?), QueryState>() : null;
@@ -52,10 +57,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var canEscape = captureExceptions && mayThrow && !handlers.Any(handler => handler.Region.Kind == ControlFlowRegionKind.Catch
                 && evaluator.CatchesAllExceptions(handler.Region.ExceptionType));
             var exceptional = handlers.Length > 0 || canThrowInFilter || canEscape ? input.Copy() : null;
-            if (Process(block, input, exceptional, observed) is { } proof)
-            {
-                yields[block.Ordinal] = proof;
-            }
+            Process(block, input, exceptional, observed, yieldSlot);
 
             if (canThrowInFilter)
             {
@@ -83,7 +85,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var returns = edges.Where(pair => IsValueReturn(pair.Key)).ToArray();
-        var results = returns.Select(pair => pair.Value.Get(pair.Key)).Concat(yields.Values.Select(yielded => yielded.Evidence)).ToArray();
+        var yields = outputs.Values.Concat(escapedExceptions?.Values.AsEnumerable() ?? [])
+            .Where(state => state.HasValue(yieldSlot)).ToArray();
+        var results = returns.Select(pair => pair.Value.Get(pair.Key)).Concat(yields.Select(state => state.Get(yieldSlot))).ToArray();
         QueryEvidence? result = results.Length > 0
             ? results.Aggregate(QueryEvidence.Both, (left, right) => left & right) : null;
         var completed = region.Kind switch
@@ -96,7 +100,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var rejected = filterFailures is null ? null : Merge(filterFailures.Values.Concat(edges.Where(pair =>
             pair.Key.Semantics is ControlFlowBranchSemantics.StructuredExceptionHandling or ControlFlowBranchSemantics.Throw).Select(pair => pair.Value)));
         var origins = returns.SelectMany(pair => pair.Value.GetOrigins(pair.Key))
-            .Concat(yields.Values.SelectMany(yielded => yielded.Origins)).ToImmutableHashSet();
+            .Concat(yields.SelectMany(state => state.GetOrigins(yieldSlot))).ToImmutableHashSet();
         var storage = returnsReference ? returns.SelectMany(pair => pair.Value.StorageTargets(pair.Key)).ToImmutableHashSet() : [];
         return (result, completed, origins, storage, rejected, escapedExceptions is null ? null : Merge(escapedExceptions.Values));
 
@@ -388,21 +392,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return input;
     }
 
-    private (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? Process(BasicBlock block, QueryState state, QueryState? exceptional,
-        QueryState? observed)
+    private void Process(BasicBlock block, QueryState state, QueryState? exceptional, QueryState? observed, YieldedElements yieldSlot)
     {
-        QueryEvidence? result = null;
-        ImmutableHashSet<IOperation>.Builder? origins = null;
         foreach (var operation in block.Operations)
         {
             ApplyEffects(operation, state, exceptional, observed);
             if (operation is IReturnOperation { Kind: OperationKind.YieldReturn, ReturnedValue: { } yielded })
             {
-                result = (result ?? QueryEvidence.Both) & evaluator.Evaluate(yielded, state);
-                if (evaluator.HasReferenceElements)
-                {
-                    (origins ??= ImmutableHashSet.CreateBuilder<IOperation>()).UnionWith(evaluator.ElementCollectionOrigins(yielded, state));
-                }
+                var origins = evaluator.HasReferenceElements ? evaluator.ElementCollectionOrigins(yielded, state) : [];
+                state.RecordYield(yieldSlot, evaluator.Evaluate(yielded, state), origins);
             }
         }
 
@@ -410,8 +408,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             ApplyEffects(value, state, exceptional, observed);
         }
-
-        return result is { } evidence ? (evidence, origins?.ToImmutable() ?? []) : null;
     }
 
     private void ApplyEffects(IOperation operation, QueryState state, QueryState? exceptional, QueryState? observed)
@@ -3012,7 +3008,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryState? AnalyzeFunction(ControlFlowGraph function, IMethodSymbol method, IOperation call, QueryState state,
         bool enumerate = false, bool bindArguments = true, Callback callback = default, IOperation? receiver = null,
-        ImmutableArray<IOperation?> valueArguments = default, IMethodSymbol? constructedMethod = null, QueryState? exceptional = null)
+        ImmutableArray<IOperation?> valueArguments = default, IMethodSymbol? constructedMethod = null, QueryState? exceptional = null,
+        Action<QueryState>? onEscape = null)
     {
         var boundEvaluator = evaluator.WithMethodBinding(constructedMethod);
         var declaration = function.OriginalOperation.Syntax;
@@ -3160,10 +3157,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var returnsReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
             var result = new QueryFlow(function, boundEvaluator, cancellationToken, functions)
                 .AnalyzeRegion(function.Root, entry, observed ?? possibleCompletion, returnsReference: returnsReference,
-                    consumeReturnedSequences: callback.EnumeratesResult, captureExceptions: trackTaskFault || (exceptional is not null && !method.IsAsync));
-            if (!method.IsAsync && result.EscapedException is { } escaped)
+                    consumeReturnedSequences: callback.EnumeratesResult,
+                    captureExceptions: trackTaskFault || onEscape is not null || (exceptional is not null && !method.IsAsync));
+            if (result.EscapedException is { } escaped)
             {
-                exceptional?.Intersect(escaped);
+                if (!method.IsAsync)
+                {
+                    exceptional?.Intersect(escaped);
+                }
+
+                onEscape?.Invoke(escaped);
             }
             var completion = result.Completed;
             if (observed is not null)
@@ -3266,13 +3269,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                                 VisitOperation(result);
                             }
                             else if (result is IObjectCreationOperation { Type: INamedTypeSymbol enumeratorType } enumerator
-                                && evaluator.EnumeratorAdvance(enumeratorType) is { } advance
-                                && evaluator.SourceHelper(advance, dispatchResolved: true) is { } advanceMethod
-                                && SourceHelperGraph(advanceMethod) is { } advanceBody
-                                && AnalyzeFunction(advanceBody, advanceMethod, advanceBody.OriginalOperation, state, bindArguments: false,
-                                    receiver: enumerator, constructedMethod: advance, exceptional: exceptional) is { } advanced)
+                                && evaluator.EnumeratorAdvance(enumeratorType) is { } advance)
                             {
-                                state.ReplaceWith(advanced);
+                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, state, exceptional);
                             }
                         }
 
@@ -3341,6 +3340,31 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
         }
+    }
+
+    private void ApplyEnumerationCursor(IOperation receiver, INamedTypeSymbol type, IMethodSymbol advance, QueryState state,
+        QueryState? exceptional)
+    {
+        QueryState? failed = null;
+        var completed = Run(advance, state, exceptional is null ? null : escaped => failed = escaped);
+        var dispose = evaluator.EnumeratorDisposal(type, advance);
+        if (completed is not null && Run(dispose, completed, ReportFailure) is { } cleaned)
+        {
+            state.ReplaceWith(cleaned);
+        }
+
+        if (failed is not null && Run(dispose, failed, ReportFailure) is { } unwound)
+        {
+            ReportFailure(unwound);
+        }
+
+        QueryState? Run(IMethodSymbol? implementation, QueryState input, Action<QueryState>? capture) =>
+            evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+                ? AnalyzeFunction(body, method, body.OriginalOperation, input, bindArguments: false, receiver: receiver,
+                    constructedMethod: implementation, onEscape: capture)
+                : input.Copy();
+
+        void ReportFailure(QueryState escaped) => exceptional?.Intersect(escaped);
     }
 
     private void ApplyIteratorEvidence(IInvocationOperation call, QueryState state, QueryState? exceptional)

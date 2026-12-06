@@ -1673,6 +1673,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
+    internal IMethodSymbol? EnumeratorDisposal(INamedTypeSymbol type, IMethodSymbol advance)
+    {
+        var async = IsValueTask(advance.ReturnType);
+        var contract = module.Type(async ? "System.IAsyncDisposable" : "System.IDisposable");
+        var name = async ? "DisposeAsync" : "Dispose";
+        return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
+    }
+
     internal int? EagerCallbackCount(InvocationTarget call)
     {
         if (call.Method.Name == "For" && IsSynchronousParallel(call.Method)
