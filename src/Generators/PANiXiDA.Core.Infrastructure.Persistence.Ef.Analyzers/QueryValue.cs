@@ -410,7 +410,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return dictionaryRead && call.Argument("defaultValue") is { } fallback ? origins.Union(Origins(fallback, state)) : origins;
         }
 
-        if (method.IsGenericMethod && RunsCallbackAsTask(method))
+        if (HasTaskCallbackResult(method))
         {
             return state.GetOrigins(call.Operation).Where(origin => !IsTaskExpression(origin)).ToImmutableHashSet().Add(call.Operation);
         }
@@ -572,7 +572,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
 
-        if ((method.IsGenericMethod && RunsCallbackAsTask(method)) || IsSupportedAggregate(method))
+        if (HasTaskCallbackResult(method) || IsSupportedAggregate(method))
         {
             return state.Get(call.Operation);
         }
@@ -1073,9 +1073,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))
             || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task`1")));
 
+    internal bool IsTaskFactoryStart(IMethodSymbol method) => method is { Name: "StartNew", IsStatic: false }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.TaskFactory"))
+            || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.TaskFactory`1")));
+
     internal bool RunsCallbackAsTask(IMethodSymbol method) =>
         (method is { Name: "Run", IsStatic: true }
-            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task"))) || IsTaskContinuation(method);
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Threading.Tasks.Task")))
+        || IsTaskContinuation(method) || IsTaskFactoryStart(method);
+
+    internal bool HasTaskCallbackResult(IMethodSymbol method) => RunsCallbackAsTask(method)
+        && PersistenceSymbols.IsDefinition(method.ReturnType, module.Type("System.Threading.Tasks.Task`1"));
 
     internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
     {
@@ -1235,7 +1243,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var owner = call.Method.ContainingType;
         var name = call.Method.Name;
-        if (name is "SequenceEqual" or "SequenceEqualAsync" && IsLinq(owner))
+        if (name is "SequenceEqual" or "SequenceEqualAsync" && (IsLinq(owner) || IsMemoryExtension(call.Method)))
         {
             if (call.Source is { } first)
             {
@@ -1345,7 +1353,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var name = method.Name;
         if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")) || IsQueryable(type))
         {
-            return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name);
+            return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name)
+                || (!IsDeferredLinqSequence(method) && method.Parameters.Any(IsEqualityComparer));
         }
 
         return IsSynchronousParallel(method) || IsCollectionCallbackApi(method);
@@ -1358,7 +1367,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (s_collectionCallbackOperators.Contains(method.Name)
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
-        || (method.Name == "Sort" && IsMemoryExtension(method));
+        || (method.Name is "Sort" or "SequenceEqual" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
@@ -1368,11 +1377,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [];
         }
 
-        if (IsTaskContinuation(call.Method))
+        var continuation = IsTaskContinuation(call.Method);
+        if (continuation || IsTaskFactoryStart(call.Method))
         {
             return [.. signature.Parameters.Select(parameter =>
             {
-                var input = parameter.Ordinal == 0 ? call.Receiver : call.Argument("state");
+                var input = continuation && parameter.Ordinal == 0 ? call.Receiver : call.Argument("state");
                 return input is null ? new CallbackArgument(QueryEvidence.None, [])
                     : new CallbackArgument(InputEvidence(input, state), InputOrigins(input, state));
             })];
@@ -1443,19 +1453,40 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsCallbackParameter(IParameterSymbol? parameter) => CallbackSignature(parameter?.Type) is not null;
 
-    internal bool IsOrderingComparer(IParameterSymbol? parameter) => parameter is { Name: "comparer" }
+    private bool IsOrderingComparer(IParameterSymbol? parameter) => parameter is { Name: "comparer" }
         && (PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IComparer`1"))
             || PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.IComparer")));
 
-    internal bool MayCompareItems(InvocationTarget call) =>
-        ((IsLinq(call.Method.ContainingType) && IsLinqOrdering(call.Method.Name))
-            || (call.Method.Name == "Sort" && IsCollectionCallbackApi(call.Method))) && KnownElementCount(call.Source) is not < 2;
+    private bool IsEqualityComparer(IParameterSymbol? parameter) => parameter is not null
+        && PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IEqualityComparer`1"));
 
-    internal IEnumerable<IOperation> ComparerCallbacks(IOperation comparer, QueryState state) =>
-        InputOrigins(comparer, state).OfType<IInvocationOperation>()
-            .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true, Parameters.Length: 1 } method
-                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.Comparer`1")))
-            .SelectMany(factory => factory.Arguments).SelectMany(argument => CallableOrigins(argument, state));
+    internal bool UsesComparer(InvocationTarget call, IParameterSymbol? parameter)
+    {
+        var linq = IsLinq(call.Method.ContainingType);
+        if (IsOrderingComparer(parameter))
+        {
+            return ((linq && IsLinqOrdering(call.Method.Name)) || (call.Method.Name == "Sort" && IsCollectionCallbackApi(call.Method)))
+                && KnownElementCount(call.Source) is not < 2;
+        }
+
+        var comparesSpans = call.Method.Name == "SequenceEqual" && IsMemoryExtension(call.Method);
+        return (linq || comparesSpans) && IsEqualityComparer(parameter)
+            && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
+    }
+
+    internal IEnumerable<IOperation> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
+    {
+        var equality = IsEqualityComparer(call.Parameter(comparer));
+        var comparerType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
+        var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+        var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
+        return InputOrigins(comparer, state).OfType<IInvocationOperation>()
+            .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true } method
+                && PersistenceSymbols.IsDefinition(method.ContainingType, comparerType))
+            .SelectMany(factory => factory.Arguments)
+            .Where(argument => (!comparesOnly || argument.Parameter?.Ordinal == 0) && (!hashesOnly || argument.Parameter?.Ordinal == 1))
+            .SelectMany(argument => CallableOrigins(argument, state));
+    }
 
     private IMethodSymbol? CallbackSignature(ITypeSymbol? type)
     {
@@ -1469,7 +1500,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => IsLinq(method.ContainingType)
-        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method) && method.Parameters.Any(IsCallbackParameter)));
+        && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method)
+            && method.Parameters.Any(parameter => IsCallbackParameter(parameter) || IsEqualityComparer(parameter))));
 
     internal bool ExecutesCallbacksLocally(InvocationTarget call, QueryState state)
     {

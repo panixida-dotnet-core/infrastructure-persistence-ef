@@ -826,7 +826,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         var pending = state.Get(call.Operation);
         var origins = state.GetOrigins(call.Operation);
-        if (ApplyCallbackEffects(call, state, count: 1) && call.Method.IsGenericMethod)
+        if (ApplyCallbackEffects(call, state, count: 1) && evaluator.HasTaskCallbackResult(call.Method))
         {
             state.Assign(call.Operation, pending & state.Get(call.Operation), origins.Union(state.GetOrigins(call.Operation)));
         }
@@ -1553,7 +1553,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var result = state.Get(call.Operation);
                 var origins = state.GetOrigins(call.Operation);
                 state.Intersect(started);
-                if (call.Method.IsGenericMethod)
+                if (evaluator.HasTaskCallbackResult(call.Method))
                 {
                     state.Assign(call.Operation, result, origins);
                 }
@@ -1706,11 +1706,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(call.Operation, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, groupOrigins);
         }
 
-        var returnsResult = convertsCollection || (projectsElements && projectionSelector is null)
-            || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
+        var returnsResult = convertsCollection || (projectsElements && projectionSelector is null) || evaluator.HasTaskCallbackResult(call.Method);
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates,
             valueSelector ?? projectionSelector, keySelector);
-        if (count != 0 && evaluator.MayCompareItems(call))
+        if (count != 0)
         {
             invoked |= ApplyComparers(call, state);
         }
@@ -1760,7 +1759,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 var callback = new Callback(evaluator.CallbackArguments(call, argument, state), evaluator.EnumeratesCallbackResult(call, argument),
                     returnsResult || argument == valueSelector, aggregates: aggregates, returnsKey: argument == keySelector,
-                    preservesTaskResult: evaluator.IsTaskContinuation(call.Method));
+                    preservesTaskResult: evaluator.IsTaskContinuation(call.Method) || evaluator.IsTaskFactoryStart(call.Method));
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
             });
         return ApplyCallbackTargets(call, state, targets, count);
@@ -1768,22 +1767,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
     {
+        var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
+        if (comparers.Length == 0)
+        {
+            return false;
+        }
+
         var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
         if (call.Source is { } source)
         {
-            var selector = call.Argument("keySelector");
-            var selectors = selector is null ? [] : evaluator.CallableOrigins(selector, state);
-            if (selector is null || selectors.Count > 0 && selectors.All(target => IsIdentityProjection(target)))
+            var selectors = new[] { call.Argument("keySelector"), call.Argument("outerKeySelector"), call.Argument("innerKeySelector") }
+                .OfType<IArgumentOperation>();
+            if (selectors.All(selector => evaluator.CallableOrigins(selector, state) is { Count: > 0 } targets
+                    && targets.All(target => IsIdentityProjection(target))))
             {
-                var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped,
-                    ImmutableHashSet.Create(source));
+                var sources = evaluator.EnumerationSources(call).Concat(evaluator.DeferredSecondarySources(call)).Append(source).ToImmutableHashSet();
+                var evidence = sources.Aggregate(QueryEvidence.Mapped, (known, input) => known & evaluator.InputEvidence(input, state));
+                var element = new QueryValue.CallbackArgument(evidence, sources);
                 arguments = [element, element];
             }
         }
 
         var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
-        var targets = call.Operation.Arguments.Where(argument => evaluator.IsOrderingComparer(call.Parameter(argument)))
-            .SelectMany(argument => evaluator.ComparerCallbacks(argument, state))
+        var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target, Callback: callback));
         return ApplyCallbackTargets(call, state, targets, count: null);
     }

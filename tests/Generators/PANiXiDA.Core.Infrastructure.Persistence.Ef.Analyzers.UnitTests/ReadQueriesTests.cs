@@ -592,6 +592,47 @@ public sealed class ReadQueriesTests
             """, "");
     }
 
+    [Theory(DisplayName = "TaskFactory callbacks affect returned queries when the scheduled task completes")]
+    [InlineData("await Task.Factory.StartNew(() => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("var task = Task.Factory.StartNew(() => { query = " + Project + "; }); await task.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("query = " + Project + "; await Task.Factory.StartNew(() => { query = " + Sorted + "; });", "")]
+    [InlineData("query = " + Project + "; _ = await Task.Factory.StartNew(async () => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("var items = query.ToList(); await Task.Factory.StartNew(state => ((List<HeroReadModel>)state!)[0].SortKey++, items); query = items.AsQueryable();", "PANEF143")]
+    public async Task TaskFactoryCallbackEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel[]> Read() {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "A generic TaskFactory preserves the scheduled projection result")]
+    public async Task GenericTaskFactoryProjection()
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel> Read() => await new TaskFactory<HeroReadModel>().StartNew(() => {Project}.First());", "");
+    }
+
+    [Theory(DisplayName = "Local set operators observe callbacks wrapped by the equality comparer factory")]
+    [InlineData("_ = new[] { 1, 2 }.Distinct(comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.Distinct(comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Distinct(comparer);", "")]
+    [InlineData("_ = Array.Empty<int>().Distinct(comparer).ToArray();", "")]
+    [InlineData("_ = new[] { 1, 2 }.Union(new[] { 3 }, comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.ToHashSet(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.SequenceEqual(new[] { 1, 2 }, comparer);", "")]
+    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = new[] { 1, 2 }.SequenceEqual(new[] { 1, 2 }, equals);", "PANEF143")]
+    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = Enumerable.SequenceEqual(new[] { 1, 2 }, new[] { 1, 2 }, equals);", "PANEF143")]
+    public async Task EqualityComparerCallbackEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<int>.Create((left, right) => left == right, _ => { items[0].SortKey++; return 0; });
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
