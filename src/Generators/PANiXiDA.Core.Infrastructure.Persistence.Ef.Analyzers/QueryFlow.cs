@@ -2163,6 +2163,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         ApplyStoredComparers(call, state, exceptional);
 
+        if (ApplyCollectionContains(call, state, exceptional))
+        {
+            return;
+        }
+
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
             RecordCopiedElements(call.Operation, [chunkSource], state);
@@ -2518,12 +2523,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var bulk = call.Method.Name is "UnionWith" or "ExceptWith" or "IntersectWith" or "SymmetricExceptWith";
-        var values = evaluator.IsDictionary(call.Method.ContainingType) ? evaluator.KeyOrigins(owners, state) : owners;
-        var origins = evaluator.InputOrigins(value, state).Union(values);
-        var item = new QueryValue.CallbackArgument(evaluator.InputEvidence(value, state) & QueryEvidence.Mapped, origins);
-        var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
-        var targets = owners.SelectMany(Callbacks);
-        ApplyCallbackTargets(call.Operation, state, targets, count: null, exceptional);
+        ApplyStoredComparers(call.Operation, owners, value, state, exceptional, bulk);
 
         if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
         {
@@ -2532,10 +2532,39 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.Forget(new EmptyCollection(owner));
             }
         }
+    }
+
+    private bool ApplyCollectionContains(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (!evaluator.UsesCollectionContains(call.Method) || call.Source is not { } source || call.SecondInput is not { } value)
+        {
+            return false;
+        }
+
+        var origins = evaluator.InputOrigins(source, state);
+        var sets = origins.Where(origin => origin is IObjectCreationOperation && evaluator.IsSet(origin.Type)).ToImmutableHashSet();
+        if (sets.IsEmpty)
+        {
+            return false;
+        }
+
+        ApplyStoredComparers(call.Operation, sets, value, state, exceptional, bulk: false);
+        return sets.Count == origins.Count;
+    }
+
+    private void ApplyStoredComparers(IOperation call, ImmutableHashSet<IOperation> owners, IOperation value, QueryState state,
+        QueryState? exceptional, bool bulk)
+    {
+        var candidate = new QueryValue.CallbackArgument(evaluator.InputEvidence(value, state) & QueryEvidence.Mapped,
+            evaluator.InputOrigins(value, state));
+        ApplyCallbackTargets(call, state, owners.SelectMany(Callbacks), count: null, exceptional);
 
         IEnumerable<(IOperation? Target, Callback Callback)> Callbacks(IOperation owner)
         {
             var compare = bulk || state.Get(new EmptyCollection(owner)) != QueryEvidence.Both;
+            var entries = evaluator.IsDictionary(owner.Type) ? evaluator.KeyOrigins([owner], state).ToImmutableHashSet() : ImmutableHashSet.Create(owner);
+            var item = new QueryValue.CallbackArgument(candidate.Evidence, candidate.Origins.Union(entries));
+            var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
             var equality = evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: true)), state, equality: true,
                 hashesOnly: !compare);
             var explicitCallbacks = compare ? equality.Concat(evaluator.ComparerCallbacks(
@@ -2550,10 +2579,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 yield break;
             }
 
-            var candidate = new QueryValue.CallbackArgument(item.Evidence, evaluator.InputOrigins(value, state));
-            var entries = evaluator.IsDictionary(creation.Type)
-                ? evaluator.KeyOrigins([owner], state).ToImmutableHashSet() : ImmutableHashSet.Create(owner);
-            var incumbent = new QueryValue.CallbackArgument(item.Evidence, entries);
+            var incumbent = new QueryValue.CallbackArgument(candidate.Evidence, entries);
             foreach (var method in evaluator.DefaultCollectionComparerMethods(creation, state, compare))
             {
                 var equalityMethod = method.Name == "Equals" || method.ExplicitInterfaceImplementations.Any(member => member.Name == "Equals");

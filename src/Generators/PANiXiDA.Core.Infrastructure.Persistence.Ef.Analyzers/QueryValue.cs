@@ -578,6 +578,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && method.Name is "Add" or "TryAdd" or "Contains" or "ContainsKey" or "TryGetValue" or "Remove"
             or "UnionWith" or "IntersectWith" or "ExceptWith" or "SymmetricExceptWith";
 
+    internal bool UsesCollectionContains(IMethodSymbol method) => method is { Name: "Contains", Parameters.Length: 2, IsStatic: true }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
     private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
@@ -590,7 +593,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         method is { Name: "ToImmutableArray" or "CreateRange", IsStatic: true, TypeArguments.Length: 1, Parameters.Length: 1 }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Immutable.ImmutableArray"));
 
-    private bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
+    internal bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.ISet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlySet`1"));

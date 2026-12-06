@@ -754,11 +754,42 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Enumerable.Contains uses the stored comparer of a collection fast path")]
+    [InlineData("_ = Enumerable.Contains(set, 1);", "", "PANEF143")]
+    [InlineData("IEnumerable<int> source = set; _ = source.Contains(1);", "", "PANEF143")]
+    [InlineData("_ = Enumerable.Contains(value: 1, source: set);", "", "PANEF143")]
+    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(set, 1);", "", "PANEF143")]
+    [InlineData("_ = Enumerable.Contains(choice ? set : new[] { 1 }.AsEnumerable(), 1);", "", "PANEF143")]
+    [InlineData("_ = Enumerable.Contains(set, 1, comparer: null);", "", "")]
+    [InlineData("_ = Enumerable.Contains(set, 1, EqualityComparer<int>.Default);", "", "")]
+    [InlineData("_ = Enumerable.Contains(new[] { 1 }, 1);", "", "")]
+    [InlineData("try { _ = Enumerable.Contains(set, 1); } catch { }", "throw new Exception();", "PANEF143")]
+    public async Task EnumerableContainsStoredComparer(string statement, string afterWrite, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<int>.Create((left, right) =>
+                {
+                    if (choice) { items[0].SortKey = int.MaxValue; {{afterWrite}} }
+                    return left == right;
+                }, value => value);
+                var set = new HashSet<int>(new[] { 1 }, comparer);
+                {{statement}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Set and dictionary operations follow their implicit default comparer")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]);", "SortKey = int.MaxValue;", "", "", "PANEF143")]
     [InlineData("var set = new HashSet<HeroReadModel>(comparer: null); set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
     [InlineData("ISet<HeroReadModel> set = new HashSet<HeroReadModel>(EqualityComparer<HeroReadModel>.Default); set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(new HeroReadModel()); _ = set.Contains(items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var set = new HashSet<HeroReadModel>(new[] { new HeroReadModel() }); _ = Enumerable.Contains(set, items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var set = new HashSet<HeroReadModel>(new[] { items[0] }, ReferenceEqualityComparer.Instance); _ = Enumerable.Contains(set, new HeroReadModel());", "", "SortKey++;", "", "")]
+    [InlineData("var set = new HashSet<HeroReadModel>(new[] { items[0] }, ReferenceEqualityComparer.Instance); _ = Enumerable.Contains(set, new HeroReadModel(), null);", "", "SortKey++;", "", "PANEF143")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]); _ = set.Contains(new HeroReadModel());", "", "SortKey++;", "", "PANEF143")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]); _ = set.Count;", "", "SortKey++;", "", "")]
     [InlineData("var set = new HashSet<HeroReadModel>(ReferenceEqualityComparer.Instance); set.Add(items[0]);", "SortKey++;", "", "", "")]
