@@ -935,7 +935,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private IEnumerable<IOperation> MaterializedOrigins(IEnumerable<IOperation> sources, QueryState state) =>
         evaluator.CollectionElementSources(sources.SelectMany(source => evaluator.InputOrigins(source, state)), state)
-            .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin) || evaluator.IsTupleZip(origin));
+            .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin) || evaluator.ProducesTupleElements(origin, state));
 
     private void AddKey(IOperation dictionary, IOperation key, QueryState state)
     {
@@ -1243,7 +1243,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (evaluator.IsDeferredCallbackApi(reference.Method) || evaluator.HasDeferredSecondarySources(reference.Method)
                 || evaluator.IsAsyncSequenceTerminal(reference.Method) || evaluator.RunsCallbackAsTask(reference.Method)
-                || evaluator.IsChunk(reference.Method))
+                || evaluator.IsChunk(reference.Method) || evaluator.ProducesTupleElements(reference.Method))
             {
                 if (!functions.DeferredMethods.TryGetValue(call, out var references))
                 {
@@ -1274,9 +1274,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state)
     {
-        if (evaluator.IsTupleZip(call.Method) && evaluator.ExecutesCallbacksLocally(call, state))
+        if (CapturesTupleInputs(call, state))
         {
-            evaluator.CaptureTupleZipInputs(call, state);
+            evaluator.CaptureTupleInputs(call, state);
         }
 
         if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
@@ -1301,7 +1301,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.Selector(call) is { } selector && call.Source is { } selectedFrom)
         {
             var targets = evaluator.CallableOrigins(selector, state);
-            var identity = targets.Count > 0 && targets.All(IsIdentityProjection);
+            var indexed = IsIndexedSequence(selectedFrom, state);
+            var identity = targets.Count > 0 && targets.All(target => IsIdentityProjection(target) || indexed && IsIdentityProjection(target, 1));
             var evidence = identity
                 ? evaluator.InputEvidence(selectedFrom, state) : QueryEvidence.None;
             var origins = convertsCollection ? [] : evaluator.InputOrigins(selectedFrom, state).Add(call.Operation);
@@ -1452,12 +1453,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return targets.Count != 1 || !targets.SetEquals(evaluator.Origins(source, state));
     }
 
-    private bool IsIdentityProjection(IOperation target) => target switch
+    private bool CapturesTupleInputs(QueryValue.InvocationTarget call, QueryState state) => evaluator.IsTupleIndex(call.Method)
+        || evaluator.ProducesTupleElements(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
+
+    private bool IsIndexedSequence(IOperation source, QueryState state)
+    {
+        var origins = evaluator.InputOrigins(source, state);
+        return origins.Count > 0 && origins.All(origin => origin is IInvocationOperation call
+            && (evaluator.IsTupleIndex(call.TargetMethod) || (functions.DeferredMethods.TryGetValue(call, out var methods)
+                && methods.All(method => evaluator.IsTupleIndex(method.Method)))));
+    }
+
+    private bool IsIdentityProjection(IOperation target, int? tupleItem = null) => target switch
     {
         IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
-            IdentitySelector.ReturnsElement(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol),
+            IdentitySelector.ReturnsElement(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, tupleItem),
         IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local
-            when LocalFunctionGraph(local.Method.OriginalDefinition) is { } function => IdentitySelector.ReturnsElement(function, local.Method.OriginalDefinition),
+            when LocalFunctionGraph(local.Method.OriginalDefinition) is { } function => IdentitySelector.ReturnsElement(function, local.Method.OriginalDefinition, tupleItem),
         _ => false
     };
 
@@ -1836,9 +1848,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         void Visit(QueryValue.InvocationTarget call)
         {
             var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
-            var tupleZip = evaluator.IsTupleZip(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
+            var tupleSource = CapturesTupleInputs(call, state);
             var chunk = evaluator.IsChunk(call.Method);
-            if ((localCallback || tupleZip || chunk) && call.Source is { } deferredSource)
+            if ((localCallback || tupleSource || chunk) && call.Source is { } deferredSource)
             {
                 foreach (var input in evaluator.InputOrigins(deferredSource, state).OfType<IInvocationOperation>())
                 {
@@ -1849,7 +1861,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             foreach (var input in evaluator.DeferredSecondarySources(call)
                 .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
             {
-                if (localCallback || tupleZip)
+                if (localCallback || tupleSource)
                 {
                     VisitOperation(input);
                 }
@@ -1864,9 +1876,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyCallbackEffects(call, state, count: null);
             }
 
-            if (tupleZip)
+            if (tupleSource)
             {
-                evaluator.CaptureTupleZipInputs(call, state);
+                evaluator.CaptureTupleInputs(call, state);
             }
 
             if (chunk && call.Source is { } chunkSource)

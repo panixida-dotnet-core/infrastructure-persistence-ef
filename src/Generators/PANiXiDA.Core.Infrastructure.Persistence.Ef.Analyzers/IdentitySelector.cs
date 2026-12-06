@@ -6,15 +6,30 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal static class IdentitySelector
 {
-    internal static bool ReturnsElement(ControlFlowGraph graph, IMethodSymbol selector)
+    internal static bool ReturnsElement(ControlFlowGraph graph, IMethodSymbol selector, int? tupleItem = null)
     {
-        if (selector.Parameters.Length == 0
-            || !SymbolEqualityComparer.Default.Equals(selector.Parameters[0].Type, selector.ReturnType))
+        if (selector.Parameters.Length == 0)
         {
             return false;
         }
 
         var element = selector.Parameters[0];
+        var resultType = element.Type;
+        if (tupleItem is { } index)
+        {
+            if (element.Type is not INamedTypeSymbol { IsTupleType: true } tuple || index >= tuple.TupleElements.Length)
+            {
+                return false;
+            }
+
+            resultType = tuple.TupleElements[index].Type;
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(resultType, selector.ReturnType))
+        {
+            return false;
+        }
+
         var assignments = new Dictionary<object, List<IOperation>>();
         var blocks = graph.Blocks.Where(block => block.IsReachable).ToArray();
         foreach (var block in blocks)
@@ -51,25 +66,27 @@ internal static class IdentitySelector
         var returns = blocks.Where(block => block.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return
             || block.ConditionalSuccessor?.Semantics == ControlFlowBranchSemantics.Return).ToArray();
         var active = new HashSet<object>();
-        return returns.Length > 0 && returns.All(block => IsElement(block.BranchValue));
+        return returns.Length > 0 && returns.All(block => IsElement(block.BranchValue, tupleItem));
 
-        bool IsElement(IOperation? value) => value switch
+        bool IsElement(IOperation? value, int? component) => value switch
         {
-            IParameterReferenceOperation parameter => SymbolEqualityComparer.Default.Equals(parameter.Parameter, element),
-            IConversionOperation { Conversion.IsIdentity: true } conversion => IsElement(conversion.Operand),
-            ILocalReferenceOperation local => IsAssignedElement(local.Local),
-            IFlowCaptureReferenceOperation capture => IsAssignedElement(capture.Id),
+            IParameterReferenceOperation parameter => component is null && SymbolEqualityComparer.Default.Equals(parameter.Parameter, element),
+            IFieldReferenceOperation { Field.ContainingType.IsTupleType: true } field when component is not null
+                => QueryValue.TupleElementIndex(field.Field) == component && IsElement(field.Instance, null),
+            IConversionOperation { Conversion.IsIdentity: true } conversion => IsElement(conversion.Operand, component),
+            ILocalReferenceOperation local => IsAssignedElement(local.Local, component),
+            IFlowCaptureReferenceOperation capture => IsAssignedElement(capture.Id, component),
             _ => false
         };
 
-        bool IsAssignedElement(object storage)
+        bool IsAssignedElement(object storage, int? component)
         {
             if (!assignments.TryGetValue(storage, out var values) || !active.Add(storage))
             {
                 return false;
             }
 
-            var result = values.All(IsElement);
+            var result = values.All(value => IsElement(value, component));
             active.Remove(storage);
             return result;
         }
@@ -79,6 +96,7 @@ internal static class IdentitySelector
     {
         ILiteralOperation or IParameterReferenceOperation or ILocalReferenceOperation or IFlowCaptureReferenceOperation => true,
         IConversionOperation { OperatorMethod: null } conversion => IsPure(conversion.Operand),
+        IFieldReferenceOperation { Field.ContainingType.IsTupleType: true } field => IsPure(field.Instance),
         IUnaryOperation { OperatorMethod: null } unary => IsPure(unary.Operand),
         IBinaryOperation { OperatorMethod: null } binary => IsPure(binary.LeftOperand) && IsPure(binary.RightOperand),
         _ => false

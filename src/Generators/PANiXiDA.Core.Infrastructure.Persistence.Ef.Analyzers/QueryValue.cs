@@ -393,7 +393,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return origins.Add(call.Operation);
         }
 
-        if (IsChunk(method) || IsTupleZip(method) || IsDeferredGrouping(method)
+        if (IsChunk(method) || ProducesTupleElements(method) || IsDeferredGrouping(method)
             || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
@@ -494,7 +494,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return RepeatCount(call) is <= 0 ? QueryEvidence.Both : Evaluate(call.Argument("element"), state) & QueryEvidence.Mapped;
         }
 
-        if (IsChunk(method))
+        if (IsChunk(method) || IsTupleIndex(method))
         {
             return InputEvidence(call.Source, state);
         }
@@ -824,10 +824,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return -1;
     }
 
-    internal bool IsTupleZip(IMethodSymbol method) => method.Name == "Zip" && IsLinq(method.ContainingType)
+    private bool IsTupleZip(IMethodSymbol method) => method.Name == "Zip" && IsLinq(method.ContainingType)
         && method.Parameters.All(parameter => parameter.Name != "resultSelector");
 
-    internal bool IsTupleZip(IOperation operation) => operation is IInvocationOperation call && IsTupleZip(call.TargetMethod);
+    internal bool IsTupleIndex(IMethodSymbol method) => method is { Name: "Index", IsStatic: true, TypeArguments.Length: 1, Parameters.Length: 1 }
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
+
+    internal bool ProducesTupleElements(IMethodSymbol method) => IsTupleZip(method) || IsTupleIndex(method);
+
+    internal bool ProducesTupleElements(IOperation operation, QueryState state) => operation is IInvocationOperation call
+        && (ProducesTupleElements(call.TargetMethod) || state.HasValue((call, 1)));
 
     internal bool IsChunk(IMethodSymbol method) => method.Name == "Chunk" && IsLinq(method.ContainingType);
 
@@ -844,12 +850,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ => null
     };
 
-    internal void CaptureTupleZipInputs(InvocationTarget call, QueryState state)
+    internal void CaptureTupleInputs(InvocationTarget call, QueryState state)
     {
+        if (IsTupleIndex(call.Method))
+        {
+            Capture(1, call.Source);
+            return;
+        }
+
         var parameters = call.Method.Parameters;
         for (var index = 0; index < parameters.Length; index++)
         {
-            var input = index == 0 ? call.Source : call.Argument(parameters[index].Name);
+            Capture(index, index == 0 ? call.Source : call.Argument(parameters[index].Name));
+        }
+
+        void Capture(int index, IOperation? input)
+        {
             if (input is not null)
             {
                 var origins = CollectionElementSources(InputOrigins(input, state), state).ToImmutableHashSet();
@@ -884,7 +900,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (origin is IInvocationOperation call && IsTupleZip(call.TargetMethod))
+            if (origin is IInvocationOperation call && ProducesTupleElements(call, state))
             {
                 var input = (call, index);
                 evidence &= state.Get(input);
@@ -1472,7 +1488,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 return false;
             }
 
-            var sequence = IsTupleZip(invocation.TargetMethod) || IsChunk(invocation.TargetMethod);
+            var sequence = ProducesTupleElements(invocation, state) || IsChunk(invocation.TargetMethod);
             if (!sequence && !IsDeferredCallbackApi(invocation.TargetMethod))
             {
                 return false;

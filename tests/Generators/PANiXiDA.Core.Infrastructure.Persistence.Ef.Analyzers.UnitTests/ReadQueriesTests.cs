@@ -426,6 +426,32 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Indexed tuples preserve the matching mapper's item")]
+    [InlineData("return " + Project + ".AsEnumerable().Index().First().Item;", "")]
+    [InlineData("return " + Project + ".AsEnumerable().Index().ToArray()[0].Item;", "")]
+    [InlineData("var (_, item) = " + Project + ".AsEnumerable().Index().First(); return item;", "")]
+    [InlineData("return new[] { new HeroReadModel() }.Index().First().Item;", "PANEF145")]
+    public async Task IndexedTupleProjection(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel Read() {{ {statements} }}", expected);
+    }
+
+    [Fact(DisplayName = "Async indexing preserves the projected element")]
+    public async Task IndexedAsyncTupleProjection()
+    {
+        await AnalyzeAsync($"public async Task<HeroReadModel> Read() => (await {Project}.AsAsyncEnumerable().Index().FirstAsync()).Item;", "");
+    }
+
+    [Theory(DisplayName = "Removing the index preserves the source order and item references")]
+    [InlineData(Sorted, "return source.AsEnumerable().Index().Select(pair => pair.Item).ToArray();", "")]
+    [InlineData(Project, "return source.AsEnumerable().Index().Select(pair => pair.Item).ToArray();", "PANEF143")]
+    [InlineData(Sorted, "var items = source.ToArray(); items.Index().First().Item.SortKey++; return items;", "PANEF143")]
+    public async Task IndexedTupleOrder(string source, string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var source = {source}; {statements} }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
