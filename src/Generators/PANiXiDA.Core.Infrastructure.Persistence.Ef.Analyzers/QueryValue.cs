@@ -187,7 +187,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ => false
     };
 
-    internal IMethodSymbol? SourceHelper(IMethodSymbol? method)
+    internal IMethodSymbol? SourceHelper(IMethodSymbol? method, bool dispatchResolved = false)
     {
         if (method is not
             {
@@ -196,7 +196,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     or MethodKind.ExplicitInterfaceImplementation,
                 IsAbstract: false, IsExtern: false
             }
-            || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
+            || (!dispatchResolved && (method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))
         {
             return null;
         }
@@ -212,6 +212,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return definition;
     }
+
+    internal bool CatchesAllExceptions(ITypeSymbol? type) => type is null or { SpecialType: SpecialType.System_Object }
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Exception"));
 
     internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
     {
@@ -357,7 +360,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
     }
 
-    internal IEnumerable<IOperation> CollectionConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
+    internal IEnumerable<ComparerCallback> CollectionConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var count = KnownElementCount(source);
         if (count == 0)
@@ -367,7 +370,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return creation.Arguments.Where(argument => IsEqualityComparer(argument.Parameter)
                 || count is not 1 && IsOrderingComparer(argument.Parameter))
-            .SelectMany(argument => ComparerCallbacks(InputOrigins(argument, state), state, IsEqualityComparer(argument.Parameter), hashesOnly: count == 1));
+            .SelectMany(argument => ComparerCallbacks(InputOrigins(argument, state), state, IsEqualityComparer(argument.Parameter),
+                hashesOnly: count == 1, comparerContract: argument.Parameter?.Type));
     }
 
     internal IEnumerable<IArgumentOperation> CollectionComparerArguments(IObjectCreationOperation creation) => IsComparerCollection(creation.Type)
@@ -1543,24 +1547,61 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }
 
-    internal IEnumerable<IOperation> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
+    internal IEnumerable<ComparerCallback> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
     {
-        var equality = IsEqualityComparer(call.Parameter(comparer));
+        var parameter = call.Parameter(comparer);
+        var equality = IsEqualityComparer(parameter);
         var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
-        return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly);
+        return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly, parameter?.Type);
     }
 
-    internal IEnumerable<IOperation> ComparerCallbacks(IEnumerable<IOperation> comparerOrigins, QueryState state, bool equality,
-        bool comparesOnly = false, bool hashesOnly = false)
+    internal IEnumerable<ComparerCallback> ComparerCallbacks(IEnumerable<IOperation> comparerOrigins, QueryState state, bool equality,
+        bool comparesOnly = false, bool hashesOnly = false, ITypeSymbol? comparerContract = null)
     {
-        var comparerType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
-        return comparerOrigins.OfType<IInvocationOperation>()
-            .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true } method
-                && PersistenceSymbols.IsDefinition(method.ContainingType, comparerType))
-            .SelectMany(factory => factory.Arguments)
-            .Where(argument => (!comparesOnly || argument.Parameter?.Ordinal == 0) && (!hashesOnly || argument.Parameter?.Ordinal == 1))
-            .SelectMany(argument => CallableOrigins(argument, state));
+        var factoryType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
+        var contractType = module.Type(equality ? "System.Collections.Generic.IEqualityComparer`1" : "System.Collections.Generic.IComparer`1");
+        var nonGenericContract = equality ? null : module.Type("System.Collections.IComparer");
+        foreach (var origin in comparerOrigins)
+        {
+            if (origin is IInvocationOperation { TargetMethod: { Name: "Create", IsStatic: true } method } factory
+                && PersistenceSymbols.IsDefinition(method.ContainingType, factoryType))
+            {
+                foreach (var argument in factory.Arguments.Where(argument => (!comparesOnly || argument.Parameter?.Ordinal == 0)
+                    && (!hashesOnly || argument.Parameter?.Ordinal == 1)))
+                {
+                    foreach (var callback in CallableOrigins(argument, state))
+                    {
+                        yield return new ComparerCallback(callback);
+                    }
+                }
+
+                continue;
+            }
+
+            if (origin.Type is not INamedTypeSymbol type || (!type.IsSealed && origin is not IObjectCreationOperation))
+            {
+                continue;
+            }
+
+            var contracts = type.AllInterfaces.Where(contract => comparerContract is null
+                ? PersistenceSymbols.IsDefinition(contract, contractType) || PersistenceSymbols.IsDefinition(contract, nonGenericContract)
+                : PersistenceSymbols.Equal(contract, comparerContract));
+            foreach (var member in contracts.SelectMany(contract => contract.GetMembers().OfType<IMethodSymbol>()))
+            {
+                var applicable = member.Name switch
+                {
+                    "Compare" or "Equals" => !hashesOnly,
+                    "GetHashCode" => !comparesOnly,
+                    _ => false
+                };
+                if (applicable && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
+                    && SourceHelper(implementation, dispatchResolved: true) is not null)
+                {
+                    yield return new ComparerCallback(origin, implementation);
+                }
+            }
+        }
     }
 
     private IMethodSymbol? CallbackSignature(ITypeSymbol? type)
@@ -1925,6 +1966,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && first.TypeArguments.Zip(second.TypeArguments, TypesEqual).All(equal => equal),
             _ => false
         };
+    }
+
+    internal readonly struct ComparerCallback(IOperation operation, IMethodSymbol? method = null)
+    {
+        internal IOperation Operation { get; } = operation;
+        internal IMethodSymbol? Method { get; } = method;
     }
 
     internal readonly struct CallbackArgument(QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryEvidence? initialEvidence = null)

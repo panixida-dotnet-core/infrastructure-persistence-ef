@@ -736,6 +736,59 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Local enumeration follows source comparer implementations and captured receivers")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PANEF143")]
+    [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items));", "")]
+    [InlineData("_ = new[] { 1 }.OrderBy(value => value, new Ordering(items)).ToArray();", "")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering([new()])).ToArray();", "")]
+    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, new Ordering(items));", "PANEF143")]
+    [InlineData("var set = new SortedSet<int>(new Ordering(items)); set.Add(1); set.Add(2);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Distinct(new Equality(items)).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.Contains(2, new Equality(items));", "")]
+    [InlineData("_ = new[] { 1 }.Contains(2, new ComparingEquality(items));", "PANEF143")]
+    public async Task SourceComparerImplementations(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Ordering : IComparer<int>
+            {
+                private readonly HeroReadModel[] _items;
+                public Ordering(HeroReadModel[] items) => _items = items;
+                int IComparer<int>.Compare(int left, int right)
+                {
+                    _items[0].SortKey++;
+                    return left.CompareTo(right);
+                }
+            }
+            internal sealed class Equality : IEqualityComparer<int>
+            {
+                private readonly HeroReadModel[] _items;
+                public Equality(HeroReadModel[] items) => _items = items;
+                public bool Equals(int left, int right) => left == right;
+                int IEqualityComparer<int>.GetHashCode(int value) => value + ++_items[0].SortKey;
+            }
+            internal sealed class ComparingEquality : IEqualityComparer<int>
+            {
+                private readonly HeroReadModel[] _items;
+                public ComparingEquality(HeroReadModel[] items) => _items = items;
+                bool IEqualityComparer<int>.Equals(int left, int right)
+                {
+                    _items[0].SortKey++;
+                    return left == right;
+                }
+                public int GetHashCode(int value) => value;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
@@ -2101,6 +2154,21 @@ public sealed class ReadQueriesTests
     public async Task CatchPaths(string statement, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statement} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "Caller exception handlers observe effects of synchronous helpers on throwing paths")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } void Outer() => Change(); try { Outer(); } catch { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; GC.KeepAlive(choice); query = " + Sorted + "; } } try { Change(); } catch { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch (Exception) when (choice) { return query.ToArray(); }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch { query = " + Sorted + "; }", "")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } Change();", "")]
+    [InlineData("void Change() { if (choice) { try { query = " + Project + "; throw new Exception(); } catch { query = prior; } } } try { Change(); } catch { }", "")]
+    [InlineData("void Change() { if (choice) { try { throw new Exception(); } finally { query = " + Project + "; } } } try { Change(); } catch { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { query = prior; } } } try { Change(); } catch { }", "PANEF143")]
+    public async Task HelperExceptionalPaths(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statements} return query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Constant loop conditions exclude impossible backward edges")]
