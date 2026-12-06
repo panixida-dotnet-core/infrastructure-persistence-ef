@@ -267,6 +267,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? implementation.ConstructedFrom.Construct(target.TypeArguments.ToArray()) : implementation;
     }
 
+    internal ISymbol? DynamicInstanceMember(IOperation receiver, string name, QueryState state)
+    {
+        for (var type = ExactReceiverType(receiver, state); type is not null; type = type.BaseType)
+        {
+            var members = type.GetMembers(name);
+            if (!members.IsEmpty)
+            {
+                return members.FirstOrDefault(member => !member.IsStatic && member.DeclaredAccessibility == Accessibility.Public
+                    && (member is IFieldSymbol || member is IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public }));
+            }
+        }
+
+        return null;
+    }
+
     internal IMethodSymbol? ObjectToString(INamedTypeSymbol type)
     {
         var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("ToString")

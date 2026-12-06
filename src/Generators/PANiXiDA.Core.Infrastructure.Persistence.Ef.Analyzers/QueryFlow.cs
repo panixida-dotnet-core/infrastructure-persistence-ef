@@ -240,7 +240,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
-                or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true });
+                or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true }
+                || CanOverflow(operation));
+
+    private static bool CanOverflow(IOperation operation)
+    {
+        var type = operation.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0] : operation.Type;
+        if (type?.TypeKind is not (TypeKind.Dynamic or TypeKind.Enum) && type?.SpecialType is not
+            (SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
+                or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+                or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Decimal))
+        {
+            return false;
+        }
+
+        return operation is IConversionOperation { IsChecked: true, Conversion.IsImplicit: false }
+                conversion && (conversion.Conversion.IsNumeric || type.TypeKind is TypeKind.Enum or TypeKind.Dynamic
+                    || conversion.Operand.Type?.TypeKind is TypeKind.Enum or TypeKind.Dynamic)
+            || operation is IUnaryOperation { IsChecked: true, OperatorKind: UnaryOperatorKind.Minus }
+                or ICompoundAssignmentOperation { IsChecked: true } or IIncrementOrDecrementOperation { IsChecked: true }
+                or IBinaryOperation { IsChecked: true, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply };
+    }
 
     private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(ControlFlowRegion start,
         ControlFlowRegion limit, List<ControlFlowRegion> finalizers)
@@ -520,7 +541,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
                 CompleteTasks(task, state, exceptional);
                 break;
-            case IPropertyReferenceOperation property when ReadsProperty(property):
+            case IPropertyReferenceOperation property when property.Property.ReturnsByRef || ReadsMember(property):
                 if (property.Property.ContainingType.IsAnonymousType
                     || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state, exceptional: exceptional)
                         && property.Property.Type.IsReferenceType))
@@ -528,6 +549,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     ReadMember(property, property.Property, property.Instance, state);
                 }
 
+                break;
+            case IDynamicMemberReferenceOperation { Instance: { } owner } member
+                when ReadsMember(member) && (member.Parent is not IDynamicInvocationOperation invoke || invoke.Operation != member):
+                ApplyDynamicMemberRead(member, owner, state, exceptional);
                 break;
             case IEventAssignmentOperation { EventReference: IEventReferenceOperation eventReference } eventAssignment:
                 var accessor = eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod;
@@ -1861,16 +1886,32 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         state.StoreSourceResult(operation, state.Get(operation), state.GetOrigins(operation));
     }
 
-    private static bool ReadsProperty(IPropertyReferenceOperation property)
+    private static bool ReadsMember(IOperation target)
     {
-        IOperation target = property;
         while (target.Parent is ITupleOperation tuple)
         {
             target = tuple;
         }
 
-        return property.Property.ReturnsByRef || target.Parent is not IAssignmentOperation assignment
+        return target.Parent is not IAssignmentOperation assignment
             || assignment.Target != target || assignment is not (ISimpleAssignmentOperation or IDeconstructionAssignmentOperation);
+    }
+
+    private void ApplyDynamicMemberRead(IDynamicMemberReferenceOperation operation, IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        switch (evaluator.DynamicInstanceMember(receiver, operation.MemberName, state))
+        {
+            case IFieldSymbol field:
+                ReadMember(operation, field, receiver, state);
+                return;
+            case IPropertySymbol property when ApplyAccessor(operation, property.GetMethod, receiver, state, exceptional: exceptional):
+                return;
+            case IPropertySymbol property when evaluator.IsAutoProperty(property):
+                ReadMember(operation, property, receiver, state);
+                return;
+        }
+
+        InvalidateDynamicInput(receiver, state);
     }
 
     private void ApplyDelegate(IInvocationOperation call, QueryState state, QueryState? exceptional)

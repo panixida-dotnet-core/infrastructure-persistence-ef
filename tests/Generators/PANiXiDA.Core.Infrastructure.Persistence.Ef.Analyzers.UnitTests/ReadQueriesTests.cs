@@ -1216,6 +1216,35 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Dynamic reads observe an actual source getter and retain plain field and property behavior")]
+    [InlineData("_ = ((dynamic)items[0]).Touch;", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; _ = model.Touch;", "SortKey++;", "PANEF143")]
+    [InlineData("dynamic holder = new Holder { Model = items[0] }; _ = holder.Model.Touch;", "SortKey++;", "PANEF143")]
+    [InlineData("_ = ((dynamic)items[0]).Touch;", "_ = SortKey;", "")]
+    [InlineData("_ = ((dynamic)items[0]).SortKey;", "SortKey++;", "")]
+    [InlineData("_ = ((dynamic)items[0]).Label;", "SortKey++;", "")]
+    [InlineData("_ = ((dynamic)new HeroReadModel()).Touch;", "SortKey++;", "")]
+    [InlineData("try { _ = ((dynamic)items[0]).Touch; } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    public async Task DynamicGetterEffects(string statement, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class Holder { public required HeroReadModel Model { get; init; } }
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public readonly string Label = "hero";
+                public int Touch { get { {{effect}} return SortKey; } }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "String concatenation observes the implicit source ToString on its operands")]
     [InlineData("""_ = "model: " + items[0];""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = items[0] + " model";""", "SortKey++;", "PANEF143")]
@@ -2999,6 +3028,39 @@ public sealed class ReadQueriesTests
     public async Task HelperExceptionalPaths(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statements} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "Checked built-in operations preserve state at a caught overflow")]
+    [InlineData("_ = checked(value + 1);", "", "PANEF143")]
+    [InlineData("_ = checked(value - 1);", "", "PANEF143")]
+    [InlineData("_ = checked(value * 2);", "", "PANEF143")]
+    [InlineData("_ = checked(-value);", "", "PANEF143")]
+    [InlineData("_ = checked((byte)value);", "", "PANEF143")]
+    [InlineData("checked { value++; }", "", "PANEF143")]
+    [InlineData("checked { value += 1; }", "", "PANEF143")]
+    [InlineData("_ = unchecked(value + 1);", "", "")]
+    [InlineData("_ = checked(value == 1);", "", "")]
+    [InlineData("_ = checked((long)value);", "", "")]
+    [InlineData("_ = checked((double)value + 1);", "", "")]
+    [InlineData("_ = checked(value + 1);", "query = sorted;", "")]
+    public async Task CheckedOverflowPaths(string statement, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(int value)
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change(int value)
+                {
+                    query = candidate;
+                    {{statement}}
+                    query = sorted;
+                }
+                try { Change(value); } catch (OverflowException) { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Caller handlers observe mutations from exceptional delegate paths")]
