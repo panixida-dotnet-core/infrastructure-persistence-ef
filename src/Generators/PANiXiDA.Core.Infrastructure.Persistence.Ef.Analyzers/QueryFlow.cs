@@ -1893,17 +1893,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
-                if (implementation.IsImplicitlyDeclared && implementation.Name == "ToString" && type.IsRecord
-                    && functions.ActivePrintedRecords.Add(operand))
+                if (implementation.IsImplicitlyDeclared && implementation.Name == "ToString" && type.IsRecord)
                 {
-                    try
-                    {
-                        ApplyRecordPrinting(type, type, call, operand, state, exceptional);
-                    }
-                    finally
-                    {
-                        functions.ActivePrintedRecords.Remove(operand);
-                    }
+                    ApplySynthesizedRecordPrinting(type, call, operand, state, exceptional);
                 }
 
                 return;
@@ -1921,8 +1913,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         InvalidateExposedValue(operand, state, value.Type);
     }
 
+    private void ApplySynthesizedRecordPrinting(INamedTypeSymbol type, IOperation call, IOperation receiver,
+        QueryState state, QueryState? exceptional, QueryValue.CallbackArgument? element = null)
+    {
+        if (!functions.ActivePrintedRecords.Add(receiver))
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyRecordPrinting(type, type, call, receiver, state, exceptional, element);
+        }
+        finally
+        {
+            functions.ActivePrintedRecords.Remove(receiver);
+        }
+    }
+
     private void ApplyRecordPrinting(INamedTypeSymbol type, INamedTypeSymbol actualType, IOperation call, IOperation receiver,
-        QueryState state, QueryState? exceptional)
+        QueryState state, QueryState? exceptional, QueryValue.CallbackArgument? element)
     {
         if (evaluator.RecordPrintMembers(type) is not { } print)
         {
@@ -1937,7 +1947,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (type.BaseType is { IsRecord: true } parent)
         {
-            ApplyRecordPrinting(parent, actualType, call, receiver, state, exceptional);
+            ApplyRecordPrinting(parent, actualType, call, receiver, state, exceptional, element);
         }
 
         foreach (var member in type.GetMembers())
@@ -1967,7 +1977,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
             {
                 var token = captureValue ? body.OriginalOperation : call;
-                var callback = new Callback([], enumeratesResult: false, returnsResult: captureValue);
+                var callback = new Callback([], enumeratesResult: false, returnsResult: captureValue, boundReceiver: element);
                 if (AnalyzeFunction(body, method, token, state, bindArguments: false, receiver: receiver, constructedMethod: implementation,
                     callback: callback, exceptional: exceptional) is { } result)
                 {
@@ -2204,10 +2214,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (element is INamedTypeSymbol { IsSealed: true } type && evaluator.ObjectToString(type) is { } implementation)
             {
-                if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not null)
+                var receiver = new QueryValue.CallbackArgument(evaluator.InputEvidence(values, state) & QueryEvidence.Mapped,
+                    ImmutableHashSet.Create<IOperation>(values));
+                if (implementation.IsImplicitlyDeclared && type.IsRecord)
                 {
-                    var receiver = new QueryValue.CallbackArgument(evaluator.InputEvidence(values, state) & QueryEvidence.Mapped,
-                        ImmutableHashSet.Create<IOperation>(values));
+                    ApplySynthesizedRecordPrinting(type, call.Operation, values, state, exceptional, receiver);
+                }
+                else if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not null)
+                {
                     var callback = new Callback([], enumeratesResult: false, returnsResult: false, sourceMethod: implementation, boundReceiver: receiver);
                     ApplyCallbackTargets(call.Operation, state, [(values, callback)], evaluator.KnownElementCount(values), exceptional);
                 }
@@ -2743,7 +2757,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var asyncEnumeration = asyncTerminal || (call.Method.Name == "MoveNextAsync" && evaluator.IsTaskExpression(call.Operation));
         foreach (var source in evaluator.EnumerationSources(call))
         {
-            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional, QueryValue.ReadsEnumeratedElements(call));
+            ApplyDeferredEffects(source, state, asyncEnumeration ? null : exceptional, QueryValue.ReadsEnumeratedElements(call),
+                QueryValue.AdvancesAtMostOnce(call));
         }
 
         ApplyStoredComparers(call, state, exceptional);
@@ -3721,15 +3736,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
         || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
-    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional, bool readsElements = true) =>
+    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional, bool readsElements = true, bool atMostOne = false) =>
         ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional,
-            source is IArgumentOperation argument ? argument.Parameter?.Type : source.Type, readsElements);
+            source is IArgumentOperation argument ? argument.Parameter?.Type : source.Type, readsElements, atMostOne);
 
     private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null, ITypeSymbol? inputType = null,
-        bool readsElements = true)
+        bool readsElements = true, bool atMostOne = false)
     {
         var pending = new Queue<IOperation>(origins.Where(IsDeferredOrigin));
         readsElements |= pending.OfType<IInvocationOperation>().Any(invocation => evaluator.DeferredReadsEnumeratedElements(invocation.TargetMethod));
+        var singleAdvance = atMostOne && pending.All(origin => origin is IObjectCreationOperation);
         var visited = new HashSet<IOperation>();
         while (pending.Count > 0)
         {
@@ -3767,7 +3783,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                                 && evaluator.EnumeratorAdvance(enumeratorType) is { } advance)
                             {
                                 var current = readsElements ? evaluator.EnumeratorCurrent(enumeratorType, implementation.ReturnType as INamedTypeSymbol) : null;
-                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, current, state, exceptional);
+                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, current, state, exceptional, singleAdvance);
                             }
                         }
 
@@ -3839,16 +3855,44 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private void ApplyEnumerationCursor(IOperation receiver, INamedTypeSymbol type, IMethodSymbol advance, IMethodSymbol? current, QueryState state,
-        QueryState? exceptional)
+        QueryState? exceptional, bool atMostOne)
     {
         QueryState? failed = null;
+        QueryState? completed = null;
         Action<QueryState>? capture = exceptional is null ? null : CaptureFailure;
-        var completed = Run(advance, state, capture, returnsResult: current is not null, out var outcomes);
-        if (completed is not null && current is not null && (outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: false })))
+
+        var entry = state;
+        while (Run(advance, entry, capture, returnsResult: true, out var outcomes) is { } advanced)
         {
-            var read = Run(current, completed, capture, returnsResult: false, out _);
-            completed = outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: true })
-                ? Merge(new[] { completed, read }.OfType<QueryState>()) : read;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: true }))
+            {
+                completed = Merge(new[] { completed, advanced }.OfType<QueryState>());
+            }
+
+            if (!outcomes.IsEmpty && outcomes.All(origin => origin.ConstantValue is { HasValue: true, Value: false }))
+            {
+                break;
+            }
+
+            if (Run(current, advanced, capture, returnsResult: false, out _) is not { } next)
+            {
+                break;
+            }
+
+            completed = Merge(new[] { completed, next }.OfType<QueryState>());
+            if (atMostOne)
+            {
+                break;
+            }
+
+            next.Intersect(entry);
+            if (next.SameAs(entry))
+            {
+                break;
+            }
+
+            entry = next;
         }
 
         var dispose = evaluator.EnumeratorDisposal(type, advance);

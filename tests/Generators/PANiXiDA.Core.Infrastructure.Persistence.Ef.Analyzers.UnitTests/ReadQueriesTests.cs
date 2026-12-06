@@ -1611,6 +1611,15 @@ public sealed class ReadQueriesTests
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey;", "PANEF143")]
     [InlineData("_ = string.Concat(\"item\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
     [InlineData("_ = string.Format(\"{0}\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "public int Shown => SortKey == 1 ? SortKey = int.MaxValue : SortKey;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(',', new[] { items[0] });""", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = string.Concat<HeroReadModel>(items);", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = string.Concat<HeroReadModel>(Array.Empty<HeroReadModel>());", "public int Shown => ++SortKey;", "")]
+    [InlineData("_ = string.Concat<HeroReadModel>(new[] { new HeroReadModel() });", "public int Shown => ++SortKey;", "")]
+    [InlineData("_ = string.Concat<HeroReadModel>(items);", "public int Shown => SortKey;", "")]
+    [InlineData("_ = string.Concat<HeroReadModel>(items);", "private int Hidden => ++SortKey;", "")]
+    [InlineData("""try { _ = string.Join<HeroReadModel>(",", items); } catch (InvalidOperationException) { }""",
+        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PANEF143")]
     [InlineData("_ = $\"{new HeroReadModel()}\";", "public int Shown => ++SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "private int Hidden => ++SortKey;", "")]
@@ -1654,6 +1663,33 @@ public sealed class ReadQueriesTests
             {
                 public int SortKey { get; set; }
                 public override int Shown => ++SortKey;
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Generic string joining prints the actual stored members of record elements")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task JoinedRecordMemberEffects(string model, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var wrappers = new[] { new Box({{model}}) };
+                _ = string.Join<Box>(",", wrappers);
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { SortKey++; return "hero"; }
+            }
+            internal sealed record Box
+            {
+                public Box(HeroReadModel model) => Model = model;
+                public HeroReadModel Model { get; }
             }
             """);
     }
@@ -5347,6 +5383,49 @@ public sealed class ReadQueriesTests
                 private bool AdvanceOnce() => !_advanced && (_advanced = true);
                 public void Reset() { }
                 void IDisposable.Dispose() { {{cleanup}} }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Source enumerators propagate receiver changes between advancement and element reads")]
+    [InlineData("_ = input.Count();", "_current.SortKey = int.MaxValue; _current = _target; return ++_step < 3;", "return 1;", "", "PANEF143")]
+    [InlineData("_ = input.Count();", "if (++_step >= 3) { _current.SortKey++; return false; } _current = _target; return true;", "return 1;", "", "PANEF143")]
+    [InlineData("_ = input.ToArray();", "_current.SortKey++; return ++_step < 3;", "_current = _target; return 1;", "", "PANEF143")]
+    [InlineData("_ = input.Count();", "_current.SortKey++; return ++_step < 3;", "_current = _target; return 1;", "", "")]
+    [InlineData("_ = input.Count();", "_current.SortKey++; _current = _target; return false;", "return 1;", "", "")]
+    [InlineData("_ = input.First();", "_current.SortKey++; _current = _target; return ++_step < 3;", "return 1;", "", "")]
+    [InlineData("_ = input.Any();", "_current.SortKey++; _current = _target; return ++_step < 3;", "return 1;", "", "")]
+    [InlineData("_ = input.First(value => value == 3);", "_current.SortKey++; _current = _target; return ++_step < 4;", "return _step;", "", "PANEF143")]
+    [InlineData("_ = input.Count();", "if (++_step == 3) return false; _current = _target; return true;", "return 1;", "_current.SortKey++;", "PANEF143")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }",
+        "if (++_step == 3) throw new InvalidOperationException(); _current = _target; return true;", "return 1;", "_current.SortKey++;", "PANEF143")]
+    public async Task RepeatedSourceEnumerationEffects(string operation, string advance, string current, string dispose, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                IEnumerable<int> input = new TouchSequence(items[0]);
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchSequence(HeroReadModel model) : IEnumerable<int>
+            {
+                public IEnumerator<int> GetEnumerator() => new Cursor(model);
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed class Cursor(HeroReadModel model) : IEnumerator<int>
+            {
+                private readonly HeroReadModel _target = model;
+                private HeroReadModel _current = new();
+                private int _step;
+                public int Current { get { {{current}} } }
+                object System.Collections.IEnumerator.Current => Current;
+                public bool MoveNext() { {{advance}} }
+                public void Reset() { }
+                void IDisposable.Dispose() { {{dispose}} }
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);

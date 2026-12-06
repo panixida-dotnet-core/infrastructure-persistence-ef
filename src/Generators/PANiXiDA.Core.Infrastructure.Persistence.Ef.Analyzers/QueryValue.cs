@@ -1712,6 +1712,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ => true
     };
 
+    internal static bool AdvancesAtMostOnce(InvocationTarget call) => call.Argument("predicate") is null
+        && call.Method.Name is "Any" or "AnyAsync" or "First" or "FirstAsync" or "FirstOrDefault" or "FirstOrDefaultAsync" or "MoveNext" or "MoveNextAsync";
+
     internal bool DeferredReadsEnumeratedElements(IMethodSymbol method) => IsLinq(method.ContainingType)
         && method.Name is "Where" or "TakeWhile" or "SkipWhile" or "Distinct" or "DistinctBy" or "Union" or "UnionBy"
             or "Intersect" or "IntersectBy" or "Except" or "ExceptBy";
