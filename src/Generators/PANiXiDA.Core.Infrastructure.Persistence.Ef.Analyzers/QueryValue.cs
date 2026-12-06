@@ -1391,6 +1391,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IInvocationOperation wrapper when IsLinq(wrapper.TargetMethod.ContainingType)
                 && wrapper.TargetMethod.Name is "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable"
                 => KnownElementCount(new InvocationTarget(wrapper).Source),
+            IInvocationOperation wrapper when wrapper.TargetMethod is { Name: "AsSpan", Parameters.Length: 1 } && IsMemoryExtension(wrapper.TargetMethod)
+                => KnownElementCount(new InvocationTarget(wrapper).Source),
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
                 when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
                 => list.Initializer?.Expressions.Count ?? 0,
@@ -1438,7 +1440,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (s_collectionCallbackOperators.Contains(method.Name)
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
-        || (method.Name is "Sort" or "Contains" or "SequenceEqual" && IsMemoryExtension(method));
+        || (method.Name is "Sort" or "BinarySearch" or "Contains" or "SequenceEqual" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
@@ -1534,6 +1536,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool UsesComparer(InvocationTarget call, IParameterSymbol? parameter)
     {
         var linq = IsLinq(call.Method.ContainingType);
+        if (call.Method.Name == "BinarySearch" && IsCollectionCallbackApi(call.Method))
+        {
+            var length = call.Argument("count") ?? call.Argument("length");
+            return (IsOrderingComparer(parameter) || (parameter?.Name == "comparer" && IsMemoryExtension(call.Method)))
+                && length?.Value.ConstantValue is not { HasValue: true, Value: 0 } && KnownElementCount(call.Source) is not 0;
+        }
+
         if (IsOrderingComparer(parameter))
         {
             var name = call.Method.Name;
@@ -1553,7 +1562,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var equality = IsEqualityComparer(parameter);
         var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
-        return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly, parameter?.Type);
+        var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)
+            ? module.Type("System.Collections.Generic.IComparer`1")?.Construct(call.Method.TypeArguments[0]) : parameter?.Type;
+        return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly, contract);
     }
 
     internal IEnumerable<ComparerCallback> ComparerCallbacks(IEnumerable<IOperation> comparerOrigins, QueryState state, bool equality,
@@ -1773,7 +1784,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsMemory(ITypeSymbol? type) => IsWritableMemory(type)
         || PersistenceSymbols.IsDefinition(type, module.Type("System.ReadOnlyMemory`1"));
 
-    private bool IsMemoryExtension(IMethodSymbol method) =>
+    internal bool IsMemoryExtension(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.MemoryExtensions"));
 
     private bool IsMemoryMarshal(IMethodSymbol method) =>

@@ -1986,11 +1986,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (call.Method.Name is "Contains" or "ContainsAsync" && call.SecondInput is { } searched)
             {
-                arguments = [Element(source), new QueryValue.CallbackArgument(evaluator.InputEvidence(searched, state), evaluator.InputOrigins(searched, state))];
+                arguments = [Element(source), Value(searched)];
             }
             else if (call.Method.Name is "SequenceEqual" or "SequenceEqualAsync" && call.SecondInput is { } second)
             {
                 arguments = [Element(source), Element(second)];
+            }
+            else if (call.Method.Name == "BinarySearch" && (call.Argument("item") ?? call.Argument("value")) is { } sought)
+            {
+                arguments = evaluator.IsMemoryExtension(call.Method) ? [Value(sought), Element(source)] : [Element(source), Value(sought)];
             }
             else
             {
@@ -2014,6 +2018,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         QueryValue.CallbackArgument Element(IOperation sequence) =>
             new(evaluator.InputEvidence(sequence, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(sequence));
+
+        QueryValue.CallbackArgument Value(IOperation value) =>
+            new(evaluator.InputEvidence(value, state), evaluator.InputOrigins(value, state));
     }
 
     private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)

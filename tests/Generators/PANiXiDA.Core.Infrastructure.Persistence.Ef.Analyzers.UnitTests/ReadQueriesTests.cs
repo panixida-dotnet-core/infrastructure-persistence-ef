@@ -739,6 +739,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Local enumeration follows source comparer implementations and captured receivers")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PANEF143")]
     [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(1, new Ordering(items));", "PANEF143")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items));", "")]
     [InlineData("_ = new[] { 1 }.OrderBy(value => value, new Ordering(items)).ToArray();", "")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering([new()])).ToArray();", "")]
@@ -787,6 +788,56 @@ public sealed class ReadQueriesTests
                 public int GetHashCode(int value) => value;
             }
             """);
+    }
+
+    [Theory(DisplayName = "Binary searches invoke the bound comparer for nonempty ranges")]
+    [InlineData("new List<int> { 1, 2 }.BinarySearch(1, comparer)", "PANEF143")]
+    [InlineData("new List<int> { 1 }.BinarySearch(1, comparer)", "PANEF143")]
+    [InlineData("new List<int>().BinarySearch(1, comparer)", "")]
+    [InlineData("new List<int> { 1 }.BinarySearch(0, 0, 1, comparer)", "")]
+    [InlineData("Array.BinarySearch(new[] { 1 }, 1, comparer)", "PANEF143")]
+    [InlineData("Array.BinarySearch(new[] { 1 }, 0, 0, 1, comparer)", "")]
+    [InlineData("Array.BinarySearch(Array.Empty<int>(), 1, comparer)", "")]
+    [InlineData("new[] { 1 }.AsSpan().BinarySearch(1, comparer)", "PANEF143")]
+    [InlineData("Array.Empty<int>().AsSpan().BinarySearch(1, comparer)", "")]
+    public async Task BinarySearchComparerEffects(string search, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = Comparer<int>.Create((left, right) =>
+                {
+                    items[0].SortKey = int.MaxValue;
+                    return left.CompareTo(right);
+                });
+                _ = {{search}};
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Binary searches preserve the searched value and element operand ordering")]
+    [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("Array.BinarySearch(new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
+    [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "left", "")]
+    [InlineData("new[] { new HeroReadModel() }.AsSpan().BinarySearch(items[0], comparer)", "left", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsSpan().BinarySearch(items[0], comparer)", "right", "")]
+    public async Task BinarySearchComparerOperands(string search, string operand, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = Comparer<HeroReadModel>.Create((left, right) =>
+                {
+                    {{operand}}!.SortKey = int.MaxValue;
+                    return 0;
+                });
+                _ = {{search}};
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
