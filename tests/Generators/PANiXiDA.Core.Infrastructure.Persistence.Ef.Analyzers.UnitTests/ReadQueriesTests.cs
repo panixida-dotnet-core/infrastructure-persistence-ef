@@ -1508,6 +1508,45 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Synthesized record formatting follows the values it prints")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public readonly HeroReadModel Model;", "SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "private readonly HeroReadModel _model; public HeroReadModel Model => _model;", "SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{new Outer(box)}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box(new HeroReadModel()); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "SortKey++;", "")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "_ = SortKey;", "")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "private readonly HeroReadModel _model;", "SortKey++;", "")]
+    [InlineData("var box = new Box(items[0]); try { _ = $\"{box}\"; } catch (InvalidOperationException) { }", "public HeroReadModel Model { get; }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task PrintedRecordValueEffects(string operation, string members, string formatter, string expected)
+    {
+        var assigned = members.Contains("_model", StringComparison.Ordinal) ? "_model" : "Model";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{formatter}} return "hero"; }
+            }
+            internal sealed record Box
+            {
+                public Box(HeroReadModel model) => {{assigned}} = model;
+                {{members}}
+            }
+            internal sealed record Outer
+            {
+                public Outer(Box value) => Value = value;
+                public Box Value { get; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Synthesized record formatting evaluates readable instance members")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey;", "PANEF143")]
     [InlineData("_ = string.Concat(\"item\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
@@ -1644,6 +1683,33 @@ public sealed class ReadQueriesTests
                 int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) { {{compare}} return 0; }
             }
             """);
+    }
+
+    [Theory(DisplayName = "Dictionary indexers use the comparer stored by the actual dictionary")]
+    [InlineData("_ = map[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = map[key: 1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("IReadOnlyDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("IDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("var alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("map[1] = 2;", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("var added = new Dictionary<int, int>(comparer); added[1] = 0; _ = added[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("try { _ = map[1]; } catch (InvalidOperationException) { }",
+        "if (a == b) { items[0].SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("var other = new Dictionary<int, int> { [1] = 0 }; _ = other[1];", "items[0].SortKey++;", "")]
+    [InlineData("_ = map[1];", "_ = items[0].SortKey;", "")]
+    [InlineData("map.Clear(); try { _ = map[1]; } catch (KeyNotFoundException) { }", "items[0].SortKey++;", "")]
+    public async Task DictionaryIndexerComparerEffects(string operation, string comparison, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<int>.Create((a, b) => { {{comparison}} return a == b; }, value => value);
+                var map = new Dictionary<int, int>(new[] { new KeyValuePair<int, int>(1, 0) }, comparer);
+                {{operation}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Set constructors observe source methods used by default comparers")]

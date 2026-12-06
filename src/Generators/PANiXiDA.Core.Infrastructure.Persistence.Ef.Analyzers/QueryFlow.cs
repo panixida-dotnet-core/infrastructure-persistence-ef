@@ -662,6 +662,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 CompleteTasks(task, state, exceptional);
                 break;
             case IPropertyReferenceOperation property when property.Property.ReturnsByRef || ReadsMember(property):
+                ApplyDictionaryIndexerComparers(property, state, exceptional);
                 if (property.Property.ContainingType.IsAnonymousType
                     || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state, exceptional: exceptional)
                         && property.Property.Type.IsReferenceType))
@@ -1461,10 +1462,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
-        if (target is IPropertyReferenceOperation { Instance: { } map, Property.IsIndexer: true, Arguments.Length: 1 } indexer
-            && evaluator.IsDictionary(indexer.Property.ContainingType))
+        if (target is IPropertyReferenceOperation indexer)
         {
-            AddKey(map, indexer.Arguments[0], state);
+            ApplyDictionaryIndexerComparers(indexer, state, exceptional, writes: true);
         }
 
         if (value is not null && evaluator.HasReferenceElements)
@@ -1820,9 +1820,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             if (implementation.IsImplicitlyDeclared || implementation.ContainingType.SpecialType == SpecialType.System_Object)
             {
-                if (implementation.IsImplicitlyDeclared && implementation.Name == "ToString" && type.IsRecord)
+                if (implementation.IsImplicitlyDeclared && implementation.Name == "ToString" && type.IsRecord
+                    && functions.ActivePrintedRecords.Add(operand))
                 {
-                    ApplyRecordPrinting(type, type, call, operand, state, exceptional);
+                    try
+                    {
+                        ApplyRecordPrinting(type, type, call, operand, state, exceptional);
+                    }
+                    finally
+                    {
+                        functions.ActivePrintedRecords.Remove(operand);
+                    }
                 }
 
                 return;
@@ -1850,7 +1858,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         if (!print.IsImplicitlyDeclared)
         {
-            ApplyPrinter(print);
+            ApplyPrinter(print, captureValue: false);
             return;
         }
 
@@ -1859,32 +1867,63 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             ApplyRecordPrinting(parent, actualType, call, receiver, state, exceptional);
         }
 
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+        foreach (var member in type.GetMembers())
         {
-            if (property is { IsStatic: false, IsIndexer: false, IsOverride: false, DeclaredAccessibility: Accessibility.Public, GetMethod: { } getter })
+            var values = member switch
             {
-                var implementation = QueryValue.VirtualImplementation(actualType, getter) ?? getter;
-                if (implementation.AssociatedSymbol is not IPropertySymbol readable || !evaluator.IsAutoProperty(readable))
-                {
-                    ApplyPrinter(implementation);
-                }
+                IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public } field => StoredValues(field),
+                IPropertySymbol { IsStatic: false, IsIndexer: false, IsOverride: false, DeclaredAccessibility: Accessibility.Public, GetMethod: { } getter }
+                    => ReadProperty(getter),
+                _ => []
+            };
+            if (Merge(values.Select(Format)) is { } formatted)
+            {
+                state.ReplaceWith(formatted);
             }
         }
 
-        void ApplyPrinter(IMethodSymbol implementation)
+        ImmutableHashSet<IOperation> StoredValues(ISymbol member) =>
+            RecordMemberSlots(receiver, member, state).SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+
+        ImmutableHashSet<IOperation> ReadProperty(IMethodSymbol getter)
+        {
+            var implementation = QueryValue.VirtualImplementation(actualType, getter) ?? getter;
+            return implementation.AssociatedSymbol is IPropertySymbol property && evaluator.IsAutoProperty(property)
+                ? StoredValues(property) : ApplyPrinter(implementation, captureValue: true);
+        }
+
+        QueryState Format(IOperation value)
+        {
+            var path = state.Copy();
+            ApplyStringConversion(call, value, path, exceptional);
+            return path;
+        }
+
+        ImmutableHashSet<IOperation> ApplyPrinter(IMethodSymbol implementation, bool captureValue)
         {
             if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
             {
-                if (AnalyzeFunction(body, method, call, state, bindArguments: false, receiver: receiver, constructedMethod: implementation,
-                    exceptional: exceptional) is { } result)
+                var token = captureValue ? body.OriginalOperation : call;
+                var callback = new Callback([], enumeratesResult: false, returnsResult: captureValue);
+                if (AnalyzeFunction(body, method, token, state, bindArguments: false, receiver: receiver, constructedMethod: implementation,
+                    callback: callback, exceptional: exceptional) is { } result)
                 {
+                    var values = captureValue ? result.GetOrigins(token) : [];
+                    if (captureValue)
+                    {
+                        result.Forget(token);
+                    }
+
                     state.ReplaceWith(result);
+                    return values;
                 }
             }
             else
             {
                 InvalidateExposedValue(receiver, state);
             }
+
+            return [];
         }
     }
 
@@ -3032,7 +3071,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 if (member is not null)
                 {
-                    var slots = RecordComparerSlots(value, member, state);
+                    var slots = RecordMemberSlots(value, member, state);
                     foreach (var slot in slots)
                     {
                         origins.UnionWith(state.GetOrigins(slot));
@@ -3061,7 +3100,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return argument;
     }
 
-    private List<ObjectMember> RecordComparerSlots(IOperation input, ISymbol member, QueryState state)
+    private List<ObjectMember> RecordMemberSlots(IOperation input, ISymbol member, QueryState state)
     {
         var result = new List<ObjectMember>();
         var pending = new Queue<IOperation>();
@@ -3154,6 +3193,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     var keys = new KeyedCollectionKeys(owner);
                     state.Assign(keys, QueryEvidence.Mapped, state.GetOrigins(keys).Add(value));
                 }
+            }
+        }
+    }
+
+    private void ApplyDictionaryIndexerComparers(IPropertyReferenceOperation property, QueryState state, QueryState? exceptional, bool writes = false)
+    {
+        if (property is not { Instance: { } receiver, Property.IsIndexer: true, Arguments.Length: 1 }
+            || !evaluator.IsDictionary(property.Property.ContainingType))
+        {
+            return;
+        }
+
+        var key = property.Arguments[0];
+        var owners = evaluator.InputOrigins(receiver, state);
+        ApplyStoredComparers(property, owners, key, state, exceptional, bulk: false);
+        if (writes)
+        {
+            AddKey(receiver, key, state);
+            foreach (var owner in owners)
+            {
+                state.Forget(new EmptyCollection(owner));
             }
         }
     }
@@ -3817,6 +3877,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal Dictionary<INamedTypeSymbol, (bool Explicit, bool MayThrow, ImmutableArray<ControlFlowGraph> Graphs)> TypeInitializers { get; } =
             new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
+        internal HashSet<IOperation> ActivePrintedRecords { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IMethodSymbol, ControlFlowGraph> LocalFunctionOwners { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];
