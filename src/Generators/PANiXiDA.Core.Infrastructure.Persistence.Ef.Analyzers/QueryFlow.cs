@@ -28,9 +28,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var outputs = new Dictionary<int, QueryState>();
         var edges = new Dictionary<ControlFlowBranch, QueryState>();
         var yields = new Dictionary<int, (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)>();
-        var exceptionalInputs = new Dictionary<int, Dictionary<int, QueryState>>();
+        var exceptionalInputs = new Dictionary<int, Dictionary<(int, ControlFlowRegion?), QueryState>>();
         var filterFailures = region.Kind == ControlFlowRegionKind.Filter ? new Dictionary<int, QueryState>() : null;
-        var escapedExceptions = captureExceptions ? new Dictionary<int, QueryState>() : null;
+        var escapedExceptions = captureExceptions ? new Dictionary<(int, ControlFlowRegion?), QueryState>() : null;
         var blocks = graph.Blocks.Skip(region.FirstBlockOrdinal).Take(region.LastBlockOrdinal - region.FirstBlockOrdinal + 1)
             .Where(block => block.IsReachable && ExecutingRegion(block) == region);
         var pending = new Queue<BasicBlock>(blocks);
@@ -46,7 +46,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             var cleanup = new List<ControlFlowRegion>();
-            var handlers = GetHandlers(block, region, cleanup).ToArray();
+            var handlers = GetHandlers(block.EnclosingRegion, region, cleanup).ToArray();
             var mayThrow = (filterFailures is not null || captureExceptions) && CanThrow(block);
             var canThrowInFilter = filterFailures is not null && mayThrow;
             var canEscape = captureExceptions && mayThrow && !handlers.Any(handler => handler.Region.Kind == ControlFlowRegionKind.Catch
@@ -64,10 +64,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             if (exceptional is not null)
             {
-                var unhandled = DispatchException(handlers, block.Ordinal, exceptional);
+                var origin = (block.Ordinal, (ControlFlowRegion?)null);
+                var unhandled = DispatchException(handlers, origin, exceptional);
                 if (canEscape && CompleteCleanup(cleanup, unhandled, observed, captureExceptions: true) is { } escaped)
                 {
-                    escapedExceptions![block.Ordinal] = escaped;
+                    escapedExceptions![origin] = escaped;
                 }
             }
 
@@ -99,7 +100,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var storage = returnsReference ? returns.SelectMany(pair => pair.Value.StorageTargets(pair.Key)).ToImmutableHashSet() : [];
         return (result, completed, origins, storage, rejected, escapedExceptions is null ? null : Merge(escapedExceptions.Values));
 
-        QueryState DispatchException(IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> handlers, int from, QueryState search)
+        QueryState DispatchException(IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> handlers,
+            (int, ControlFlowRegion?) from, QueryState search)
         {
             foreach (var handler in handlers)
             {
@@ -125,7 +127,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return search;
         }
 
-        void QueueHandler(int ordinal, ControlFlowRegion[] cleanup, int from, QueryState state)
+        void QueueHandler(int ordinal, ControlFlowRegion[] cleanup, (int, ControlFlowRegion?) from, QueryState state)
         {
             state = CompleteCleanup(cleanup, state, observed) ?? new QueryState();
             if (!exceptionalInputs.TryGetValue(ordinal, out var inputs))
@@ -159,7 +161,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
-            if (CompleteCleanup(branch.FinallyRegions, output, observed) is not { } completedOutput)
+            if (CompleteCleanup(branch.FinallyRegions, output, observed, onException: DispatchCleanupException) is not { } completedOutput)
             {
                 return;
             }
@@ -177,14 +179,33 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 pending.Enqueue(next);
             }
+
+            void DispatchCleanupException(ControlFlowRegion failed, QueryState state)
+            {
+                var cleanup = new List<ControlFlowRegion>();
+                var handlers = GetHandlers(failed, region, cleanup).ToArray();
+                var origin = (branch.Source.Ordinal, (ControlFlowRegion?)failed);
+                var unhandled = DispatchException(handlers, origin, state);
+                if (captureExceptions && !handlers.Any(handler => handler.Region.Kind == ControlFlowRegionKind.Catch
+                    && evaluator.CatchesAllExceptions(handler.Region.ExceptionType))
+                    && CompleteCleanup(cleanup, unhandled, observed, captureExceptions: true) is { } escaped)
+                {
+                    escapedExceptions![origin] = escaped;
+                }
+            }
         }
     }
 
-    private QueryState? CompleteCleanup(IEnumerable<ControlFlowRegion> regions, QueryState state, QueryState? observed, bool captureExceptions = false)
+    private QueryState? CompleteCleanup(IEnumerable<ControlFlowRegion> regions, QueryState state, QueryState? observed, bool captureExceptions = false,
+        Action<ControlFlowRegion, QueryState>? onException = null)
     {
         foreach (var cleanup in regions)
         {
-            var exits = AnalyzeRegion(cleanup, state, observed, captureExceptions: captureExceptions);
+            var exits = AnalyzeRegion(cleanup, state, observed, captureExceptions: captureExceptions || onException is not null);
+            if (exits.EscapedException is { } escaped)
+            {
+                onException?.Invoke(cleanup, escaped);
+            }
             var completed = captureExceptions ? Merge(new[] { exits.Completed, exits.EscapedException }.OfType<QueryState>()) : exits.Completed;
             if (completed is null)
             {
@@ -213,15 +234,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
                 or IBinaryOperation { OperatorMethod: not null }
+                or ICompoundAssignmentOperation { OperatorMethod: not null } or IIncrementOrDecrementOperation { OperatorMethod: not null }
+                or IEventAssignmentOperation or IDeconstructionAssignmentOperation or IRecursivePatternOperation { DeconstructSymbol: not null }
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true });
 
-    private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(BasicBlock block, ControlFlowRegion limit,
-        List<ControlFlowRegion> finalizers)
+    private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(ControlFlowRegion start,
+        ControlFlowRegion limit, List<ControlFlowRegion> finalizers)
     {
-        for (var current = block.EnclosingRegion; current != limit && current.EnclosingRegion is { } parent; current = parent)
+        for (var current = start; current != limit && current.EnclosingRegion is { } parent; current = parent)
         {
             if (current.Kind == ControlFlowRegionKind.Try && parent.Kind == ControlFlowRegionKind.TryAndFinally)
             {
@@ -401,10 +424,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 Assign(state, new ObjectMember(instance, property.Property.OriginalDefinition), initializer.Value);
                 break;
             case ISimpleAssignmentOperation assignment:
-                AssignTarget(assignment.Target, assignment.Value, state, state);
+                AssignTarget(assignment.Target, assignment.Value, state, state, exceptional);
                 break;
             case IDeconstructionAssignmentOperation deconstruction:
-                ApplyDeconstruction(deconstruction, state);
+                ApplyDeconstruction(deconstruction, state, exceptional);
                 break;
             case IIsPatternOperation match:
                 BindPattern(match.Pattern, match.Value, state, exceptional, observed);
@@ -435,10 +458,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 IsImplicit: true, Syntax: WithExpressionSyntax, Instance: { } source,
                 TargetMethod: { Name: "<Clone>$", ContainingType.IsRecord: true } clone
             } copy:
-                ApplyRecordCopy(copy, clone, source, state);
+                ApplyRecordCopy(copy, clone, source, state, exceptional);
                 break;
             case IInvocationOperation { Instance: { } resource } disposal when evaluator.IsDisposal(disposal.TargetMethod):
-                ApplyDisposal(disposal, resource, state);
+                ApplyDisposal(disposal, resource, state, exceptional);
                 break;
             case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod, dispatchResolved: !helperCall.IsVirtual) is { } helper:
                 state.Forget(helperCall);
@@ -495,7 +518,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 break;
             case IAwaitOperation awaited:
-                ApplyAwait(awaited, state);
+                ApplyAwait(awaited, state, exceptional);
                 break;
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
                 CompleteTasks(task, state);
@@ -511,37 +534,37 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 break;
             case IEventAssignmentOperation { EventReference: IEventReferenceOperation eventReference } eventAssignment:
                 var accessor = eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod;
-                ApplyAccessor(eventAssignment, accessor, eventReference.Instance, state, eventAssignment.HandlerValue);
+                ApplyAccessor(eventAssignment, accessor, eventReference.Instance, state, eventAssignment.HandlerValue, exceptional);
                 break;
             case IConversionOperation { OperatorMethod: { } conversionOperator } conversion when !evaluator.IsStorageViewConversion(conversion):
-                ApplyOperator(conversion, conversionOperator, state, [conversion.Operand]);
+                ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], exceptional);
                 break;
             case IUnaryOperation { OperatorMethod: { } unaryOperator } unary:
-                ApplyOperator(unary, unaryOperator, state, [unary.Operand]);
+                ApplyOperator(unary, unaryOperator, state, [unary.Operand], exceptional);
                 break;
             case IBinaryOperation { OperatorMethod: { } binaryOperator } binary:
-                ApplyOperator(binary, binaryOperator, state, [binary.LeftOperand, binary.RightOperand]);
+                ApplyOperator(binary, binaryOperator, state, [binary.LeftOperand, binary.RightOperand], exceptional);
                 break;
             case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation:
                 ApplyStringConversion(concatenation, concatenation.LeftOperand, state, exceptional);
                 ApplyStringConversion(concatenation, concatenation.RightOperand, state, exceptional);
                 break;
             case ICompoundAssignmentOperation { OperatorMethod: { } compoundOperator } compound:
-                ApplyOperator(compound, compoundOperator, state, [compound.Target, compound.Value]);
-                AssignTarget(compound.Target, compound, state, state);
+                ApplyOperator(compound, compoundOperator, state, [compound.Target, compound.Value], exceptional);
+                AssignTarget(compound.Target, compound, state, state, exceptional);
                 break;
             case ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } append:
                 ApplyStringConversion(append, append.Value, state, exceptional);
-                AssignTarget(append.Target, append, state, state);
+                AssignTarget(append.Target, append, state, state, exceptional);
                 break;
             case IInterpolationOperation interpolation when evaluator.FormatsInterpolation(interpolation):
                 ApplyStringConversion(interpolation, interpolation.Expression, state, exceptional, formatting: true);
                 break;
             case IIncrementOrDecrementOperation { OperatorMethod: { } incrementOperator } increment:
-                ApplyOperator(increment, incrementOperator, state, [increment.Target]);
+                ApplyOperator(increment, incrementOperator, state, [increment.Target], exceptional);
                 var previousEvidence = evaluator.InputEvidence(increment.Target, state);
                 var previousOrigins = evaluator.InputOrigins(increment.Target, state);
-                AssignTarget(increment.Target, increment, state, state);
+                AssignTarget(increment.Target, increment, state, state, exceptional);
                 if (increment.IsPostfix)
                 {
                     state.StoreSourceResult(increment, previousEvidence, previousOrigins);
@@ -594,7 +617,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     _ => null
                 };
                 if (changed is IPropertyReferenceOperation changedProperty
-                    && ApplyAccessor(changedProperty, changedProperty.Property.SetMethod, changedProperty.Instance, state, operation))
+                    && ApplyAccessor(changedProperty, changedProperty.Property.SetMethod, changedProperty.Instance, state, operation, exceptional))
                 {
                     break;
                 }
@@ -817,7 +840,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void BindRecursivePattern(IRecursivePatternOperation pattern, IOperation value, QueryState state,
         QueryState? exceptional, QueryState? observed)
     {
-        var outputs = pattern.DeconstructSymbol is IMethodSymbol method ? AnalyzeDeconstruct(method, pattern, value, state) : [];
+        var outputs = pattern.DeconstructSymbol is IMethodSymbol method ? AnalyzeDeconstruct(method, pattern, value, state, exceptional) : [];
         for (var index = 0; index < pattern.DeconstructionSubpatterns.Length; index++)
         {
             var subpattern = pattern.DeconstructionSubpatterns[index];
@@ -887,7 +910,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void CompleteTasks(IOperation operation, QueryState state) =>
         CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state, evaluator.MaySuppressTaskExceptions(operation, state));
 
-    private void ApplyAwait(IAwaitOperation awaited, QueryState state)
+    private void ApplyAwait(IAwaitOperation awaited, QueryState state, QueryState? exceptional)
     {
         if (evaluator.CustomAwait(awaited) is not { GetAwaiterMethod: { } acquisition } binding)
         {
@@ -897,7 +920,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         state.ForgetSourceResult(awaited);
         var implementation = acquisition.GetConstructedReducedFrom() ?? acquisition;
-        var acquired = AnalyzeAwaiterMember(implementation, awaited, state, implementation.IsStatic ? null : awaited.Operation,
+        var acquired = AnalyzeAwaiterMember(implementation, awaited, state, implementation.IsStatic ? null : awaited.Operation, exceptional,
             implementation.IsStatic ? [awaited.Operation] : []);
         if (acquired is null)
         {
@@ -915,7 +938,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         var awaiterType = acquisition.ReturnType;
-        var completed = AnalyzeAwaiterMember(binding.IsCompletedProperty?.GetMethod, awaited, state, awaited);
+        var completed = AnalyzeAwaiterMember(binding.IsCompletedProperty?.GetMethod, awaited, state, awaited, exceptional);
         if (completed is null)
         {
             InvalidateExposedValue(awaited, state, awaiterType);
@@ -928,7 +951,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var completionValues = completed?.GetOrigins(awaited) ?? [];
         if (completionValues.IsEmpty || !completionValues.All(origin => origin.ConstantValue is { HasValue: true, Value: true }))
         {
-            var registered = AnalyzeAwaiterMember(evaluator.AwaitContinuation(awaiterType), awaited, state, awaited, [null]);
+            var registered = AnalyzeAwaiterMember(evaluator.AwaitContinuation(awaiterType), awaited, state, awaited, exceptional, [null]);
             if (registered is null)
             {
                 InvalidateExposedValue(awaited, state, awaiterType);
@@ -943,7 +966,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
-        if (AnalyzeAwaiterMember(binding.GetResultMethod, awaited, state, awaited) is { } result)
+        if (AnalyzeAwaiterMember(binding.GetResultMethod, awaited, state, awaited, exceptional) is { } result)
         {
             state.ReplaceWith(result);
             state.StoreSourceResult(awaited, state.Get(awaited), state.GetOrigins(awaited));
@@ -956,9 +979,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeAwaiterMember(IMethodSymbol? implementation, IAwaitOperation awaited, QueryState state, IOperation? receiver,
-        ImmutableArray<IOperation?> arguments = default) =>
+        QueryState? exceptional, ImmutableArray<IOperation?> arguments = default) =>
         evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
-            ? AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation, receiver: receiver, valueArguments: arguments)
+            ? AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation, receiver: receiver, valueArguments: arguments,
+                exceptional: exceptional)
             : null;
 
     private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state, bool suppressThrowing)
@@ -1128,14 +1152,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyDeconstruction(IDeconstructionAssignmentOperation deconstruction, QueryState state)
+    private void ApplyDeconstruction(IDeconstructionAssignmentOperation deconstruction, QueryState state, QueryState? exceptional)
     {
         var assignments = new List<(IOperation Target, IOperation? Value)>();
         CollectAssignments(deconstruction.Target, deconstruction.Value, evaluator.Deconstruction(deconstruction));
         var original = state.Copy();
         foreach (var (target, value) in assignments)
         {
-            AssignTarget(target, value, state, original);
+            AssignTarget(target, value, state, original, exceptional);
         }
 
         void CollectAssignments(IOperation target, IOperation? value, DeconstructionInfo info)
@@ -1150,7 +1174,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                     var source = value == target ? null : value as ITupleOperation;
                     var outputs = info.Method is { } method && value is not null
-                        ? AnalyzeDeconstruct(method, deconstruction, value, state) : [];
+                        ? AnalyzeDeconstruct(method, deconstruction, value, state, exceptional) : [];
                     for (var index = 0; index < outputs.Length && index < tuple.Elements.Length; index++)
                     {
                         state.StoreEvaluation(tuple.Elements[index], outputs[index].Evidence, outputs[index].Origins);
@@ -1188,7 +1212,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private ImmutableArray<(QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)> AnalyzeDeconstruct(
-        IMethodSymbol symbol, IOperation call, IOperation source, QueryState state)
+        IMethodSymbol symbol, IOperation call, IOperation source, QueryState state, QueryState? exceptional)
     {
         if (evaluator.SourceHelper(symbol.ReducedFrom ?? symbol) is { } method && SourceHelperGraph(method) is { } body)
         {
@@ -1199,7 +1223,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
 
             if (AnalyzeFunction(body, method, call, state, receiver: method.IsExtensionMethod ? null : source,
-                    valueArguments: [.. values], constructedMethod: symbol.ReducedFrom ?? symbol) is { } result)
+                    valueArguments: [.. values], constructedMethod: symbol.ReducedFrom ?? symbol, exceptional: exceptional) is { } result)
             {
                 state.ReplaceWith(result);
                 return [.. method.Parameters.Where(parameter => parameter.RefKind == RefKind.Out)
@@ -1215,10 +1239,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return [];
     }
 
-    private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input)
+    private void AssignTarget(IOperation target, IOperation? value, QueryState state, QueryState input, QueryState? exceptional)
     {
         if (target is IPropertyReferenceOperation property
-            && ApplyAccessor(property, property.Property.SetMethod, property.Instance, state, value))
+            && ApplyAccessor(property, property.Property.SetMethod, property.Instance, state, value, exceptional))
         {
             return;
         }
@@ -1402,7 +1426,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             exceptional: exceptional);
     }
 
-    private void ApplyDisposal(IInvocationOperation call, IOperation receiver, QueryState state)
+    private void ApplyDisposal(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
     {
         while (receiver is IConversionOperation { OperatorMethod: null } conversion)
         {
@@ -1413,7 +1437,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (evaluator.ExactReceiverType(receiver, state) is { } type
             && QueryValue.VirtualImplementation(type, call.TargetMethod) is { } implementation
             && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation) is { } result)
+            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation, exceptional: exceptional) is { } result)
         {
             state.ReplaceWith(result);
         }
@@ -1618,7 +1642,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)
+    private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state, QueryState? exceptional)
     {
         state.Forget(call);
         var type = clone.ContainingType;
@@ -1632,7 +1656,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             state.ForgetMemberValues(call);
             if (evaluator.SourceHelper(constructor) is { } method && SourceHelperGraph(method) is { } body
-                && AnalyzeFunction(body, method, call, state, receiver: call, valueArguments: [source], constructedMethod: constructor) is { } effects)
+                && AnalyzeFunction(body, method, call, state, receiver: call, valueArguments: [source], constructedMethod: constructor,
+                    exceptional: exceptional) is { } effects)
             {
                 state.ReplaceWith(effects);
             }
@@ -1710,10 +1735,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return true;
     }
 
-    private void ApplyOperator(IOperation operation, IMethodSymbol symbol, QueryState state, ImmutableArray<IOperation?> operands)
+    private void ApplyOperator(IOperation operation, IMethodSymbol symbol, QueryState state, ImmutableArray<IOperation?> operands,
+        QueryState? exceptional)
     {
         if (evaluator.SourceHelper(symbol) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, operation, state, valueArguments: operands, constructedMethod: symbol) is { } result)
+            && AnalyzeFunction(body, method, operation, state, valueArguments: operands, constructedMethod: symbol, exceptional: exceptional) is { } result)
         {
             state.ReplaceWith(result);
         }

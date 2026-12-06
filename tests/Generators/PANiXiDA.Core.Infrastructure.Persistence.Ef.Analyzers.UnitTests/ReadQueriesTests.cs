@@ -356,6 +356,57 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Caught exceptions expose model mutations from synchronous language operations")]
+    [InlineData("_ = items[0] + choice;", "PANEF143")]
+    [InlineData("_ = (int)items[0];", "PANEF143")]
+    [InlineData("_ = -items[0];", "PANEF143")]
+    [InlineData("var item = items[0]; item += choice;", "PANEF143")]
+    [InlineData("var item = items[0]; item++;", "PANEF143")]
+    [InlineData("items[0].MayThrow = choice;", "PANEF143")]
+    [InlineData("items[0].Changed += () => { };", "PANEF143")]
+    [InlineData("var (_, _) = items[0];", "PANEF143")]
+    [InlineData("_ = items[0] is (0, 0);", "PANEF143")]
+    [InlineData("_ = items[0] with { };", "PANEF143")]
+    [InlineData("using (items[0]) { }", "PANEF143")]
+    [InlineData("_ = (long)items[0];", "")]
+    public async Task LanguageOperationExceptionalPaths(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read(bool choice)
+            {
+                var items = {{Sorted}}.ToList();
+                HeroReadModel.Choice = choice;
+                try { {{operation}} } catch { }
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel : IDisposable
+            {
+                public HeroReadModel() { }
+                private HeroReadModel(HeroReadModel source) => source.Change(Choice);
+                public int SortKey { get; set; }
+                public static bool Choice { get; set; }
+                public bool MayThrow { set => Change(value); }
+                public event Action Changed { add => Change(Choice); remove { } }
+                public void Deconstruct(out int first, out int second) { Change(Choice); first = second = 0; }
+                public void Dispose() => Change(Choice);
+                public static explicit operator int(HeroReadModel model) { model.Change(Choice); return 0; }
+                public static explicit operator long(HeroReadModel model) => model.SortKey;
+                public static int operator -(HeroReadModel model) { model.Change(Choice); return 0; }
+                public static HeroReadModel operator +(HeroReadModel model, bool choice) { model.Change(choice); return model; }
+                public static HeroReadModel operator ++(HeroReadModel model) { model.Change(Choice); return model; }
+                private void Change(bool choice)
+                {
+                    if (choice)
+                    {
+                        SortKey = int.MaxValue;
+                        throw new Exception();
+                    }
+                }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Source event subscriptions use the actual receiver and handler")]
     [InlineData("items[0].Changed += Handler; return items;", "PANEF143")]
     [InlineData("items[0].Changed -= Handler; return items;", "PANEF143")]
@@ -1415,6 +1466,43 @@ public sealed class ReadQueriesTests
                 {
                     {{onCompleted}}
                     continuation();
+                }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Caller handlers observe mutations before an exception from a custom awaiter")]
+    [InlineData("Change(); return this;", "return true;", "", "", "PANEF143")]
+    [InlineData("return this;", "Change(); return true;", "", "", "PANEF143")]
+    [InlineData("return this;", "return true;", "Change();", "", "PANEF143")]
+    [InlineData("return this;", "return false;", "", "Change();", "PANEF143")]
+    [InlineData("return this;", "return true;", "", "Change();", "")]
+    public async Task CustomAwaiterExceptionalPaths(string acquire, string complete, string result, string register, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                HeroReadModel.Choice = choice;
+                try { await items[0]; } catch { }
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                public int SortKey { get; set; }
+                public static bool Choice { get; set; }
+                public HeroReadModel GetAwaiter() { {{acquire}} }
+                public bool IsCompleted { get { {{complete}} } }
+                public void GetResult() { {{result}} }
+                void System.Runtime.CompilerServices.INotifyCompletion.OnCompleted(Action continuation)
+                {
+                    {{register}}
+                    continuation();
+                }
+                private void Change()
+                {
+                    if (Choice) { SortKey = int.MaxValue; throw new Exception(); }
                 }
             }
             """);
