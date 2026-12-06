@@ -233,7 +233,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             operand = conversion.Operand;
         }
 
-        if (operand.Type is INamedTypeSymbol { IsSealed: true } type)
+        if (operand.Type is { } declaredType && ResolveTypeParameter(declaredType) is INamedTypeSymbol { IsSealed: true } type)
         {
             return type;
         }
@@ -667,8 +667,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool UsesStoredComparer(IMethodSymbol method) => !method.IsStatic && IsComparerCollection(method.ContainingType)
-        && method.Name is "Add" or "TryAdd" or "Contains" or "ContainsKey" or "TryGetValue" or "Remove"
-            or "UnionWith" or "IntersectWith" or "ExceptWith" or "SymmetricExceptWith";
+        && (method.Name is "Add" or "TryAdd" or "Contains" or "ContainsKey" or "TryGetValue" or "Remove" || IsBulkSetOperation(method));
+
+    internal bool IsBulkSetOperation(IMethodSymbol method) => IsSet(method.ContainingType) && s_eagerSetOperators.Contains(method.Name);
 
     internal bool UsesCollectionContains(IMethodSymbol method) => method is { Name: "Contains", Parameters.Length: 2, IsStatic: true }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
@@ -1648,7 +1649,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
                 && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 => call.Argument(0),
-            _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
+            _ when IsBulkSetOperation(call.Method) => call.Argument("other"),
             _ when IsAsyncSequenceTerminal(call.Method) => call.Source,
             _ when IsImmutableArrayMaterializer(call.Method) => call.Source,
             _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
@@ -2606,7 +2607,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 type.FindImplementationForInterfaceMember(member), method))));
     }
 
-    private ITypeSymbol ResolveTypeParameter(ITypeSymbol type) =>
+    internal ITypeSymbol ResolveTypeParameter(ITypeSymbol type) =>
         type is ITypeParameterSymbol parameter && _typeArguments.TryGetValue(parameter, out var bound) ? bound : type;
 
     private bool TypesEqual(ITypeSymbol? left, ITypeSymbol? right)

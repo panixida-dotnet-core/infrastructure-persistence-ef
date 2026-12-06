@@ -754,6 +754,33 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Set relations invoke comparison on their stored comparer")]
+    [InlineData("_ = set.Overlaps(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.SetEquals(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.IsSubsetOf(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.IsProperSubsetOf(new[] { 1, 2 });", "PANEF143")]
+    [InlineData("_ = set.IsSupersetOf(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.IsProperSupersetOf(new[] { 1 });", "PANEF143", "1, 2")]
+    [InlineData("ISet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PANEF143")]
+    [InlineData("IReadOnlySet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.Overlaps(Array.Empty<int>());", "")]
+    [InlineData("_ = set.Overlaps(new[] { 1 });", "", "")]
+    [InlineData("_ = set.Overlaps(new[] { 1 });", "", "1", "_ = items[0].SortKey;")]
+    [InlineData("var ordered = new SortedSet<int>(new[] { 1 }, Comparer<int>.Create((left, right) => { items[0].SortKey++; return left.CompareTo(right); })); _ = ordered.Overlaps(new[] { 1 });", "PANEF143")]
+    public async Task SetRelationComparerCallbacks(string statement, string expected, string members = "1", string effect = "items[0].SortKey = int.MaxValue;")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<int>.Create((left, right) => { {{effect}} return left == right; }, value => value);
+                var set = new HashSet<int>(new int[] { {{members}} }, comparer);
+                {{statement}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Enumerable.Contains uses the stored comparer of a collection fast path")]
     [InlineData("_ = Enumerable.Contains(set, 1);", "", "PANEF143")]
     [InlineData("IEnumerable<int> source = set; _ = source.Contains(1);", "", "PANEF143")]
@@ -1234,6 +1261,36 @@ public sealed class ReadQueriesTests
                 public int SortKey { get; set; }
                 void IModelAction.Apply() { {{effect}} }
             }
+            """);
+    }
+
+    [Theory(DisplayName = "Virtual helper calls use the known receiver and its captured model")]
+    [InlineData("IAction action = new Helper(items[0]); action.Apply();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("IAction action = new Helper(new HeroReadModel()); action.Apply();", "_model.SortKey = int.MaxValue;", "")]
+    [InlineData("IAction action = new Helper(items[0]); action.Apply();", "_ = _model.SortKey;", "")]
+    [InlineData("Base action = new Helper(items[0]); action.Mutate();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("IAction action = choice ? new Helper(items[0]) : new Helper(new HeroReadModel()); action.Apply();", "_model.SortKey++;", "PANEF143")]
+    [InlineData("IAction action = new Helper(items[0]); try { action.Apply(); } catch (InvalidOperationException) { }",
+        "_model.SortKey++; throw new InvalidOperationException();", "PANEF143")]
+    public async Task ExactVirtualSourceHelperDispatch(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal interface IAction { void Apply(); }
+            internal abstract class Base { public abstract void Mutate(); }
+            internal sealed class Helper(HeroReadModel model) : Base, IAction
+            {
+                private readonly HeroReadModel _model = model;
+                void IAction.Apply() { {{effect}} }
+                public override void Mutate() { {{effect}} }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
     }
 
@@ -5230,6 +5287,44 @@ public sealed class ReadQueriesTests
                 private static int Mutate() { Model.SortKey = int.MaxValue; return 1; }
                 private static int FailAfterMutating() { Model.SortKey = int.MaxValue; throw new InvalidOperationException(); }
                 private static int MoveModel() { var result = Mutate(); Model = Next; return result; }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Generic construction executes the bound type's constructor and its initializers")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { private readonly int _state = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { public int State { get; } = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal class Parent { public Parent() { Holder.Mutate(); } } internal sealed class Touch : Parent;", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { static Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal struct Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal struct Touch { static Touch() { Holder.Mutate(); } public Touch() { } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal struct Touch { static Touch() { Holder.Mutate(); } }", "Make<Touch>();", "")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Forward<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); throw new InvalidOperationException(); } }",
+        "try { Make<Touch>(); } catch (Exception) { }", "PANEF143")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "_ = typeof(Touch);", "")]
+    [InlineData("internal sealed class Touch { public Touch() { _ = Holder.Model.SortKey; } }", "Make<Touch>();", "")]
+    [InlineData("internal struct Touch;", "Make<Touch>();", "")]
+    public async Task GenericSourceConstructorEffects(string type, string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                void Make<T>() where T : new() { _ = new T(); }
+                void Forward<T>() where T : new() { Make<T>(); }
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            {{type}}
+            internal static class Holder
+            {
+                internal static HeroReadModel Model = null!;
+                internal static int Mutate() => Model.SortKey = int.MaxValue;
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);

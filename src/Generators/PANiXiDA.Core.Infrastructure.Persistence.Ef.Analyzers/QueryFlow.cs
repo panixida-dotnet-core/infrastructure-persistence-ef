@@ -238,7 +238,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         block.FallThroughSuccessor?.Semantics is ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow
         || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
             .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IDynamicMemberReferenceOperation
-                or IDynamicIndexerAccessOperation or IObjectCreationOperation
+                or IDynamicIndexerAccessOperation or IObjectCreationOperation or ITypeParameterObjectCreationOperation
                 or IArrayCreationOperation or IPropertyReferenceOperation or IAwaitOperation or IArrayElementReferenceOperation
                 or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
@@ -617,8 +617,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ApplyDynamicInvocation(dynamicCall, state);
                 break;
             case IInvocationOperation invocation:
-                if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
-                    && ApplyVirtualModelCall(invocation, modelReceiver, state, exceptional))
+                if (invocation is { IsVirtual: true, Instance: { } instanceReceiver }
+                    && ApplyVirtualCall(invocation, instanceReceiver, state, exceptional))
                 {
                     break;
                 }
@@ -628,6 +628,22 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 ForgetReferenceArguments(invocation.Arguments, state);
                 ApplyInvocationEffects(target, state, exceptional);
                 BindCollectionReference(target, state);
+                break;
+            case ITypeParameterObjectCreationOperation { Type: { } parameter } creation
+                when evaluator.ResolveTypeParameter(parameter) is INamedTypeSymbol constructedType:
+                var parameterless = constructedType.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.IsEmpty);
+                if (constructedType.IsValueType && parameterless is not { IsImplicitlyDeclared: false })
+                {
+                    break;
+                }
+
+                ApplyTypeInitializer(constructedType, state, exceptional);
+                if (evaluator.SourceHelper(parameterless) is { } boundConstructor)
+                {
+                    state.ReplaceWith(AnalyzeSourceHelper(boundConstructor, creation, state, receiver: creation,
+                        exceptional: exceptional, constructedMethod: parameterless) ?? UnknownCallEffects(creation, state));
+                }
+
                 break;
             case IObjectCreationOperation creation:
                 if (evaluator.SourceHelper(creation.Constructor) is { } constructor)
@@ -1666,10 +1682,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
-        Callback callback = default, IOperation? receiver = null, QueryState? exceptional = null)
+        Callback callback = default, IOperation? receiver = null, QueryState? exceptional = null, IMethodSymbol? constructedMethod = null)
     {
         var helper = SourceHelperGraph(method);
-        var constructedMethod = receiver is IMethodReferenceOperation reference ? reference.Method : call switch
+        constructedMethod ??= receiver is IMethodReferenceOperation reference ? reference.Method : call switch
         {
             IInvocationOperation invocation => invocation.TargetMethod,
             IObjectCreationOperation creation => creation.Constructor,
@@ -1843,7 +1859,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private bool ApplyVirtualModelCall(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
+    private bool ApplyVirtualCall(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
     {
         state.ForgetSourceResult(call);
         if (evaluator.ExactReceiverType(receiver, state) is { } type
@@ -1856,7 +1872,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return true;
         }
 
-        InvalidateExposedValue(receiver, state);
+        if (evaluator.CanRepresentElement(receiver.Type))
+        {
+            InvalidateExposedValue(receiver, state);
+        }
+
         return false;
     }
 
@@ -3336,7 +3356,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var bulk = call.Method.Name is "UnionWith" or "ExceptWith" or "IntersectWith" or "SymmetricExceptWith";
+        var bulk = evaluator.IsBulkSetOperation(call.Method);
+        if (bulk && evaluator.KnownElementCount(value) == 0)
+        {
+            return;
+        }
+
+        if (call.Method.Name == "Overlaps")
+        {
+            owners = owners.Where(owner => state.Get(new EmptyCollection(owner)) != QueryEvidence.Both).ToImmutableHashSet();
+        }
+
         ApplyStoredComparers(call.Operation, owners, value, state, exceptional, bulk);
 
         if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
