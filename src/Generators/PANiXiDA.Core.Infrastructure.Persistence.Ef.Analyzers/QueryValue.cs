@@ -369,6 +369,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsNonGenericList(ITypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.IList"));
 
+    internal bool IsAutoProperty(IPropertySymbol property) => property.ContainingType.OriginalDefinition.GetMembers()
+        .OfType<IFieldSymbol>().Any(field => field.IsImplicitlyDeclared && PersistenceSymbols.Equal(field.AssociatedSymbol, property.OriginalDefinition));
+
     internal void StoreMethodGroupValue(InvocationTarget call, QueryState state) =>
         state.Assign(call.Operation, Invocation(call, state), InvocationOrigins(call, state));
 

@@ -20,10 +20,10 @@ internal readonly struct KeyedCollectionKeys(IOperation collection)
     internal IOperation Collection { get; } = collection;
 }
 
-internal readonly struct AnonymousProperty(IOperation instance, string name)
+internal readonly struct ObjectMember(IOperation? instance, ISymbol symbol)
 {
-    internal IOperation Instance { get; } = instance;
-    internal string Name { get; } = name;
+    internal IOperation? Instance { get; } = instance;
+    internal ISymbol Symbol { get; } = symbol;
 }
 
 internal sealed class QueryState
@@ -104,7 +104,8 @@ internal sealed class QueryState
         Assign(ValueTuple.Create(operation), evidence, origins);
 
     internal (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
-        operation is IPropertyReferenceOperation or IConversionOperation { OperatorMethod: not null }
+        operation is IPropertyReferenceOperation or IFieldReferenceOperation { Field.Type.IsReferenceType: true }
+            or IConversionOperation { OperatorMethod: not null }
             or IUnaryOperation { OperatorMethod: not null } or IBinaryOperation { OperatorMethod: not null }
             or ICompoundAssignmentOperation { OperatorMethod: not null } or IIncrementOrDecrementOperation { OperatorMethod: not null }
         && _values.TryGetValue(new SourceResult(operation), out var result) ? (result.Evidence, result.Origins) : null;
@@ -113,6 +114,12 @@ internal sealed class QueryState
     {
         _values.Remove(ValueTuple.Create(operation));
         Assign(new SourceResult(operation), evidence, origins);
+    }
+
+    internal void ForgetSourceResult(IOperation operation)
+    {
+        _values.Remove(ValueTuple.Create(operation));
+        _values.Remove(new SourceResult(operation));
     }
 
     internal void Assign(object target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins)
@@ -412,7 +419,7 @@ internal sealed class QueryState
     {
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
-            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or AnonymousProperty
+            _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or ObjectMember { Symbol.ContainingType.IsAnonymousType: true }
                 ? MergeObservedValue(storage, other)
                 : Read(storage).Merge(other.Read(storage));
         }

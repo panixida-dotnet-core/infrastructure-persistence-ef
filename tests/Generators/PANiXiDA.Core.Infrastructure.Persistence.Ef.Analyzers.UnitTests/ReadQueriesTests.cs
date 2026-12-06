@@ -452,6 +452,33 @@ public sealed class ReadQueriesTests
             "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Fields and auto-properties preserve the reference assigned to each instance")]
+    [InlineData("var holder = new Holder { Model = items[0] }; holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder(items[0]); holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { Model = items[0] }; var alias = holder; alias.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { Model = items[0] }; holder.Model = new(); holder.Model.SortKey++; return items;", "")]
+    [InlineData("var holder = new Holder { Model = items[0] }; var other = new Holder { Model = new() }; other.Model.SortKey++; return items;", "")]
+    [InlineData("var holder = new Holder { ModelProperty = items[0] }; holder.ModelProperty.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { Models = items }; return holder.Models;", "")]
+    [InlineData("var holder = new Holder { Model = items[0] }; holder.ReadModel.SortKey++; return items;", "PANEF143")]
+    public async Task NamedMemberOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read() { var items = {{Sorted}}.ToList(); {{statements}} }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Holder
+            {
+                public Holder() { }
+                public Holder(HeroReadModel model) => Model = model;
+                public HeroReadModel Model = new();
+                public HeroReadModel ModelProperty { get; set; } = new();
+                public List<HeroReadModel> Models = [];
+                public HeroReadModel ReadModel => Model;
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

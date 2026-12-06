@@ -344,9 +344,6 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IPropertyReferenceOperation { Instance: { } owner } property when evaluator.IsKeyProjection(property.Property):
                 evaluator.CaptureKeyProjection(property, owner, state);
                 break;
-            case IPropertyReferenceOperation { Instance: { } owner, Property.ContainingType.IsAnonymousType: true } property when ReadsProperty(property):
-                ReadAnonymousProperty(property, owner, state);
-                break;
             case IFieldReferenceOperation { Instance: { } tuple } field when field.Field.ContainingType.IsTupleType:
                 var index = QueryValue.TupleElementIndex(field.Field);
                 if (index >= 0 && evaluator.TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
@@ -354,6 +351,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     state.Assign(field, tupleEvidence, tupleOrigins);
                 }
 
+                break;
+            case IFieldReferenceOperation { Field.Type.IsReferenceType: true } field:
+                ReadMember(field, field.Field, field.Instance, state);
                 break;
             case IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsRefCollectionElement(property):
                 StoreElement(indexer, indexer.Instance, state);
@@ -365,7 +365,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 state.BindStorage(storage, Storage(assignment.Value));
                 break;
             case ISimpleAssignmentOperation { Parent: IAnonymousObjectCreationOperation instance, Target: IPropertyReferenceOperation property } initializer:
-                Assign(state, new AnonymousProperty(instance, property.Property.Name), initializer.Value);
+                Assign(state, new ObjectMember(instance, property.Property.OriginalDefinition), initializer.Value);
                 break;
             case ISimpleAssignmentOperation assignment:
                 AssignTarget(assignment.Target, assignment.Value, state, state);
@@ -440,7 +440,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 CompleteTasks(task, state);
                 break;
             case IPropertyReferenceOperation property when ReadsProperty(property):
-                ApplyAccessor(property, property.Property.GetMethod, property.Instance, state);
+                if (property.Property.ContainingType.IsAnonymousType
+                    || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state) && property.Property.Type.IsReferenceType))
+                {
+                    ReadMember(property, property.Property, property.Instance, state);
+                }
+
                 break;
             case IEventAssignmentOperation { EventReference: IEventReferenceOperation eventReference } eventAssignment:
                 var accessor = eventAssignment.Adds ? eventReference.Event.AddMethod : eventReference.Event.RemoveMethod;
@@ -530,14 +535,58 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void Assign(QueryState state, object storage, IOperation value) =>
         state.Assign(storage, evaluator.Evaluate(value, state), evaluator.Origins(value, state));
 
-    private void ReadAnonymousProperty(IPropertyReferenceOperation property, IOperation owner, QueryState state)
+    private ObjectMember[] MemberSlots(ISymbol member, IOperation? owner, QueryState state)
     {
-        var slots = evaluator.InputOrigins(owner, state).Select(origin => new AnonymousProperty(origin, property.Property.Name)).ToArray();
+        if (owner is null)
+        {
+            return member.IsStatic ? [new ObjectMember(null, member)] : [];
+        }
+
+        return [.. evaluator.InputOrigins(owner, state).Select(origin => new ObjectMember(origin, member.OriginalDefinition))];
+    }
+
+    private void ReadMember(IOperation reference, ISymbol member, IOperation? owner, QueryState state)
+    {
+        var slots = MemberSlots(member, owner, state);
         if (slots.Any(slot => state.HasValue(slot)))
         {
             var evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
             var origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
-            state.StoreSourceResult(property, evidence, origins);
+            state.StoreSourceResult(reference, evidence, origins);
+        }
+        else
+        {
+            state.ForgetSourceResult(reference);
+        }
+    }
+
+    private void AssignMember(IOperation target, IOperation? value, QueryState state, QueryState input)
+    {
+        var (member, owner) = target switch
+        {
+            IFieldReferenceOperation { Field: { Type.IsReferenceType: true, ContainingType.IsTupleType: false } field, Instance: var instance }
+                => ((ISymbol?)field, instance),
+            IPropertyReferenceOperation { Property.Type.IsReferenceType: true } property when evaluator.IsAutoProperty(property.Property)
+                => (property.Property, property.Instance),
+            _ => (null, null)
+        };
+        if (member is null)
+        {
+            return;
+        }
+
+        var slots = MemberSlots(member, owner, input);
+        var evidence = evaluator.Evaluate(value, input);
+        var origins = value is null ? [] : evaluator.Origins(value, input);
+        if (slots.Length == 1)
+        {
+            state.Assign(slots[0], evidence, origins);
+            return;
+        }
+
+        foreach (var slot in slots)
+        {
+            state.Assign(slot, state.Get(slot) & evidence, state.GetOrigins(slot).Union(origins));
         }
     }
 
@@ -852,6 +901,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (storage is null)
         {
             InvalidateUntrackedWrite(target, state);
+            AssignMember(target, value, state, input);
         }
         else if (value is null)
         {
