@@ -987,6 +987,58 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Static object equality dispatches to the first actual model when the identity and null checks fail")]
+    [InlineData("_ = object.Equals(items[0], items[1]);", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = object.Equals(objB: new HeroReadModel(), objA: items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(new HeroReadModel(), items[0]);", "SortKey++;", "")]
+    [InlineData("_ = object.Equals(new HeroReadModel(), items[0]);", "if (obj is HeroReadModel model) model.SortKey++;", "PANEF143")]
+    [InlineData("Func<object?, object?, bool> equals = object.Equals; _ = equals(items[0], items[1]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(items[0], null);", "SortKey++;", "")]
+    [InlineData("_ = object.Equals(null, items[0]);", "SortKey++;", "")]
+    [InlineData("object first = items[0]; object alias = first; _ = object.Equals(first, alias);", "SortKey++;", "")]
+    [InlineData("_ = object.Equals(0, items[0]);", "SortKey++;", "")]
+    [InlineData("_ = object.ReferenceEquals(items[0], items[1]);", "SortKey++;", "")]
+    [InlineData("try { _ = object.Equals(items[0], items[1]); } catch { }",
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    public async Task StaticObjectEqualityEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial class HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override bool Equals(object? obj) { {{effect}} return ReferenceEquals(this, obj); }
+                public override int GetHashCode() => 0;
+            }
+            """, modelDeclaration: "sealed partial class");
+    }
+
+    [Fact(DisplayName = "Static object equality follows the record bridge to a source equality implementation")]
+    public async Task StaticObjectRecordEquality()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = object.Equals(items[0], items[1]);
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { SortKey++; return ReferenceEquals(this, other); }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Keyed materializers dispatch comparison using the keys returned by the selector")]
     [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PANEF143")]
     [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PANEF143")]
@@ -4550,8 +4602,10 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false, bool modelAsSealed = true)
+    private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false, bool modelAsSealed = true,
+        string? modelDeclaration = null)
     {
+        var model = modelDeclaration ?? (modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record");
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Repository.cs", $$"""
             using System;
             using System.Collections.Generic;
@@ -4573,7 +4627,7 @@ public sealed class ReadQueriesTests
             using PANiXiDA.Core.ResultPattern;
             namespace Sample.Game.Infrastructure;
             internal sealed class HeroReadDbModel : ReadDbModel<int>;
-            internal {{(modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record")}} HeroReadModel : IReadModel;
+            internal {{model}} HeroReadModel : IReadModel;
             internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                 : ReadDbContext<GameReadDbContext>(options);
             internal sealed class HeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>

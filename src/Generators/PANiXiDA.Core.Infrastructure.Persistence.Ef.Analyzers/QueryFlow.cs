@@ -2169,6 +2169,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         ApplyTextFormatting(call, state, exceptional);
+        if (call.Method is { Name: "Equals", IsStatic: true, ContainingType.SpecialType: SpecialType.System_Object }
+            && call.Argument(0) is { } left && call.Argument(1) is { } right)
+        {
+            ApplyObjectEquality(call.Operation, left, right, state, exceptional);
+        }
 
         if (CapturesTupleInputs(call, state))
         {
@@ -2294,6 +2299,40 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             state.RecordAsyncCallbacks(call.Operation);
         }
+    }
+
+    private void ApplyObjectEquality(IInvocationOperation call, IArgumentOperation left, IArgumentOperation right, QueryState state,
+        QueryState? exceptional)
+    {
+        var leftOrigins = evaluator.InputOrigins(left, state);
+        var rightOrigins = evaluator.InputOrigins(right, state);
+        if (IsNull(leftOrigins) || IsNull(rightOrigins) || (leftOrigins.Count == 1 && leftOrigins.SetEquals(rightOrigins)))
+        {
+            return;
+        }
+
+        if (evaluator.ExactReceiverType(left.Value, state) is { } type && evaluator.ObjectEquals(type) is { } implementation)
+        {
+            if (type.SpecialType != SpecialType.None || implementation.IsImplicitlyDeclared
+                || implementation.ContainingType.SpecialType == SpecialType.System_Object)
+            {
+                return;
+            }
+
+            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+                && AnalyzeFunction(body, method, call, state, bindArguments: false, receiver: left, valueArguments: [right],
+                    constructedMethod: implementation, exceptional: exceptional) is { } result)
+            {
+                state.ReplaceWith(result);
+                return;
+            }
+        }
+
+        InvalidateDynamicInput(left, state);
+        InvalidateDynamicInput(right, state);
+
+        static bool IsNull(ImmutableHashSet<IOperation> origins) =>
+            !origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
     }
 
     private void ApplyParallelInvoke(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)

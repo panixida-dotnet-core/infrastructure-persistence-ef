@@ -289,6 +289,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return target is null ? null : VirtualImplementation(type, target);
     }
 
+    internal IMethodSymbol? ObjectEquals(INamedTypeSymbol type)
+    {
+        var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("Equals")
+            .OfType<IMethodSymbol>().SingleOrDefault(method => !method.IsStatic && method.Parameters.Length == 1);
+        var implementation = target is null ? null : VirtualImplementation(type, target);
+        return type.IsRecord && implementation is { IsImplicitlyDeclared: true }
+            ? DefaultEqualityMethods(type, hashes: false, compares: true).SingleOrDefault() ?? implementation : implementation;
+    }
+
     internal ITypeSymbol? StringSequenceElement(IArgumentOperation values) =>
         values.Parameter?.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence
             ? ResolveTypeParameter(sequence.TypeArguments[0]) : null;
