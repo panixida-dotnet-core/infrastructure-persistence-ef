@@ -703,6 +703,39 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Comparison callbacks receive the distinct operands of the bound operation")]
+    [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "left", "")]
+    [InlineData("items.Contains(new HeroReadModel(), comparer)", "left", "PANEF143")]
+    [InlineData("items.Contains(new HeroReadModel(), comparer)", "right", "")]
+    [InlineData("Enumerable.Contains(comparer: comparer, value: items[0], source: new[] { new HeroReadModel() })", "right", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable().Contains(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().ContainsAsync(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().Contains(items[0], comparer)", "right", "")]
+    [InlineData("MemoryExtensions.Contains((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
+    [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "right", "PANEF143")]
+    [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "left", "")]
+    [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "left", "PANEF143")]
+    [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "right", "")]
+    [InlineData("MemoryExtensions.SequenceEqual(items.AsSpan(), new[] { new HeroReadModel() }.AsSpan(), comparer)", "right", "")]
+    public async Task DistinctComparerOperands(string comparison, string operand, string expected)
+    {
+        var signature = comparison.StartsWith("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
+        await AnalyzeAsync($$"""
+            public {{signature}} Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<HeroReadModel>.Create((left, right) =>
+                {
+                    {{operand}}!.SortKey = int.MaxValue;
+                    return ReferenceEquals(left, right);
+                });
+                _ = {{comparison}};
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]

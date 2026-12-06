@@ -1434,7 +1434,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (s_collectionCallbackOperators.Contains(method.Name)
             && (method.ContainingType.SpecialType == SpecialType.System_Array || IsList(method.ContainingType)))
         || (method.Name == "RemoveWhere" && IsSet(method.ContainingType))
-        || (method.Name is "Sort" or "SequenceEqual" && IsMemoryExtension(method));
+        || (method.Name is "Sort" or "Contains" or "SequenceEqual" && IsMemoryExtension(method));
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
@@ -1538,7 +1538,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && KnownElementCount(call.Source) is not < 2;
         }
 
-        var comparesSpans = call.Method.Name == "SequenceEqual" && IsMemoryExtension(call.Method);
+        var comparesSpans = call.Method.Name is "Contains" or "SequenceEqual" && IsMemoryExtension(call.Method);
         return (linq || comparesSpans) && IsEqualityComparer(parameter)
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }

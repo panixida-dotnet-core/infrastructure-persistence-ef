@@ -1964,15 +1964,26 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
         if (call.Source is { } source)
         {
-            var selectors = new[] { call.Argument("keySelector"), call.Argument("outerKeySelector"), call.Argument("innerKeySelector") }
-                .OfType<IArgumentOperation>();
-            if (selectors.All(selector => evaluator.CallableOrigins(selector, state) is { Count: > 0 } targets
-                    && targets.All(target => IsIdentityProjection(target))))
+            if (call.Method.Name is "Contains" or "ContainsAsync" && call.SecondInput is { } searched)
             {
-                var sources = evaluator.EnumerationSources(call).Concat(evaluator.DeferredSecondarySources(call)).Append(source).ToImmutableHashSet();
-                var evidence = sources.Aggregate(QueryEvidence.Mapped, (known, input) => known & evaluator.InputEvidence(input, state));
-                var element = new QueryValue.CallbackArgument(evidence, sources);
-                arguments = [element, element];
+                arguments = [Element(source), new QueryValue.CallbackArgument(evaluator.InputEvidence(searched, state), evaluator.InputOrigins(searched, state))];
+            }
+            else if (call.Method.Name is "SequenceEqual" or "SequenceEqualAsync" && call.SecondInput is { } second)
+            {
+                arguments = [Element(source), Element(second)];
+            }
+            else
+            {
+                var selectors = new[] { call.Argument("keySelector"), call.Argument("outerKeySelector"), call.Argument("innerKeySelector") }
+                    .OfType<IArgumentOperation>();
+                if (selectors.All(selector => evaluator.CallableOrigins(selector, state) is { Count: > 0 } targets
+                        && targets.All(target => IsIdentityProjection(target))))
+                {
+                    var sources = evaluator.EnumerationSources(call).Concat(evaluator.DeferredSecondarySources(call)).Append(source).ToImmutableHashSet();
+                    var evidence = sources.Aggregate(QueryEvidence.Mapped, (known, input) => known & evaluator.InputEvidence(input, state));
+                    var element = new QueryValue.CallbackArgument(evidence, sources);
+                    arguments = [element, element];
+                }
             }
         }
 
@@ -1980,6 +1991,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target, Callback: callback));
         return ApplyCallbackTargets(call.Operation, state, targets, count: null);
+
+        QueryValue.CallbackArgument Element(IOperation sequence) =>
+            new(evaluator.InputEvidence(sequence, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(sequence));
     }
 
     private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
