@@ -208,8 +208,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool CanThrow(BasicBlock block) =>
         block.FallThroughSuccessor?.Semantics is ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow
         || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
-            .Any(operation => operation is IInvocationOperation or IObjectCreationOperation or IArrayCreationOperation or IPropertyReferenceOperation
-                or IAwaitOperation or IArrayElementReferenceOperation or IFieldReferenceOperation { Instance: not null }
+            .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IObjectCreationOperation
+                or IArrayCreationOperation or IPropertyReferenceOperation or IAwaitOperation or IArrayElementReferenceOperation
+                or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
                 or IBinaryOperation { OperatorMethod: not null }
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true });
@@ -438,6 +439,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod, dispatchResolved: !helperCall.IsVirtual) is { } helper:
                 state.Forget(helperCall);
                 state.ReplaceWith(AnalyzeSourceHelper(helper, helperCall, state, exceptional: exceptional) ?? UnknownCallEffects(helperCall, state));
+                break;
+            case IDynamicInvocationOperation dynamicCall:
+                ApplyDynamicInvocation(dynamicCall, state);
                 break;
             case IInvocationOperation invocation:
                 if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
@@ -1498,6 +1502,40 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         return result;
+    }
+
+    private void ApplyDynamicInvocation(IDynamicInvocationOperation call, QueryState state)
+    {
+        var receiver = call.Operation is IDynamicMemberReferenceOperation member ? member.Instance : call.Operation;
+        if (receiver is not null)
+        {
+            InvalidateDynamicInput(receiver, state);
+        }
+
+        for (var index = 0; index < call.Arguments.Length; index++)
+        {
+            var argument = call.Arguments[index];
+            InvalidateDynamicInput(argument, state);
+            if (call.GetArgumentRefKind(index) is RefKind.Ref or RefKind.Out && Storage(argument) is { } storage)
+            {
+                state.ForgetStorage(storage);
+            }
+        }
+    }
+
+    private void InvalidateDynamicInput(IOperation value, QueryState state)
+    {
+        var origins = evaluator.InputOrigins(value, state);
+        var collections = evaluator.IsCollectionType(value.Type) ? origins : origins.Where(origin => evaluator.IsCollectionType(origin.Type)).ToImmutableHashSet();
+        if (!collections.IsEmpty)
+        {
+            state.InvalidateContents(collections, QueryEvidence.Both);
+        }
+
+        if (evaluator.HasReferenceElements)
+        {
+            state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(origins, state));
+        }
     }
 
     private void InvalidateExposedValue(IOperation operation, QueryState state, ITypeSymbol? valueType = null)

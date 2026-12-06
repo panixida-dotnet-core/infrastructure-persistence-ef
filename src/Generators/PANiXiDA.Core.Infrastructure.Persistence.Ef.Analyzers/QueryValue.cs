@@ -892,6 +892,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private IOperation? ElementSource(IOperation operation) => operation switch
     {
         IArrayElementReferenceOperation array => array.ArrayReference,
+        IDynamicIndexerAccessOperation indexer => indexer.Operation,
         IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
         IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property) => indexer.Instance,
         IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod) => new InvocationTarget(call).Source,

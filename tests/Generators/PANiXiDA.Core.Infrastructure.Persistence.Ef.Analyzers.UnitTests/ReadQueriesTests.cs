@@ -911,6 +911,41 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Dynamic invocations conservatively account for exposed query values")]
+    [InlineData("((dynamic)items[0]).MoveToEnd();", "PANEF143")]
+    [InlineData("dynamic first = items[0]; first.MoveToEnd();", "PANEF143")]
+    [InlineData("dynamic collection = items; collection[0].MoveToEnd();", "PANEF143")]
+    [InlineData("dynamic collection = items; collection.SetValue(new HeroReadModel(), 0);", "PANEF143,PANEF145")]
+    [InlineData("dynamic helper = new Helper(); helper.Edit(items[0]);", "PANEF143")]
+    [InlineData("dynamic helper = new Helper(); helper.Edit(new HeroReadModel());", "")]
+    [InlineData("dynamic helper = new Helper(); helper.Overwrite(items);", "PANEF143,PANEF145")]
+    [InlineData("dynamic helper = new Helper(); helper.Replace(ref items);", "PANEF143,PANEF145")]
+    [InlineData("dynamic callback = (Action<HeroReadModel>)(model => model.MoveToEnd()); callback(items[0]);", "PANEF143")]
+    [InlineData("((dynamic)new HeroReadModel()).MoveToEnd();", "")]
+    public async Task DynamicInvocationEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public void MoveToEnd() => SortKey = int.MaxValue;
+            }
+            internal sealed class Helper
+            {
+                public void Edit(HeroReadModel model) => model.MoveToEnd();
+                public void Overwrite(HeroReadModel[] values) => values[0] = new();
+                public void Replace(ref HeroReadModel[] values) => values = [new()];
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
