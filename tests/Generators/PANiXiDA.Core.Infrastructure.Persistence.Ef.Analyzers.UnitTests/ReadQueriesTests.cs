@@ -987,6 +987,40 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Keyed materializers dispatch comparison using the keys returned by the selector")]
+    [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(item => item, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(item => new HeroReadModel(), _ => 0);", "SortKey++;", "", "")]
+    [InlineData("_ = items.ToDictionary(item => item.SortKey, item => item);", "SortKey++;", "", "")]
+    [InlineData("_ = items.ToDictionary(item => item, ReferenceEqualityComparer.Instance);", "SortKey++;", "", "")]
+    [InlineData("_ = new[] { 1 }.ToDictionary(_ => items[0]);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.ToDictionary(_ => items[0]);", "", "SortKey++;", "")]
+    [InlineData("_ = items.ToLookup(item => item, _ => 0);", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.GroupBy(item => item).ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.GroupBy(item => item);", "SortKey++;", "", "")]
+    [InlineData("_ = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item);", "SortKey++;", "", "PANEF143")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => false, item => ++item.SortKey); _ = items.ToDictionary(item => item, comparer);", "", "", "PANEF143")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(ReferenceEqualityComparer.Instance) { [items[0]] = 0 }; _ = map.ToDictionary();", "SortKey++;", "", "PANEF143")]
+    public async Task KeyedMaterializerComparers(string operation, string hash, string equals, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "List and array searches observe default equality on the actual elements and value")]
     [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = items.Contains(new HeroReadModel());", "other!.SortKey++;", "")]

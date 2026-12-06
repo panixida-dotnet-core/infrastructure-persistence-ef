@@ -1500,6 +1500,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsDeferredGrouping(IMethodSymbol method) => method.Name == "GroupBy"
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
+    internal ITypeSymbol? KeyedEqualityType(InvocationTarget call) =>
+        (IsKeyedMaterialization(call.Method) || IsDeferredGrouping(call.Method)) && call.Method.TypeArguments.Length >= 2
+            ? call.Method.TypeArguments[call.Argument("keySelector") is null ? 0 : 1] : null;
+
     internal bool IsDeferredProjection(IMethodSymbol method) => IsLinq(method.ContainingType)
         && (method.Name is "Select" or "SelectMany" || (method.Name is "Zip" or "Join" or "GroupJoin"
             && method.Parameters.Any(parameter => parameter.Name == "resultSelector")));
@@ -1771,7 +1775,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var comparesSpans = call.Method.Name is "Contains" or "SequenceEqual" && IsMemoryExtension(call.Method);
-        return (linq || comparesSpans) && IsEqualityComparer(parameter)
+        return (linq || comparesSpans || IsKeyedMaterialization(call.Method)) && IsEqualityComparer(parameter)
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }
 
@@ -1790,7 +1794,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var collectionType = CollectionEqualitySearchType(call.Method);
-        var equalityType = collectionType ?? (UsesDefaultEquality(name, call.Method) ? call.Method.TypeArguments[0] : null);
+        var equalityType = collectionType ?? KeyedEqualityType(call) ?? (UsesDefaultEquality(name, call.Method) ? call.Method.TypeArguments[0] : null);
         if (equalityType is null || (count == 0 && !HasDeferredSecondarySources(call.Method))
             || ResolveTypeParameter(equalityType) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: true))
         {
@@ -1832,9 +1836,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var member = contract?.GetMembers("Equals").OfType<IMethodSymbol>().SingleOrDefault();
             var equals = member is not null && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
                 ? implementation : ObjectEqualityMethod(type, "Equals", [SpecialType.System_Object]);
-            if (SourceHelper(equals, dispatchResolved: true) is not null)
+            if (equals is { IsImplicitlyDeclared: false } && SourceHelper(equals, dispatchResolved: true) is not null)
             {
-                yield return equals!;
+                yield return equals;
             }
         }
     }
@@ -1930,7 +1934,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && candidate.Parameters.Select(parameter => parameter.Type.SpecialType).SequenceEqual(parameterTypes));
             if (method is not null)
             {
-                return SourceHelper(method, dispatchResolved: true) is null ? null : method;
+                return method.IsImplicitlyDeclared || SourceHelper(method, dispatchResolved: true) is null ? null : method;
             }
         }
 

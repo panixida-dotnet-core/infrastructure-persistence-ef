@@ -2433,7 +2433,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
         if (call.Source is { } source)
         {
-            if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
+            if (evaluator.KeyedEqualityType(call) is not null)
+            {
+                var keys = new KeyedCollectionKeys(call.Operation);
+                var sources = evaluator.InputOrigins(source, state);
+                var selected = call.Argument("keySelector") is not null;
+                var origins = selected ? state.GetOrigins(keys) : evaluator.KeyOrigins(sources, state).ToImmutableHashSet();
+                var evidence = selected ? state.Get(keys) : evaluator.KeyEvidence(sources, state);
+                if (!origins.IsEmpty)
+                {
+                    var key = new QueryValue.CallbackArgument(evidence, origins);
+                    arguments = [key, key];
+                }
+            }
+            else if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
             {
                 arguments = [Element(source), Value(searched)];
             }
