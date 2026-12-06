@@ -840,6 +840,77 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Default equality dispatch observes source hash and equality callbacks")]
+    [InlineData("_ = items.Distinct().ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.Distinct();", "SortKey++;", "", "")]
+    [InlineData("_ = items.Distinct(null).ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Default; _ = items.Distinct(comparer).ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.Distinct(EqualityComparer<HeroReadModel>.Create((left, right) => ReferenceEquals(left, right), _ => 0)).ToArray();", "SortKey++;", "", "")]
+    [InlineData("_ = items.ToHashSet();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey++;", "", "")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Enumerable.SequenceEqual(items, new[] { new HeroReadModel() });", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Distinct().ToArray();", "", "", "")]
+    public async Task DefaultEqualityComparerEffects(string operation, string hash, string equals, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Virtual calls account for the exposed receiver and exact dispatch")]
+    [InlineData("items[0].MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "PANEF143")]
+    [InlineData("new HeroReadModel().MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "")]
+    [InlineData("items[0].Observe();", "public void Observe() => _ = SortKey;", "")]
+    [InlineData("items[0].Observe();", "public virtual void Observe() => _ = SortKey;", "PANEF143")]
+    [InlineData("items[0].Observe();", "public void Observe() => SortKey++;", "PANEF143")]
+    public async Task VirtualModelReceiverEffects(string operation, string implementation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $"internal partial record HeroReadModel {{ public int SortKey {{ get; set; }} {implementation} }}", modelAsSealed: false);
+    }
+
+    [Theory(DisplayName = "Interface calls on a known model follow its explicit implementation")]
+    [InlineData("SortKey++;", "PANEF143")]
+    [InlineData("_ = SortKey;", "")]
+    public async Task ExactVirtualModelDispatch(string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                IModelAction action = items[0];
+                action.Apply();
+                return items;
+            }
+            """, expected, $$"""
+            internal interface IModelAction { void Apply(); }
+            internal sealed partial record HeroReadModel : IModelAction
+            {
+                public int SortKey { get; set; }
+                void IModelAction.Apply() { {{effect}} }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
@@ -3600,7 +3671,7 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false)
+    private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false, bool modelAsSealed = true)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Repository.cs", $$"""
             using System;
@@ -3623,7 +3694,7 @@ public sealed class ReadQueriesTests
             using PANiXiDA.Core.ResultPattern;
             namespace Sample.Game.Infrastructure;
             internal sealed class HeroReadDbModel : ReadDbModel<int>;
-            internal {{(modelAsStruct ? "readonly record struct" : "sealed partial record")}} HeroReadModel : IReadModel;
+            internal {{(modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record")}} HeroReadModel : IReadModel;
             internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                 : ReadDbContext<GameReadDbContext>(options);
             internal sealed class HeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>

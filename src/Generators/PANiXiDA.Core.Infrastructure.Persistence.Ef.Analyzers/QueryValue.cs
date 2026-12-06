@@ -178,7 +178,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsAnalyzedCall(IInvocationOperation call) =>
         call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke
-        || IsDisposal(call.TargetMethod) || SourceHelper(call.TargetMethod) is not null;
+        || IsDisposal(call.TargetMethod) || SourceHelper(call.TargetMethod, dispatchResolved: !call.IsVirtual) is not null;
 
     internal bool IsDisposal(IMethodSymbol method) => method.Parameters.IsEmpty && method.Name switch
     {
@@ -215,6 +215,51 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool CatchesAllExceptions(ITypeSymbol? type) => type is null or { SpecialType: SpecialType.System_Object }
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Exception"));
+
+    internal INamedTypeSymbol? ExactReceiverType(IOperation receiver, QueryState state)
+    {
+        while (receiver is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            receiver = conversion.Operand;
+        }
+
+        if (receiver.Type is INamedTypeSymbol { IsSealed: true } type)
+        {
+            return type;
+        }
+
+        var origins = InputOrigins(receiver, state);
+        return origins.FirstOrDefault()?.Type is INamedTypeSymbol originType
+            && origins.All(origin => (originType.IsSealed || origin is IObjectCreationOperation) && PersistenceSymbols.Equal(origin.Type, originType))
+            ? originType : null;
+    }
+
+    internal static IMethodSymbol? VirtualImplementation(INamedTypeSymbol type, IMethodSymbol target)
+    {
+        if (target.ContainingType.TypeKind == TypeKind.Interface)
+        {
+            return Construct(type.FindImplementationForInterfaceMember(target.ConstructedFrom) as IMethodSymbol);
+        }
+
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            foreach (var candidate in current.GetMembers(target.Name).OfType<IMethodSymbol>())
+            {
+                for (var method = candidate; method is not null; method = method.OverriddenMethod)
+                {
+                    if (SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, target.OriginalDefinition))
+                    {
+                        return Construct(candidate);
+                    }
+                }
+            }
+        }
+
+        return null;
+
+        IMethodSymbol? Construct(IMethodSymbol? implementation) => implementation is { IsGenericMethod: true }
+            ? implementation.ConstructedFrom.Construct(target.TypeArguments.ToArray()) : implementation;
+    }
 
     internal ControlFlowGraph? SourceHelperGraph(IMethodSymbol method, CancellationToken cancellationToken)
     {
@@ -1427,7 +1472,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable")) || IsQueryable(type))
         {
             return s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name)
-                || (!IsDeferredLinqSequence(method) && method.Parameters.Any(IsEqualityComparer));
+                || (!IsDeferredLinqSequence(method) && (UsesDefaultEquality(name, method) || method.Parameters.Any(IsEqualityComparer)));
         }
 
         return IsSynchronousParallel(method) || IsCollectionCallbackApi(method);
@@ -1556,6 +1601,64 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             && (KnownElementCount(call.Source) is not 0 || HasDeferredSecondarySources(call.Method));
     }
 
+    private bool UsesDefaultEquality(string name, IMethodSymbol method) => method.TypeArguments.Length == 1
+        && (IsLinq(method.ContainingType) || IsMemoryExtension(method))
+        && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
+            or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+
+    internal IEnumerable<IMethodSymbol> DefaultEqualityMethods(InvocationTarget call, QueryState state)
+    {
+        var name = call.Method.Name;
+        var count = KnownElementCount(call.Source);
+        if (!UsesDefaultEquality(name, call.Method) || (count == 0 && !HasDeferredSecondarySources(call.Method))
+            || ResolveTypeParameter(call.Method.TypeArguments[0]) is not INamedTypeSymbol type)
+        {
+            yield break;
+        }
+
+        var factory = module.Type("System.Collections.Generic.EqualityComparer`1");
+        var supplied = call.Operation.Arguments.FirstOrDefault(argument => IsEqualityComparer(call.Parameter(argument)));
+        if (supplied is not null && !InputOrigins(supplied, state).Any(origin => origin.ConstantValue is { HasValue: true, Value: null }
+            || origin is IPropertyReferenceOperation { Property: { Name: "Default", IsStatic: true } property }
+                && PersistenceSymbols.IsDefinition(property.ContainingType, factory)))
+        {
+            yield break;
+        }
+
+        var comparesOnly = name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
+        if (!comparesOnly && ObjectEqualityMethod(type, "GetHashCode", []) is { } hash)
+        {
+            yield return hash;
+        }
+
+        if (comparesOnly || count != 1 || HasDeferredSecondarySources(call.Method))
+        {
+            var contract = module.Type("System.IEquatable`1")?.Construct(type);
+            var member = contract?.GetMembers("Equals").OfType<IMethodSymbol>().SingleOrDefault();
+            var equals = member is not null && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
+                ? implementation : ObjectEqualityMethod(type, "Equals", [SpecialType.System_Object]);
+            if (SourceHelper(equals, dispatchResolved: true) is not null)
+            {
+                yield return equals!;
+            }
+        }
+    }
+
+    private IMethodSymbol? ObjectEqualityMethod(INamedTypeSymbol type, string name, ImmutableArray<SpecialType> parameterTypes)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var method = current.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(candidate => candidate.IsOverride
+                && candidate.Parameters.Select(parameter => parameter.Type.SpecialType).SequenceEqual(parameterTypes));
+            if (method is not null)
+            {
+                return SourceHelper(method, dispatchResolved: true) is null ? null : method;
+            }
+        }
+
+        return null;
+    }
+
     internal IEnumerable<ComparerCallback> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
     {
         var parameter = call.Parameter(comparer);
@@ -1628,7 +1731,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsDeferredCallbackApi(IMethodSymbol method) => IsLinq(method.ContainingType)
         && (IsLinqOrdering(method.Name) || (IsDeferredLinqSequence(method)
-            && method.Parameters.Any(parameter => IsCallbackParameter(parameter) || IsEqualityComparer(parameter))));
+            && (UsesDefaultEquality(method.Name, method) || method.Parameters.Any(parameter => IsCallbackParameter(parameter) || IsEqualityComparer(parameter)))));
 
     internal bool ExecutesCallbacksLocally(InvocationTarget call, QueryState state)
     {

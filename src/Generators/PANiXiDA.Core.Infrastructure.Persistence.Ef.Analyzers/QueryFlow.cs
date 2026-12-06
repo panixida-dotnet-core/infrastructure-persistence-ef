@@ -435,11 +435,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IInvocationOperation { Instance: { } resource } disposal when evaluator.IsDisposal(disposal.TargetMethod):
                 ApplyDisposal(disposal, resource, state);
                 break;
-            case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod) is { } helper:
+            case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod, dispatchResolved: !helperCall.IsVirtual) is { } helper:
                 state.Forget(helperCall);
                 state.ReplaceWith(AnalyzeSourceHelper(helper, helperCall, state, exceptional: exceptional) ?? UnknownCallEffects(helperCall, state));
                 break;
             case IInvocationOperation invocation:
+                if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
+                    && ApplyVirtualModelCall(invocation, modelReceiver, state, exceptional))
+                {
+                    break;
+                }
+
                 var target = new QueryValue.InvocationTarget(invocation);
                 ApplyCollectionMutation(target, state);
                 ForgetReferenceArguments(invocation.Arguments, state);
@@ -1326,20 +1332,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         state.Forget(call);
-        var type = receiver.Type as INamedTypeSymbol;
-        if (type is not { IsSealed: true })
-        {
-            var origins = evaluator.InputOrigins(receiver, state);
-            if (origins.FirstOrDefault()?.Type is INamedTypeSymbol { IsSealed: true } originType
-                && origins.All(origin => SymbolEqualityComparer.Default.Equals(origin.Type, originType)))
-            {
-                type = originType;
-            }
-        }
-
-        if (type is { IsSealed: true }
-            && type.FindImplementationForInterfaceMember(call.TargetMethod) is IMethodSymbol implementation
-            && evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
+        if (evaluator.ExactReceiverType(receiver, state) is { } type
+            && QueryValue.VirtualImplementation(type, call.TargetMethod) is { } implementation
+            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
             && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation) is { } result)
         {
             state.ReplaceWith(result);
@@ -1348,6 +1343,23 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             InvalidateExposedValue(receiver, state);
         }
+    }
+
+    private bool ApplyVirtualModelCall(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        state.ForgetSourceResult(call);
+        if (evaluator.ExactReceiverType(receiver, state) is { } type
+            && QueryValue.VirtualImplementation(type, call.TargetMethod) is { } implementation
+            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation, exceptional: exceptional) is { } result)
+        {
+            state.ReplaceWith(result);
+            state.StoreSourceResult(call, state.Get(call), state.GetOrigins(call));
+            return true;
+        }
+
+        InvalidateExposedValue(receiver, state);
+        return false;
     }
 
     private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)
@@ -1976,7 +1988,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
     {
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
-        if (comparers.Length == 0)
+        var defaultMethods = evaluator.DefaultEqualityMethods(call, state).ToArray();
+        if (comparers.Length == 0 && defaultMethods.Length == 0)
         {
             return false;
         }
@@ -2014,6 +2027,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
         var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
+        if (arguments.Length == 2 && call.Source is { } receiver)
+        {
+            targets = targets.Concat(defaultMethods.Select(method => (Target: (IOperation?)receiver,
+                Callback: new Callback(method.Parameters.IsEmpty ? [] : [arguments[1]], enumeratesResult: false, returnsResult: false,
+                    comparerMethod: method, boundReceiver: arguments[0]))));
+        }
+
         return ApplyCallbackTargets(call.Operation, state, targets, count: null);
 
         QueryValue.CallbackArgument Element(IOperation sequence) =>
@@ -2143,7 +2163,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         return evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-            ? AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback, receiver: operation, constructedMethod: implementation)
+            ? AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback,
+                receiver: callback.BoundReceiver is null ? operation : null, constructedMethod: implementation)
             : null;
     }
 
@@ -2180,7 +2201,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
         var arguments = bindArguments ? CallArguments(call) : [];
         var receiverSlot = (call, InstanceReferenceKind.ContainingTypeInstance);
-        if (receiver is not null)
+        if (callback.BoundReceiver is { } boundReceiver)
+        {
+            state = state.Copy();
+            state.Assign(receiverSlot, boundReceiver.Evidence, boundReceiver.Origins);
+        }
+        else if (receiver is not null)
         {
             state = state.Copy();
             state.Assign(receiverSlot, evaluator.InputEvidence(receiver, state), evaluator.InputOrigins(receiver, state));
@@ -2539,7 +2565,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
         bool isInitialInvocation = false, bool aggregates = false, bool returnsKey = false, bool preservesTaskResult = false,
-        IMethodSymbol? comparerMethod = null)
+        IMethodSymbol? comparerMethod = null, QueryValue.CallbackArgument? boundReceiver = null)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
@@ -2549,12 +2575,13 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal bool ReturnsKey { get; } = returnsKey;
         internal bool PreservesTaskResult { get; } = preservesTaskResult;
         internal IMethodSymbol? ComparerMethod { get; } = comparerMethod;
+        internal QueryValue.CallbackArgument? BoundReceiver { get; } = boundReceiver;
 
         internal Callback ForInvocation(bool initial) =>
-            new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey, PreservesTaskResult, ComparerMethod);
+            new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey, PreservesTaskResult, ComparerMethod, BoundReceiver);
 
         internal Callback ForComparer(IMethodSymbol? method) =>
-            new(Arguments, EnumeratesResult, ReturnsResult, IsInitialInvocation, Aggregates, ReturnsKey, PreservesTaskResult, method);
+            new(Arguments, EnumeratesResult, ReturnsResult, IsInitialInvocation, Aggregates, ReturnsKey, PreservesTaskResult, method, BoundReceiver);
     }
 
     internal sealed class Functions
