@@ -1559,6 +1559,53 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Synthesized record comparison visits its stored fields and auto-properties")]
+    [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<Box>.Default.GetHashCode(new Box(items[0]));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = new HashSet<Box>(new[] { new Box(items[0]) });", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<Outer>.Default.GetHashCode(new Outer(new Box(items[0])));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<Box>.Default.Equals(new Box(items[0]), new Box(items[1]));", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<PrivateBox>.Default.GetHashCode(new PrivateBox(items[0]));", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = new HashSet<Box>().Add(new Box(new HeroReadModel()));", "SortKey++;", "", "", "")]
+    [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "_ = SortKey;", "", "", "")]
+    [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "public override int GetHashCode() => 0;", "")]
+    [InlineData("try { _ = new HashSet<Box>().Add(new Box(items[0])); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+    public async Task SynthesizedRecordComparerEffects(string operation, string hash, string equals, string boxMethods, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() { {{hash}} return 0; }
+                public bool Equals(HeroReadModel? other) { {{equals}} return ReferenceEquals(this, other); }
+            }
+            internal sealed record Box
+            {
+                public Box(HeroReadModel model) => Model = model;
+                public HeroReadModel Model { get; }
+                {{boxMethods}}
+            }
+            internal sealed record Outer
+            {
+                public Outer(Box inner) => Inner = inner;
+                public Box Inner { get; }
+            }
+            internal sealed record PrivateBox
+            {
+                private readonly HeroReadModel _model;
+                public PrivateBox(HeroReadModel model) => _model = model;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Direct default comparer calls dispatch to the actual evaluated operands")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PANEF143")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PANEF143")]
@@ -4946,6 +4993,34 @@ public sealed class ReadQueriesTests
             internal sealed class DerivedTouch : Touch;
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
+    }
+
+    [Theory(DisplayName = "Static fields preserve exceptions from source type initialization")]
+    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "PANEF143")]
+    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "Touch.Value = 1;", "", "PANEF143")]
+    [InlineData("internal static int Value = Fail(); private static int Fail() => throw new InvalidOperationException();", "_ = Touch.Value;", "", "PANEF143")]
+    [InlineData("internal const int Value = 1; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "")]
+    [InlineData("internal static int Value;", "_ = Touch.Value;", "", "")]
+    [InlineData("internal static int Value = 1; static Touch() { }", "_ = Touch.Value;", "", "")]
+    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "query = sorted;", "")]
+    public async Task StaticFieldInitializationExceptions(string definition, string access, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change()
+                {
+                    query = candidate;
+                    {{access}}
+                    query = sorted;
+                }
+                try { Change(); } catch (TypeInitializationException) { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected, $"internal static class Touch {{ {definition} }}");
     }
 
     [Theory(DisplayName = "Source enumerable consumption observes its actual receiver and deferred body")]

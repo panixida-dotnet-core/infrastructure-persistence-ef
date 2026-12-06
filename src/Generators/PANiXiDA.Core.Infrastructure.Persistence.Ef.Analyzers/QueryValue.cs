@@ -1986,29 +1986,70 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var actual = ExactReceiverType(first.Value, state);
             foreach (var callback in DefaultComponentComparers(hashes && actual is not null ? actual : declared, hashes, !hashes, ordered))
             {
-                var implementation = callback.Components.IsDefaultOrEmpty && actual is not null ? VirtualImplementation(actual, callback.Method) : null;
+                var implementation = !callback.IsBaseCall && callback.Components.IsDefaultOrEmpty && actual is not null
+                    ? VirtualImplementation(actual, callback.Method) : null;
                 yield return implementation is null ? callback : new DefaultComparerCallback(implementation, callback.Components);
             }
         }
     }
 
     private IEnumerable<DefaultComparerCallback> DefaultComponentComparers(INamedTypeSymbol type, bool hashes, bool compares, bool ordered,
-        ImmutableArray<int> components = default)
+        ImmutableArray<(int Index, ISymbol? Member)> components = default, ImmutableHashSet<INamedTypeSymbol>? records = null, bool isBaseCall = false)
     {
+        if (components.IsDefault)
+        {
+            components = [];
+        }
+
         if (type.IsTupleType)
         {
             return type.TupleElements.SelectMany((field, index) => ResolveTypeParameter(field.Type) is INamedTypeSymbol element
-                ? DefaultComponentComparers(element, hashes, compares, ordered, (components.IsDefault ? [] : components).Add(index)) : []);
+                ? DefaultComponentComparers(element, hashes, compares, ordered, components.Add((index, null)), records) : []);
         }
 
         if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && type.TypeArguments[0] is INamedTypeSymbol underlying)
         {
-            return DefaultComponentComparers(underlying, hashes, compares, ordered, components);
+            return DefaultComponentComparers(underlying, hashes, compares, ordered, components, records);
         }
 
         IEnumerable<IMethodSymbol> methods = ordered ? compares && SourceComparisonMethod(type) is { } comparison ? [comparison] : []
             : DefaultEqualityMethods(type, hashes, compares);
-        return methods.Select(method => new DefaultComparerCallback(method, components));
+        var callbacks = methods.Select(method => new DefaultComparerCallback(method, components, isBaseCall));
+        return !ordered && type.IsRecord && records?.Contains(type.OriginalDefinition) != true
+            ? callbacks.Concat(RecordComponentComparers(type, hashes, compares, components, records)) : callbacks;
+    }
+
+    private IEnumerable<DefaultComparerCallback> RecordComponentComparers(INamedTypeSymbol type, bool hashes, bool compares,
+        ImmutableArray<(int Index, ISymbol? Member)> components, ImmutableHashSet<INamedTypeSymbol>? records)
+    {
+        hashes &= type.GetMembers("GetHashCode").OfType<IMethodSymbol>().Any(method => method is { IsImplicitlyDeclared: true, Parameters.IsEmpty: true });
+        compares &= type.GetMembers("Equals").OfType<IMethodSymbol>().Any(method => method is { IsImplicitlyDeclared: true, Parameters.Length: 1 }
+            && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type));
+        if (!hashes && !compares)
+        {
+            yield break;
+        }
+
+        records = (records ?? ImmutableHashSet.Create<INamedTypeSymbol>(SymbolEqualityComparer.Default)).Add(type.OriginalDefinition);
+        if (type.BaseType is { IsRecord: true } parent)
+        {
+            foreach (var callback in DefaultComponentComparers(parent, hashes, compares, ordered: false, components, records, isBaseCall: true))
+            {
+                yield return callback;
+            }
+        }
+
+        foreach (var field in type.GetMembers().OfType<IFieldSymbol>())
+        {
+            if (!field.IsStatic && ResolveTypeParameter(field.Type) is INamedTypeSymbol element)
+            {
+                var member = field.AssociatedSymbol as IPropertySymbol ?? (ISymbol)field;
+                foreach (var callback in DefaultComponentComparers(element, hashes, compares, ordered: false, components.Add((-1, member)), records))
+                {
+                    yield return callback;
+                }
+            }
+        }
     }
 
     private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
@@ -2564,10 +2605,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         };
     }
 
-    internal readonly struct DefaultComparerCallback(IMethodSymbol method, ImmutableArray<int> components)
+    internal readonly struct DefaultComparerCallback(IMethodSymbol method, ImmutableArray<(int Index, ISymbol? Member)> components, bool isBaseCall = false)
     {
         internal IMethodSymbol Method { get; } = method;
-        internal ImmutableArray<int> Components { get; } = components;
+        internal ImmutableArray<(int Index, ISymbol? Member)> Components { get; } = components;
+        internal bool IsBaseCall { get; } = isBaseCall;
     }
 
     internal readonly struct ComparerCallback(IOperation operation, IMethodSymbol? method = null)

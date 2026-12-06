@@ -56,7 +56,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
             var cleanup = new List<ControlFlowRegion>();
             var handlers = GetHandlers(block.EnclosingRegion, region, cleanup).ToArray();
-            var mayThrow = (filterFailures is not null || captureExceptions) && CanThrow(block);
+            var mayThrow = (filterFailures is not null || captureExceptions) && CanThrow(block, field => CanFailStaticFieldAccess(field, input));
             var canThrowInFilter = filterFailures is not null && mayThrow;
             var canEscape = captureExceptions && mayThrow && !handlers.Any(handler => handler.Region.Kind == ControlFlowRegionKind.Catch
                 && evaluator.CatchesAllExceptions(handler.Region.ExceptionType));
@@ -234,7 +234,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || branch.IsConditionalSuccessor == (condition == (block.ConditionKind == ControlFlowConditionKind.WhenTrue));
     }
 
-    private static bool CanThrow(BasicBlock block) =>
+    private static bool CanThrow(BasicBlock block, Func<IFieldSymbol, bool>? mayInitialize = null) =>
         block.FallThroughSuccessor?.Semantics is ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow
         || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
             .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IDynamicMemberReferenceOperation
@@ -248,7 +248,15 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
+                || (operation is IFieldReferenceOperation { Field: { IsStatic: true, IsConst: false } field } && mayInitialize?.Invoke(field) == true)
                 || CanFailDivision(operation) || CanOverflow(operation) || CanFailCast(operation) || UsesDynamicOperator(operation));
+
+    private bool CanFailStaticFieldAccess(IFieldSymbol field, QueryState input)
+    {
+        var type = field.ContainingType;
+        return !type.DeclaringSyntaxReferences.IsEmpty && input.Get(new InitializedType(type)) != QueryEvidence.Both
+            && TypeInitializer(type.OriginalDefinition).MayThrow;
+    }
 
     private static bool CanFailDivision(IOperation operation) => operation switch
     {
@@ -1692,19 +1700,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        if (!functions.TypeInitializers.TryGetValue(definition, out var initializer))
-        {
-            var constructor = evaluator.SourceHelper(definition.StaticConstructors.FirstOrDefault(method => !method.IsImplicitlyDeclared));
-            var graphs = evaluator.MemberInitializers(definition, isStatic: true, cancellationToken).ToImmutableArray();
-            if (constructor is not null && SourceHelperGraph(constructor) is { } body)
-            {
-                graphs = graphs.Add(body);
-            }
-
-            initializer = (constructor is not null, graphs);
-            functions.TypeInitializers.Add(definition, initializer);
-        }
-
+        var initializer = TypeInitializer(definition);
         if ((!initializer.Explicit && !staticFieldAccess) || initializer.Graphs.IsEmpty)
         {
             return;
@@ -1716,6 +1712,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         {
             state.ReplaceWith(completed);
         }
+    }
+
+    private (bool Explicit, bool MayThrow, ImmutableArray<ControlFlowGraph> Graphs) TypeInitializer(INamedTypeSymbol definition)
+    {
+        if (!functions.TypeInitializers.TryGetValue(definition, out var initializer))
+        {
+            var constructor = evaluator.SourceHelper(definition.StaticConstructors.FirstOrDefault(method => !method.IsImplicitlyDeclared));
+            var graphs = evaluator.MemberInitializers(definition, isStatic: true, cancellationToken).ToImmutableArray();
+            if (constructor is not null && SourceHelperGraph(constructor) is { } body)
+            {
+                graphs = graphs.Add(body);
+            }
+
+            var mayThrow = graphs.Any(initializerGraph => initializerGraph.Blocks.Any(block => CanThrow(block,
+                field => !SymbolEqualityComparer.Default.Equals(field.ContainingType.OriginalDefinition, definition)
+                    && !field.ContainingType.StaticConstructors.IsEmpty)));
+            initializer = (constructor is not null, mayThrow, graphs);
+            functions.TypeInitializers.Add(definition, initializer);
+        }
+
+        return initializer;
     }
 
     private QueryState? AnalyzeInitializers(ImmutableArray<ControlFlowGraph> initializers, QueryValue bound, QueryState entry,
@@ -2994,25 +3011,40 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private Callback DefaultComparerTarget(QueryValue.DefaultComparerCallback target, QueryValue.CallbackArgument receiver,
         QueryValue.CallbackArgument argument, QueryState state)
     {
-        var operands = target.Method.Parameters.IsEmpty ? [] : ImmutableArray.Create(TupleComponent(argument, target.Components, state));
+        var operands = target.Method.Parameters.IsEmpty ? [] : ImmutableArray.Create(ComparerComponent(argument, target.Components, state));
         return new Callback(operands, enumeratesResult: false, returnsResult: false, sourceMethod: target.Method,
-            boundReceiver: TupleComponent(receiver, target.Components, state));
+            boundReceiver: ComparerComponent(receiver, target.Components, state));
     }
 
-    private QueryValue.CallbackArgument TupleComponent(QueryValue.CallbackArgument argument, ImmutableArray<int> components, QueryState state)
+    private QueryValue.CallbackArgument ComparerComponent(QueryValue.CallbackArgument argument,
+        ImmutableArray<(int Index, ISymbol? Member)> components, QueryState state)
     {
         if (components.IsDefaultOrEmpty)
         {
             return argument;
         }
 
-        foreach (var index in components)
+        foreach (var (index, member) in components)
         {
             var origins = ImmutableHashSet.CreateBuilder<IOperation>();
             var evidence = argument.Evidence;
             foreach (var value in argument.Origins)
             {
-                if (TryTupleElement(value, index, state, out var componentEvidence, out var componentOrigins))
+                if (member is not null)
+                {
+                    var slots = RecordComparerSlots(value, member, state);
+                    foreach (var slot in slots)
+                    {
+                        origins.UnionWith(state.GetOrigins(slot));
+                        evidence &= state.Get(slot);
+                    }
+
+                    if (slots.Count == 0)
+                    {
+                        evidence = QueryEvidence.None;
+                    }
+                }
+                else if (TryTupleElement(value, index, state, out var componentEvidence, out var componentOrigins))
                 {
                     origins.UnionWith(componentOrigins);
                     evidence &= componentEvidence;
@@ -3027,6 +3059,50 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         return argument;
+    }
+
+    private List<ObjectMember> RecordComparerSlots(IOperation input, ISymbol member, QueryState state)
+    {
+        var result = new List<ObjectMember>();
+        var pending = new Queue<IOperation>();
+        var visited = new HashSet<IOperation>();
+        pending.Enqueue(input);
+        while (pending.Count > 0)
+        {
+            var value = pending.Dequeue();
+            if (!visited.Add(value))
+            {
+                continue;
+            }
+
+            var argumentSlot = new ObjectMember(value, member.OriginalDefinition);
+            if (value is IArgumentOperation && state.HasValue(argumentSlot))
+            {
+                result.Add(argumentSlot);
+                continue;
+            }
+
+            var slots = MemberSlots(member, value, state).Where(slot => state.HasValue(slot)).ToArray();
+            if (slots.Length > 0)
+            {
+                result.AddRange(slots);
+                continue;
+            }
+
+            var sources = value switch
+            {
+                IArrayCreationOperation { Initializer: { } initializer } => ArrayElements(initializer),
+                ICollectionExpressionOperation collection => collection.Elements,
+                ISpreadOperation spread => [spread.Operand],
+                _ => evaluator.InputOrigins(value, state).Concat(state.CopiedElementOrigins(value))
+            };
+            foreach (var source in sources)
+            {
+                pending.Enqueue(source);
+            }
+        }
+
+        return result;
     }
 
     private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
@@ -3738,7 +3814,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IMethodSymbol, ControlFlowGraph?> SourceHelpers { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<INamedTypeSymbol, ImmutableArray<ControlFlowGraph>> Initializers { get; } = new(SymbolEqualityComparer.Default);
-        internal Dictionary<INamedTypeSymbol, (bool Explicit, ImmutableArray<ControlFlowGraph> Graphs)> TypeInitializers { get; } =
+        internal Dictionary<INamedTypeSymbol, (bool Explicit, bool MayThrow, ImmutableArray<ControlFlowGraph> Graphs)> TypeInitializers { get; } =
             new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
