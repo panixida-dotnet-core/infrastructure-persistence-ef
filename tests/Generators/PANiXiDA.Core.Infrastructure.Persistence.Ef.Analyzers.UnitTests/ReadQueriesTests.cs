@@ -6217,6 +6217,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.ToDictionary(value => value + items[0].SortKey++);", "", "", "_model.SortKey++;", "", false, "", 0)]
     [InlineData("try { _ = input.ToDictionary(static value => value); } catch (InvalidOperationException) { }", "PANEF143",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = new LinkedList<int>(input);", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new LinkedList<int>(input);", "PANEF143", "", "_model.SortKey++;")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {
@@ -6535,6 +6537,26 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, "PANEF143");
+    }
+
+    [Theory(DisplayName = "Linked-list construction enumerates the input before returning")]
+    [InlineData("query = " + Project + "; yield return 1;", "_ = new LinkedList<int>(Prepare());", "PANEF143")]
+    [InlineData("query = new[] { new HeroReadModel() }.AsQueryable(); yield break;", "_ = new LinkedList<int>(collection: Prepare());", "PANEF143,PANEF145")]
+    [InlineData("query = " + Project + "; if (choice) throw new InvalidOperationException(); yield break;",
+        "try { _ = new LinkedList<int>(Prepare()); } catch (InvalidOperationException) { }", "PANEF143")]
+    [InlineData("query = " + Project + "; yield return 1;", "_ = Prepare(); _ = new LinkedList<int>();", "")]
+    [InlineData("query = " + Sorted + "; yield return 1;", "_ = new LinkedList<int>(Prepare());", "")]
+    public async Task LinkedListConstructorEnumeration(string iterator, string construct, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                IEnumerable<int> Prepare() { {{iterator}} }
+                {{construct}}
+                return query.ToArray();
+            }
+            """, expected);
     }
 
     [Theory(DisplayName = "Read-only collection wrappers preserve evidence from their source")]

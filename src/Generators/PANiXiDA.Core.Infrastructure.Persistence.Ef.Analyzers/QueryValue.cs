@@ -664,7 +664,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)
     {
         var dictionary = IsDictionary(creation.Type);
-        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsQueue(creation.Type) || IsStack(creation.Type);
+        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsQueue(creation.Type) || IsStack(creation.Type)
+            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.LinkedList`1"));
         return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
             && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
