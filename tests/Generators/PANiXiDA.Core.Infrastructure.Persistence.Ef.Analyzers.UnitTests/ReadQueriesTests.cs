@@ -870,6 +870,64 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Default ordering comparers follow the source comparison and its operands")]
+    [InlineData("_ = items.Order().ToArray();", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.OrderDescending().ToArray();", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Order();", "SortKey++;", "")]
+    [InlineData("_ = items.Order(null).ToArray();", "SortKey++;", "PANEF143")]
+    [InlineData("var comparer = Comparer<HeroReadModel>.Default; _ = items.Order(comparer).ToArray();", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.OrderBy(model => model).ToArray();", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.OrderBy(model => model.SortKey).ToArray();", "SortKey++;", "")]
+    [InlineData("_ = items.Order(Comparer<HeroReadModel>.Create((_, _) => 0)).ToArray();", "SortKey++;", "")]
+    [InlineData("_ = items.Min();", "SortKey++;", "PANEF143")]
+    [InlineData("Array.Sort(items.ToArray());", "SortKey++;", "PANEF143")]
+    [InlineData("Array.Sort(items.ToArray(), 0, 0);", "SortKey++;", "")]
+    [InlineData("_ = Array.BinarySearch(items, new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch(items, new HeroReadModel());", "other!.SortKey++;", "")]
+    [InlineData("_ = new List<HeroReadModel>(items).BinarySearch(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new List<HeroReadModel>(items).BinarySearch(new HeroReadModel());", "other!.SortKey++;", "")]
+    [InlineData("_ = items.Order().ToArray();", "", "")]
+    public async Task DefaultOrderingComparerEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other)
+                {
+                    {{effect}}
+                    return 0;
+                }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Default ordering recognizes the nongeneric comparison contract")]
+    public async Task DefaultNongenericOrderingComparer()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = items.Order().ToArray();
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel : IComparable
+            {
+                public int SortKey { get; set; }
+                int IComparable.CompareTo(object? other) => ++SortKey;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Virtual calls account for the exposed receiver and exact dispatch")]
     [InlineData("items[0].MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "PANEF143")]
     [InlineData("new HeroReadModel().MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "")]

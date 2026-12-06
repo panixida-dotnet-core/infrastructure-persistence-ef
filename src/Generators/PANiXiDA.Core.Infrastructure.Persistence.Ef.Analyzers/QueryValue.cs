@@ -1337,6 +1337,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
+    private static bool IsOrderingExtremum(string name) =>
+        name is "Min" or "Max" or "MinBy" or "MaxBy" or "MinAsync" or "MaxAsync" or "MinByAsync" or "MaxByAsync";
+
     private static bool IsDeduplication(string name) => name is "Distinct" or "DistinctBy";
 
     private static bool IsElementOperator(IMethodSymbol method) => s_elementOperators.Contains(method.Name)
@@ -1584,16 +1587,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var linq = IsLinq(call.Method.ContainingType);
         if (call.Method.Name == "BinarySearch" && IsCollectionCallbackApi(call.Method))
         {
-            var length = call.Argument("count") ?? call.Argument("length");
             return (IsOrderingComparer(parameter) || (parameter?.Name == "comparer" && IsMemoryExtension(call.Method)))
-                && length?.Value.ConstantValue is not { HasValue: true, Value: 0 } && KnownElementCount(call.Source) is not 0;
+                && BinarySearchCanCompare(call);
         }
 
         if (IsOrderingComparer(parameter))
         {
             var name = call.Method.Name;
-            var extremum = name is "Min" or "Max" or "MinBy" or "MaxBy" or "MinAsync" or "MaxAsync" or "MinByAsync" or "MaxByAsync";
-            return ((linq && (IsLinqOrdering(name) || extremum)) || (name == "Sort" && IsCollectionCallbackApi(call.Method)))
+            return ((linq && (IsLinqOrdering(name) || IsOrderingExtremum(name))) || (name == "Sort" && IsCollectionCallbackApi(call.Method)))
                 && KnownElementCount(call.Source) is not < 2;
         }
 
@@ -1607,21 +1608,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
             or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
 
-    internal IEnumerable<IMethodSymbol> DefaultEqualityMethods(InvocationTarget call, QueryState state)
+    internal IEnumerable<IMethodSymbol> DefaultComparerMethods(InvocationTarget call, QueryState state)
     {
         var name = call.Method.Name;
         var count = KnownElementCount(call.Source);
-        if (!UsesDefaultEquality(name, call.Method) || (count == 0 && !HasDeferredSecondarySources(call.Method))
-            || ResolveTypeParameter(call.Method.TypeArguments[0]) is not INamedTypeSymbol type)
+        if (DefaultOrderingMethod(call, state, count) is { } compare)
         {
-            yield break;
+            yield return compare;
         }
 
-        var factory = module.Type("System.Collections.Generic.EqualityComparer`1");
-        var supplied = call.Operation.Arguments.FirstOrDefault(argument => IsEqualityComparer(call.Parameter(argument)));
-        if (supplied is not null && !InputOrigins(supplied, state).Any(origin => origin.ConstantValue is { HasValue: true, Value: null }
-            || origin is IPropertyReferenceOperation { Property: { Name: "Default", IsStatic: true } property }
-                && PersistenceSymbols.IsDefinition(property.ContainingType, factory)))
+        if (!UsesDefaultEquality(name, call.Method) || (count == 0 && !HasDeferredSecondarySources(call.Method))
+            || ResolveTypeParameter(call.Method.TypeArguments[0]) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: true))
         {
             yield break;
         }
@@ -1643,6 +1640,79 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 yield return equals!;
             }
         }
+    }
+
+    private IMethodSymbol? DefaultOrderingMethod(InvocationTarget call, QueryState state, int? count)
+    {
+        var method = call.Method;
+        var name = method.Name;
+        var rangeLength = call.Argument("count") ?? call.Argument("length");
+        var canCompare = name == "BinarySearch" ? BinarySearchCanCompare(call)
+            : count is not < 2 && rangeLength?.Value.ConstantValue is not { HasValue: true, Value: < 2 };
+        if (!canCompare || DefaultOrderingType(call) is not { } comparisonType
+            || ResolveTypeParameter(comparisonType) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: false))
+        {
+            return null;
+        }
+
+        var generic = module.Type("System.IComparable`1")?.Construct(type);
+        var nongeneric = module.Type("System.IComparable");
+        var contract = generic is not null && type.AllInterfaces.Any(implemented => PersistenceSymbols.Equal(implemented, generic))
+            ? generic : nongeneric;
+        var member = contract?.GetMembers("CompareTo").OfType<IMethodSymbol>().SingleOrDefault();
+        var implementation = member is null ? null : type.FindImplementationForInterfaceMember(member) as IMethodSymbol;
+        return SourceHelper(implementation, dispatchResolved: true) is null ? null : implementation;
+    }
+
+    private ITypeSymbol? DefaultOrderingType(InvocationTarget call)
+    {
+        var method = call.Method;
+        var name = method.Name;
+        if (IsLinq(method.ContainingType) && (IsLinqOrdering(name) || IsOrderingExtremum(name))
+            && !method.Parameters.Any(parameter => parameter.Name == "selector"))
+        {
+            return method.TypeArguments.IsEmpty ? null : method.TypeArguments[method.TypeArguments.Length - 1];
+        }
+
+        if (name is not ("Sort" or "BinarySearch") || !IsCollectionCallbackApi(method)
+            || method.Parameters.Any(parameter => parameter.Type.TypeKind == TypeKind.Delegate)
+            || (name == "BinarySearch" && IsMemoryExtension(method)))
+        {
+            return null;
+        }
+
+        if (method.ContainingType.TypeArguments.FirstOrDefault() is { } elementType)
+        {
+            return elementType;
+        }
+
+        if (method.TypeArguments.FirstOrDefault() is { } typeArgument)
+        {
+            return typeArgument;
+        }
+
+        return call.Source is IArgumentOperation { Value.Type: IArrayTypeSymbol array } ? array.ElementType : null;
+    }
+
+    private bool BinarySearchCanCompare(InvocationTarget call)
+    {
+        var length = call.Argument("count") ?? call.Argument("length");
+        return length?.Value.ConstantValue is not { HasValue: true, Value: 0 } && KnownElementCount(call.Source) is not 0;
+    }
+
+    private bool UsesDefaultComparer(InvocationTarget call, QueryState state, bool equality)
+    {
+        var supplied = call.Operation.Arguments.FirstOrDefault(argument =>
+            equality ? IsEqualityComparer(call.Parameter(argument)) : IsOrderingComparer(call.Parameter(argument)));
+        if (supplied is null)
+        {
+            return true;
+        }
+
+        var factory = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
+        return InputOrigins(supplied, state).Any(origin => origin.ConstantValue is { HasValue: true, Value: null }
+            || origin is IPropertyReferenceOperation { Property: { Name: "Default", IsStatic: true } property }
+                && PersistenceSymbols.IsDefinition(property.ContainingType, factory));
     }
 
     private IMethodSymbol? ObjectEqualityMethod(INamedTypeSymbol type, string name, ImmutableArray<SpecialType> parameterTypes)

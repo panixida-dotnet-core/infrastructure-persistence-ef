@@ -2026,7 +2026,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
     {
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
-        var defaultMethods = evaluator.DefaultEqualityMethods(call, state).ToArray();
+        var defaultMethods = evaluator.DefaultComparerMethods(call, state).ToArray();
         if (comparers.Length == 0 && defaultMethods.Length == 0)
         {
             return false;
