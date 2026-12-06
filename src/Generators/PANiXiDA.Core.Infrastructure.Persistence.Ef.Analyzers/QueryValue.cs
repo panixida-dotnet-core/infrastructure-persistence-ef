@@ -543,32 +543,36 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IEnumerable<IMethodSymbol> DefaultConstructorComparerMethods(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var count = KnownElementCount(source);
-        if (count == 0 || !IsComparerCollection(creation.Type) || creation.Type is not INamedTypeSymbol collection
-            || collection.TypeArguments.FirstOrDefault() is not { } typeArgument || ResolveTypeParameter(typeArgument) is not INamedTypeSymbol element)
-        {
-            return [];
-        }
-
-        var ordered = PersistenceSymbols.IsDefinition(collection, module.Type("System.Collections.Generic.SortedSet`1"))
-            || PersistenceSymbols.IsDefinition(collection, module.Type("System.Collections.Generic.SortedDictionary`2"));
-        var supplied = creation.Arguments.FirstOrDefault(argument => ordered ? IsOrderingComparer(argument.Parameter) : IsEqualityComparer(argument.Parameter));
-        if (!UsesDefaultComparer(supplied, state, equality: !ordered))
-        {
-            return [];
-        }
-
-        if (!ordered)
-        {
-            return DefaultEqualityMethods(element, hashes: true, compares: count != 1);
-        }
-
-        return count != 1 && SourceComparisonMethod(element) is { } comparison ? [comparison] : [];
+        return count == 0 ? [] : DefaultCollectionComparerMethods(creation, state, compare: count != 1);
     }
 
     internal IEnumerable<IArgumentOperation> CollectionComparerArguments(IObjectCreationOperation creation) => IsComparerCollection(creation.Type)
         ? creation.Arguments.Where(argument => IsOrderingComparer(argument.Parameter) || IsEqualityComparer(argument.Parameter)) : [];
 
     internal bool IsComparerCollection(ITypeSymbol? type) => IsSet(type) || IsDictionary(type);
+
+    private bool IsOrderedComparerCollection(ITypeSymbol type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"));
+
+    internal IEnumerable<IMethodSymbol> DefaultCollectionComparerMethods(IObjectCreationOperation creation, QueryState state, bool compare)
+    {
+        if (creation.Type is not INamedTypeSymbol collection || !IsComparerCollection(collection) || collection.TypeArguments.FirstOrDefault() is not { } key
+            || ResolveTypeParameter(key) is not INamedTypeSymbol element)
+        {
+            return [];
+        }
+
+        var ordered = IsOrderedComparerCollection(collection);
+        var comparator = CollectionComparerArguments(creation).FirstOrDefault();
+        if (!UsesDefaultComparer(comparator, state, equality: !ordered))
+        {
+            return [];
+        }
+
+        return !ordered ? DefaultEqualityMethods(element, hashes: true, compares: compare)
+            : compare && SourceComparisonMethod(element) is { } comparison ? [comparison] : [];
+    }
 
     internal bool UsesStoredComparer(IMethodSymbol method) => !method.IsStatic && IsComparerCollection(method.ContainingType)
         && method.Name is "Add" or "TryAdd" or "Contains" or "ContainsKey" or "TryGetValue" or "Remove"

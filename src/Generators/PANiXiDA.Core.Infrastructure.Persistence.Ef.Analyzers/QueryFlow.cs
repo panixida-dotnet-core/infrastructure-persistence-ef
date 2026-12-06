@@ -2485,11 +2485,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
+        if (!evaluator.IsComparerCollection(creation.Type))
+        {
+            return;
+        }
+
+        state.Assign(new EmptyCollection(creation), source is null || evaluator.KnownElementCount(source) == 0
+            ? QueryEvidence.Both : QueryEvidence.None, []);
         foreach (var argument in evaluator.CollectionComparerArguments(creation))
         {
             Assign(state, new CollectionComparer(creation, evaluator.IsEqualityComparer(argument.Parameter)), argument);
-            state.Assign(new EmptyCollection(creation), source is null || evaluator.KnownElementCount(source) == 0
-                ? QueryEvidence.Both : QueryEvidence.None, []);
         }
     }
 
@@ -2517,7 +2522,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var origins = evaluator.InputOrigins(value, state).Union(values);
         var item = new QueryValue.CallbackArgument(evaluator.InputEvidence(value, state) & QueryEvidence.Mapped, origins);
         var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
-        var targets = owners.SelectMany(Callbacks).Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
+        var targets = owners.SelectMany(Callbacks);
         ApplyCallbackTargets(call.Operation, state, targets, count: null, exceptional);
 
         if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
@@ -2528,13 +2533,34 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             }
         }
 
-        IEnumerable<QueryValue.ComparerCallback> Callbacks(IOperation owner)
+        IEnumerable<(IOperation? Target, Callback Callback)> Callbacks(IOperation owner)
         {
-            var empty = state.Get(new EmptyCollection(owner)) == QueryEvidence.Both;
+            var compare = bulk || state.Get(new EmptyCollection(owner)) != QueryEvidence.Both;
             var equality = evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: true)), state, equality: true,
-                hashesOnly: empty && !bulk);
-            return empty && !bulk ? equality : equality.Concat(
-                evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: false)), state, equality: false));
+                hashesOnly: !compare);
+            var explicitCallbacks = compare ? equality.Concat(evaluator.ComparerCallbacks(
+                state.GetOrigins(new CollectionComparer(owner, equality: false)), state, equality: false)) : equality;
+            foreach (var target in explicitCallbacks)
+            {
+                yield return (target.Operation, callback.ForComparer(target.Method));
+            }
+
+            if (owner is not IObjectCreationOperation creation)
+            {
+                yield break;
+            }
+
+            var candidate = new QueryValue.CallbackArgument(item.Evidence, evaluator.InputOrigins(value, state));
+            var entries = evaluator.IsDictionary(creation.Type)
+                ? evaluator.KeyOrigins([owner], state).ToImmutableHashSet() : ImmutableHashSet.Create(owner);
+            var incumbent = new QueryValue.CallbackArgument(item.Evidence, entries);
+            foreach (var method in evaluator.DefaultCollectionComparerMethods(creation, state, compare))
+            {
+                var equalityMethod = method.Name == "Equals" || method.ExplicitInterfaceImplementations.Any(member => member.Name == "Equals");
+                var target = new Callback(method.Parameters.IsEmpty ? [] : [equalityMethod ? candidate : incumbent],
+                    enumeratesResult: false, returnsResult: false, sourceMethod: method, boundReceiver: equalityMethod ? incumbent : candidate);
+                yield return (owner, target);
+            }
         }
     }
 
