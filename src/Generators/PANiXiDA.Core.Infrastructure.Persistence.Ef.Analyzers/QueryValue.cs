@@ -1766,6 +1766,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal static bool UsesListElementFastPath(IMethodSymbol method) => method.Name is "ElementAt" or "ElementAtOrDefault" or "Last" or "LastOrDefault"
         || ((method.Name is "First" or "FirstOrDefault" or "Single" or "SingleOrDefault") && method.Parameters.All(parameter => parameter.Name != "predicate"));
 
+    internal bool UsesSequenceEqualFastPath(IMethodSymbol method) => method is { Name: "SequenceEqual", IsStatic: true, TypeArguments.Length: 1 }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+
     internal (IMethodSymbol? Count, IMethodSymbol? Access) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
@@ -1791,11 +1794,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return (count, null);
         }
 
-        if (UsesListElementFastPath(operation))
+        var sequenceEqual = UsesSequenceEqualFastPath(operation);
+        if (UsesListElementFastPath(operation) || sequenceEqual)
         {
             var list = module.Type("System.Collections.Generic.IList`1")?.Construct(ResolveBoundType(element));
             var indexer = list?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(property => property.IsIndexer)?.GetMethod;
-            return indexer is not null && VirtualImplementation(type, indexer) is { } implementation ? (count, implementation) : default;
+            var access = indexer is null ? null : VirtualImplementation(type, indexer);
+            return access is not null || sequenceEqual ? (count, access) : default;
         }
 
         if (receiverTypeArgument || operation.Name is "ToArray" or "ToList")

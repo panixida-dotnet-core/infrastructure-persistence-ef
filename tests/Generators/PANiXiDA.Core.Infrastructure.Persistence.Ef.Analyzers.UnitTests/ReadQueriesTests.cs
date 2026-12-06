@@ -1573,6 +1573,15 @@ public sealed class ReadQueriesTests
     [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
     [InlineData("_ = string.Concat(\"tuple\", (items[0], 0));", "SortKey++;", "PANEF143")]
     [InlineData("_ = string.Format(\"{0}\", (items[0], 0));", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<(HeroReadModel, int)>(",", new[] { (items[0], 0) });""", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = string.Concat(new[] { (items[0], 0) });", "SortKey++;", "PANEF143")]
+    [InlineData("""var values = new[] { ((items[0], 0), 1) }; _ = string.Join(',', values);""", "SortKey++;", "PANEF143")]
+    [InlineData("""var values = items.Zip(new[] { 0 }); _ = string.Join(',', values);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join(',', new[] { (new HeroReadModel(), 0) });""", "SortKey++;", "")]
+    [InlineData("""_ = string.Join(',', Array.Empty<(HeroReadModel, int)>());""", "SortKey++;", "")]
+    [InlineData("""_ = string.Join(',', new[] { (items[0], 0) });""", "_ = SortKey;", "")]
+    [InlineData("""try { _ = string.Join(',', new[] { (items[0], 0) }); } catch (InvalidOperationException) { }""",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
     [InlineData("_ = $\"{(new HeroReadModel(), 0)}\";", "SortKey++;", "")]
     [InlineData("_ = $\"{(items[0], 0)}\";", "_ = SortKey;", "")]
     [InlineData("try { _ = $\"{(items[0], 0)}\"; } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
@@ -5915,6 +5924,15 @@ public sealed class ReadQueriesTests
     [InlineData("_ = Enumerable.Contains(choice ? Array.Empty<int>() : input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
+    [InlineData("_ = Enumerable.SequenceEqual(second: input, first: Array.Empty<int>());", "PANEF143")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 }, EqualityComparer<int>.Default);", "PANEF143")]
+    [InlineData("_ = input.SequenceEqual(Enumerable.Range(1, 1).Where(static x => x > 0));", "")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "", "", "_model.SortKey++;")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PANEF143",
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {
@@ -6040,6 +6058,13 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.Single(static value => value > 0);", "")]
     [InlineData("_ = input.First();", "", "", "", 1, "_model.SortKey++;")]
     [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
+        "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "")]
+    [InlineData("_ = input.SequenceEqual(Array.Empty<int>());", "", "", "_model.SortKey++;", 0)]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "", "", "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
         int size = 1, string enumerate = "")
