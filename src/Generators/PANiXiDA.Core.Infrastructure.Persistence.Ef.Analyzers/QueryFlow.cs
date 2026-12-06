@@ -373,8 +373,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IDeconstructionAssignmentOperation deconstruction:
                 ApplyDeconstruction(deconstruction, state);
                 break;
-            case IIsPatternOperation match when PatternLocal(match.Pattern) is { } local:
-                Assign(state, local, match.Value);
+            case IIsPatternOperation match:
+                BindPattern(match.Pattern, match.Value, state);
                 break;
             case ICompoundAssignmentOperation
             { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract, OperatorMethod: null, Type.TypeKind: TypeKind.Delegate } combined
@@ -601,8 +601,45 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } => local,
         IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol local } => local,
+        IListPatternOperation { DeclaredSymbol: ILocalSymbol local } => local,
         _ => null
     };
+
+    private void BindPattern(IPatternOperation pattern, IOperation value, QueryState state)
+    {
+        if (PatternLocal(pattern) is { } local)
+        {
+            Assign(state, local, value);
+        }
+
+        if (pattern is not IListPatternOperation list)
+        {
+            return;
+        }
+
+        var evidence = evaluator.InputEvidence(value, state);
+        var origins = evaluator.InputOrigins(value, state);
+        var elements = evaluator.CollectionElementSources(origins, state).ToImmutableHashSet();
+        foreach (var item in list.Patterns)
+        {
+            if (item is ISlicePatternOperation { Pattern: { } slicePattern } slice && PatternLocal(slicePattern) is { } rest)
+            {
+                if (value.Type is IArrayTypeSymbol || slice.SliceSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
+                {
+                    RecordCopiedElements(slice, [value], state);
+                    state.Assign(rest, evidence, ImmutableHashSet.Create<IOperation>(slice));
+                }
+                else
+                {
+                    state.Assign(rest, evidence, origins);
+                }
+            }
+            else if (PatternLocal(item) is { } element)
+            {
+                state.Assign(element, evidence & QueryEvidence.Mapped, elements);
+            }
+        }
+    }
 
     private void RecordDelegateCombination(IOperation combined, IOperation first, IOperation second, BinaryOperatorKind operation, QueryState state) =>
         state.RecordDelegateCombination(combined, evaluator.CallableOrigins(first, state), evaluator.CallableOrigins(second, state),
@@ -1606,6 +1643,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             || (call.Method.IsGenericMethod && evaluator.RunsCallbackAsTask(call.Method));
         var invoked = count != 0 && ApplyCallbacks(call, state, callbacks, count, returnsResult, aggregates,
             valueSelector ?? projectionSelector, keySelector);
+        if (count != 0 && evaluator.MayCompareItems(call))
+        {
+            invoked |= ApplyComparers(call, state);
+        }
+
         if ((flattensElements || projectsGroups) && resultSelector is not null && count != 0)
         {
             var selection = (call.Operation, resultSelector);
@@ -1655,6 +1697,28 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
             });
         return ApplyCallbackTargets(call, state, targets, count);
+    }
+
+    private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
+    {
+        var arguments = ImmutableArray<QueryValue.CallbackArgument>.Empty;
+        if (call.Source is { } source)
+        {
+            var selector = call.Argument("keySelector");
+            var selectors = selector is null ? [] : evaluator.CallableOrigins(selector, state);
+            if (selector is null || selectors.Count > 0 && selectors.All(target => IsIdentityProjection(target)))
+            {
+                var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped,
+                    ImmutableHashSet.Create(source));
+                arguments = [element, element];
+            }
+        }
+
+        var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
+        var targets = call.Operation.Arguments.Where(argument => evaluator.IsOrderingComparer(call.Parameter(argument)))
+            .SelectMany(argument => evaluator.ComparerCallbacks(argument, state))
+            .Select(target => (Target: (IOperation?)target, Callback: callback));
+        return ApplyCallbackTargets(call, state, targets, count: null);
     }
 
     private bool ApplyCallbackTargets(QueryValue.InvocationTarget call, QueryState state,

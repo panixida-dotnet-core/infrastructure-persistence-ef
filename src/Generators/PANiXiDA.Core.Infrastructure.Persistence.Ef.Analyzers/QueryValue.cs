@@ -1443,6 +1443,20 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsCallbackParameter(IParameterSymbol? parameter) => CallbackSignature(parameter?.Type) is not null;
 
+    internal bool IsOrderingComparer(IParameterSymbol? parameter) => parameter is { Name: "comparer" }
+        && (PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IComparer`1"))
+            || PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.IComparer")));
+
+    internal bool MayCompareItems(InvocationTarget call) =>
+        ((IsLinq(call.Method.ContainingType) && IsLinqOrdering(call.Method.Name))
+            || (call.Method.Name == "Sort" && IsCollectionCallbackApi(call.Method))) && KnownElementCount(call.Source) is not < 2;
+
+    internal IEnumerable<IOperation> ComparerCallbacks(IOperation comparer, QueryState state) =>
+        InputOrigins(comparer, state).OfType<IInvocationOperation>()
+            .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true, Parameters.Length: 1 } method
+                && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.Comparer`1")))
+            .SelectMany(factory => factory.Arguments).SelectMany(argument => CallableOrigins(argument, state));
+
     private IMethodSymbol? CallbackSignature(ITypeSymbol? type)
     {
         if (type is INamedTypeSymbol { TypeArguments.Length: 1 } expression

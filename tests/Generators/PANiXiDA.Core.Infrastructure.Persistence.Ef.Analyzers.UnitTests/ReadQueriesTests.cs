@@ -525,6 +525,40 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "List patterns preserve the origins of captured elements and slices")]
+    [InlineData("if (items is [var first, ..]) first.SortKey++;", "PANEF143")]
+    [InlineData("if (items is [.., var last]) last.SortKey++;", "PANEF143")]
+    [InlineData("if (items is [_, .. var rest] && rest.Length > 0) rest[0].SortKey++;", "PANEF143")]
+    [InlineData("if (items is [_, .. var rest]) Array.Reverse(rest);", "")]
+    [InlineData("var other = " + Sorted + ".ToArray(); if (other is [var first, ..]) first.SortKey++;", "")]
+    public async Task ListPatternElementOrigins(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
+            "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Local ordering observes callbacks wrapped by the comparer factory")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(item => item, comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(item => item, comparer);", "")]
+    [InlineData("_ = new[] { 1 }.OrderBy(item => item, comparer).ToArray();", "")]
+    [InlineData("new List<int> { 1, 2 }.Sort(comparer);", "PANEF143")]
+    [InlineData("Array.Sort(new[] { 1, 2 }, comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Order(comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => 0).ThenBy(item => item, comparer).ToArray();", "PANEF143")]
+    [InlineData("var byModel = Comparer<HeroReadModel>.Create((left, right) => { left.SortKey++; return 0; }); _ = items.Order(byModel).ToArray();", "PANEF143")]
+    public async Task ComparerCallbackEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = Comparer<int>.Create((left, right) => { items[0].SortKey++; return left.CompareTo(right); });
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
