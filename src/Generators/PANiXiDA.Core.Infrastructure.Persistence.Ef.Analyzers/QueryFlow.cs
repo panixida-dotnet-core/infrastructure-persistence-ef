@@ -434,6 +434,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 if (collectionSource is not null)
                 {
                     ApplyDeferredEffects(collectionSource, state);
+                    ApplyConstructorComparers(creation, collectionSource, state);
                     RecordCopiedElements(creation, [collectionSource], state);
                 }
 
@@ -1109,7 +1110,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IInvocationOperation call, QueryState state, bool bindArguments = true,
+    private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
         Callback callback = default)
     {
         var definition = method.OriginalDefinition;
@@ -1298,7 +1299,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private QueryState? AnalyzeDelegateTarget(IOperation target, IInvocationOperation call, QueryState state, bool bindArguments,
+    private QueryState? AnalyzeDelegateTarget(IOperation target, IOperation call, QueryState state, bool bindArguments,
         Callback callback = default)
     {
         if (state.GetDelegateCombination(target) is { } combination)
@@ -1336,7 +1337,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 AnalyzeLocalFunction(local.Method, call, state, bindArguments, callback),
             IMethodReferenceOperation { Method.IsExtensionMethod: false } source when evaluator.SourceHelper(source.Method) is { } helper =>
                 AnalyzeSourceHelper(helper, call, state, bindArguments, callback, source),
-            IMethodReferenceOperation method => ApplyMethodGroup(method, call, state, bindArguments, callback),
+            IMethodReferenceOperation method when call is IInvocationOperation invocation => ApplyMethodGroup(method, invocation, state, bindArguments, callback),
             _ => null
         };
 
@@ -1601,7 +1602,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             };
             var callbacks = members.SelectMany(member => evaluator.CallableOrigins(member, input).DefaultIfEmpty()
                 .Select(target => (Target: (IOperation?)target, Callback: default(Callback))));
-            ApplyCallbackTargets(call, input, callbacks, members.Length == 1 ? 1 : null);
+            ApplyCallbackTargets(call.Operation, input, callbacks, members.Length == 1 ? 1 : null);
             return input;
         });
         if (Merge(effects) is { } merged)
@@ -1762,7 +1763,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                     preservesTaskResult: evaluator.IsTaskContinuation(call.Method) || evaluator.IsTaskFactoryStart(call.Method));
                 return evaluator.CallableOrigins(argument, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
             });
-        return ApplyCallbackTargets(call, state, targets, count);
+        return ApplyCallbackTargets(call.Operation, state, targets, count);
     }
 
     private bool ApplyComparers(QueryValue.InvocationTarget call, QueryState state)
@@ -1791,10 +1792,25 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
         var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target, Callback: callback));
-        return ApplyCallbackTargets(call, state, targets, count: null);
+        return ApplyCallbackTargets(call.Operation, state, targets, count: null);
     }
 
-    private bool ApplyCallbackTargets(QueryValue.InvocationTarget call, QueryState state,
+    private void ApplyConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
+    {
+        var comparers = evaluator.CollectionConstructorComparers(creation, source, state).ToArray();
+        if (comparers.Length == 0)
+        {
+            return;
+        }
+
+        var origins = evaluator.IsDictionary(creation.Type)
+            ? evaluator.KeyOrigins(evaluator.InputOrigins(source, state), state).ToImmutableHashSet() : ImmutableHashSet.Create(source);
+        var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, origins);
+        var callback = new Callback([element, element], enumeratesResult: false, returnsResult: false);
+        ApplyCallbackTargets(creation, state, comparers.Select(target => (Target: (IOperation?)target, Callback: callback)), count: null);
+    }
+
+    private bool ApplyCallbackTargets(IOperation call, QueryState state,
         IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count)
     {
         var targets = callbacks.ToArray();
@@ -1830,12 +1846,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         QueryState? Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
         {
             var callback = target.Callback.ForInvocation(initial);
-            return (target.Target is { } operation ? AnalyzeDelegateTarget(operation, call.Operation, input, bindArguments: false, callback: callback) : null)
-                ?? UnknownCallback(call.Operation, input, callback);
+            return (target.Target is { } operation ? AnalyzeDelegateTarget(operation, call, input, bindArguments: false, callback: callback) : null)
+                ?? UnknownCallback(call, input, callback);
         }));
     }
 
-    private QueryState UnknownCallback(IInvocationOperation call, QueryState input, Callback callback)
+    private QueryState UnknownCallback(IOperation call, QueryState input, Callback callback)
     {
         var unknown = input.Copy();
         if (evaluator.HasReferenceElements && !callback.Arguments.IsDefaultOrEmpty)

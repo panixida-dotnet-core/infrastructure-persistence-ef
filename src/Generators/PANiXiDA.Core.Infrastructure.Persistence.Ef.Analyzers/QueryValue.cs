@@ -348,11 +348,30 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
     }
 
+    internal IEnumerable<IOperation> CollectionConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
+    {
+        var count = KnownElementCount(source);
+        if (count == 0)
+        {
+            return [];
+        }
+
+        return creation.Arguments.Where(argument => IsEqualityComparer(argument.Parameter)
+                || count is not 1 && IsOrderingComparer(argument.Parameter))
+            .SelectMany(argument => ComparerCallbacks(argument, state, IsEqualityComparer(argument.Parameter), comparesOnly: false, hashesOnly: count == 1));
+    }
+
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
     private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
 
     private bool IsStack(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Stack`1"));
+
+    private bool IsImmutableArray(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"));
+
+    private bool IsImmutableArrayMaterializer(IMethodSymbol method) =>
+        method is { Name: "ToImmutableArray" or "CreateRange", IsStatic: true, TypeArguments.Length: 1, Parameters.Length: 1 }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Immutable.ImmutableArray"));
 
     private bool IsSet(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.HashSet`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedSet`1"))
@@ -497,7 +516,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return RepeatCount(call) is <= 0 ? QueryEvidence.Both : Evaluate(call.Argument("element"), state) & QueryEvidence.Mapped;
         }
 
-        if (IsChunk(method) || IsTupleIndex(method))
+        if (IsChunk(method) || IsTupleIndex(method) || IsImmutableArrayMaterializer(method))
         {
             return InputEvidence(call.Source, state);
         }
@@ -1002,7 +1021,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         var materializes = method.Name is "ToArray" or "ToArrayAsync" or "ToList" or "ToListAsync" or "ToHashSet" or "ToHashSetAsync"
             && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)));
-        return materializes || IsCollectionCopy(method) || (IsKeyedMaterialization(method) && call.Argument("elementSelector") is null)
+        return materializes || IsCollectionCopy(method) || IsImmutableArrayMaterializer(method)
+            || (IsKeyedMaterialization(method) && call.Argument("elementSelector") is null)
             ? call.Source : null;
     }
 
@@ -1043,7 +1063,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             type = named.TypeArguments[0];
         }
 
-        return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type)
+        return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type) || IsImmutableArray(type)
             || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsQueue(type) || IsStack(type)
             || IsReadOnlyCollection(type) || IsStorageViewType(type);
     }
@@ -1268,6 +1288,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => call.Argument(0),
             _ when s_eagerSetOperators.Contains(name) && IsSet(owner) => call.Argument("other"),
             _ when IsAsyncSequenceTerminal(call.Method) => call.Source,
+            _ when IsImmutableArrayMaterializer(call.Method) => call.Source,
             _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
                 && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
             _ => null
@@ -1477,9 +1498,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IEnumerable<IOperation> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
     {
         var equality = IsEqualityComparer(call.Parameter(comparer));
-        var comparerType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
         var comparesOnly = call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
+        return ComparerCallbacks(comparer, state, equality, comparesOnly, hashesOnly);
+    }
+
+    private IEnumerable<IOperation> ComparerCallbacks(IArgumentOperation comparer, QueryState state, bool equality, bool comparesOnly, bool hashesOnly)
+    {
+        var comparerType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : "System.Collections.Generic.Comparer`1");
         return InputOrigins(comparer, state).OfType<IInvocationOperation>()
             .Where(factory => factory.TargetMethod is { Name: "Create", IsStatic: true } method
                 && PersistenceSymbols.IsDefinition(method.ContainingType, comparerType))
@@ -1712,6 +1738,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || IsNonGenericList(owner)
             || IsSpan(owner)
             || IsArraySegment(owner)
+            || IsImmutableArray(owner)
             || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.List`1"))
             || IsDictionary(owner)
             || IsReadOnlyCollection(owner));
@@ -1743,6 +1770,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return type.ContainingNamespace.ToDisplayString() is "System.Collections" or "System.Collections.Generic"
             || IsReadOnlyCollection(type) || IsArraySegment(type) || IsArraySegment(type.ContainingType)
             || IsSpan(type) || IsSpan(type.ContainingType)
+            || IsImmutableArray(type) || IsImmutableArray(type.ContainingType)
             || PersistenceSymbols.IsDefinition(type, module.Type(ConfiguredAsyncEnumerable))
             || PersistenceSymbols.IsDefinition(type.ContainingType, module.Type(ConfiguredAsyncEnumerable));
     }

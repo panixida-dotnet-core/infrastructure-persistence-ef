@@ -633,6 +633,53 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Collection constructors observe comparers while populating their contents")]
+    [InlineData("_ = new HashSet<int>(new[] { 1, 2 }, equality);", "PANEF143")]
+    [InlineData("_ = new HashSet<int>(Array.Empty<int>(), equality);", "")]
+    [InlineData("_ = new HashSet<int>(equality);", "")]
+    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, order);", "PANEF143")]
+    [InlineData("_ = new SortedSet<int>(new[] { 1 }, order);", "")]
+    [InlineData("_ = new Dictionary<int, int>(new[] { new KeyValuePair<int, int>(1, 2) }, equality);", "PANEF143")]
+    [InlineData("var byModel = EqualityComparer<HeroReadModel>.Create((left, right) => left == right, model => ++model.SortKey); _ = new HashSet<HeroReadModel>(items, byModel);", "PANEF143")]
+    public async Task ConstructorComparerCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var equality = EqualityComparer<int>.Create((left, right) => left == right, _ => ++items[0].SortKey);
+                var order = Comparer<int>.Create((_, _) => ++items[0].SortKey);
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Immutable-array materialization preserves mapping and order")]
+    [InlineData("ToImmutableArray", Sorted + ".AsEnumerable()", "")]
+    [InlineData("CreateRange", Sorted + ".AsEnumerable()", "")]
+    [InlineData("ToImmutableArray", Project + ".AsEnumerable()", "PANEF143")]
+    [InlineData("ToImmutableArray", "new[] { new HeroReadModel() }.AsEnumerable()", "PANEF143,PANEF145")]
+    public async Task ImmutableArrayQueryResults(string materializer, string source, string expected)
+    {
+        await AnalyzeAsync($"public System.Collections.Immutable.ImmutableArray<HeroReadModel> Read() => System.Collections.Immutable.ImmutableArray.{materializer}({source});",
+            expected);
+    }
+
+    [Fact(DisplayName = "Immutable-array copies preserve the references of their elements")]
+    public async Task ImmutableArraySharedElements()
+    {
+        await AnalyzeAsync($$"""
+            public List<HeroReadModel> Read()
+            {
+                var items = {{Sorted}}.ToList();
+                var copy = System.Collections.Immutable.ImmutableArray.ToImmutableArray(items);
+                copy[0].SortKey++;
+                return items;
+            }
+            """, "PANEF143", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {
