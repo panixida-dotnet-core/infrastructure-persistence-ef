@@ -3960,7 +3960,7 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    [Theory(DisplayName = "Queue and stack searches use default equality on stored and searched elements")]
+    [Theory(DisplayName = "Queue, stack and linked-list searches apply equality to the stored and searched elements")]
     [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
     [InlineData("var collection = new Queue<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
@@ -3969,6 +3969,9 @@ public sealed class ReadQueriesTests
     [InlineData("var collection = new Queue<HeroReadModel>(); _ = collection.Contains(items[0]);", "other!.SortKey++;", "")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); collection.Clear(); collection.Push(new()); _ = collection.Contains(items[1]);", "SortKey++;", "")]
     [InlineData("var collection = new Queue<HeroReadModel?>(); collection.Enqueue(items[0]); _ = collection.Contains(null);", "SortKey++;", "")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(); collection.AddLast(new HeroReadModel()); _ = collection.FindLast(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(); _ = collection.Find(items[0]);", "other!.SortKey++;", "")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); try { _ = collection.Contains(new()); } catch (InvalidOperationException) { }",
         "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
     public async Task QueueStackComparerEffects(string operation, string effect, string expected)
@@ -6557,6 +6560,36 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "Linked lists preserve ordered projection until their elements change")]
+    [InlineData("return new LinkedList<HeroReadModel>(" + Sorted + ");", "")]
+    [InlineData("return new LinkedList<HeroReadModel>(" + Project + ");", "PANEF143")]
+    [InlineData("return new LinkedList<HeroReadModel>(new[] { new HeroReadModel() });", "PANEF143,PANEF145")]
+    [InlineData("return new LinkedList<HeroReadModel>();", "")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.RemoveFirst(); return list;", "")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddLast(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddFirst(new LinkedListNode<HeroReadModel>(new())); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddAfter(list.First!, new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); Action<HeroReadModel> add = ((ICollection<HeroReadModel>)list).Add; add(new()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Value = new(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Next!.Value = new(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); var node = list.Last!; node.ValueRef = new(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); ref var value = ref list.First!.ValueRef; value = new(); return list;", "PANEF143,PANEF145")]
+    public async Task LinkedListConstructionEvidence(string statements, string expected)
+    {
+        await AnalyzeAsync($"public LinkedList<HeroReadModel> Read() {{ {statements} }}", expected);
+    }
+
+    [Theory(DisplayName = "Linked-list nodes preserve their elements' source aliases")]
+    [InlineData("list.First!.Value.SortKey++;", "PANEF143")]
+    [InlineData("list.Last!.Previous!.Value.SortKey++;", "PANEF143")]
+    [InlineData("var other = new LinkedList<HeroReadModel>(new HeroReadModel[] { new() }); other.First!.Value.SortKey++;", "")]
+    [InlineData("var copy = new LinkedList<HeroReadModel>(); copy.AddLast(new LinkedListNode<HeroReadModel>(items[0])); copy.First!.Value.SortKey++;", "PANEF143")]
+    public async Task LinkedListElementAliases(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); var list = new LinkedList<HeroReadModel>(items); {statements} return items; }}",
+            expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Read-only collection wrappers preserve evidence from their source")]

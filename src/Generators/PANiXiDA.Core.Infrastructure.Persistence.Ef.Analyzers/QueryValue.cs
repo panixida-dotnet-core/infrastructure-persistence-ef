@@ -163,7 +163,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             IObjectCreationOperation creation => Creation(creation, state),
             IArrayElementReferenceOperation element when IsArraySlice(element) => Evaluate(element.ArrayReference, state),
             IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
-            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property)
+            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) || IsLinkedListNodeValue(property.Property)
                 => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
             IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
                 => Evaluate(indexer.Instance, state) & QueryEvidence.Mapped,
@@ -649,23 +649,21 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return Evaluate(source, state);
         }
 
-        var list = IsList(creation.Type);
-        var queue = IsQueue(creation.Type);
-        if ((!list && !queue && !IsStack(creation.Type) && !IsSet(creation.Type) && !IsDictionary(creation.Type))
+        var preservesOrder = IsList(creation.Type) || IsQueue(creation.Type) || IsLinkedList(creation.Type);
+        if ((!preservesOrder && !IsStack(creation.Type) && !IsSet(creation.Type) && !IsDictionary(creation.Type))
             || creation.Syntax is BaseObjectCreationExpressionSyntax { Initializer.Expressions.Count: > 0 })
         {
             return QueryEvidence.None;
         }
 
         var collection = CollectionConstructorSource(creation);
-        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (list || queue ? QueryEvidence.Both : QueryEvidence.Mapped);
+        return collection is null ? QueryEvidence.Both : Evaluate(collection, state) & (preservesOrder ? QueryEvidence.Both : QueryEvidence.Mapped);
     }
 
     internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)
     {
         var dictionary = IsDictionary(creation.Type);
-        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsQueue(creation.Type) || IsStack(creation.Type)
-            || PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.LinkedList`1"));
+        var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsSequentialCollection(creation.Type);
         return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
             && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
                 || (dictionary && IsDictionary(parameter.Type)))) : null;
@@ -760,7 +758,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsStack(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Stack`1"));
 
-    internal bool IsQueueOrStack(ITypeSymbol? type) => IsQueue(type) || IsStack(type);
+    private bool IsLinkedList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.LinkedList`1"));
+
+    private bool IsLinkedListNode(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.LinkedListNode`1"));
+
+    internal bool IsSequentialCollection(ITypeSymbol? type) => IsQueue(type) || IsStack(type) || IsLinkedList(type);
 
     private bool IsImmutableArray(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"));
 
@@ -837,6 +839,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (call.Source is { } source)
         {
+            if (IsLinkedListNodeResult(method))
+            {
+                return InputOrigins(source, state);
+            }
+
             if (IsLinq(method.ContainingType) && method.Name is "DefaultIfEmpty" or "FirstOrDefault" or "LastOrDefault" or "SingleOrDefault"
                 && call.Argument("defaultValue") is { } defaultValue
                 && (call.Argument("predicate") is not null || KnownElementCount(source) is not > 0))
@@ -959,6 +966,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         if (IsQueueStackElementOperator(method))
+        {
+            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsLinkedListNodeResult(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
@@ -1221,7 +1233,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         IArrayElementReferenceOperation array => array.ArrayReference,
         IDynamicIndexerAccessOperation indexer => indexer.Operation,
-        IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) => property.Instance,
+        IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) || IsLinkedListNodeValue(property.Property) => property.Instance,
         IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property) => indexer.Instance,
         IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod) => new InvocationTarget(call).Source,
         _ => null
@@ -1471,6 +1483,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             "Add" or "TryAdd" when method.Parameters.Length == 2 && IsDictionary(owner) => (call.Argument(1), null),
             "Enqueue" or "Push" when IsQueueStackInsertion(method) => (call.Argument(0), null),
+            _ when IsLinkedListInsertion(method) => (call.Argument("value") ?? call.Argument("newNode") ?? call.Argument("node"), null),
             "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
                 || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
             "Insert" when IsList(owner) || IsNonGenericList(owner)
@@ -1490,6 +1503,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ => false
     };
 
+    internal bool IsLinkedListInsertion(IMethodSymbol method) => !method.IsStatic && IsLinkedList(method.ContainingType)
+        && method.Name is "AddFirst" or "AddLast" or "AddBefore" or "AddAfter";
+
+    private bool IsLinkedListNodeResult(IMethodSymbol method) => IsLinkedList(method.ContainingType) && IsLinkedListNode(method.ReturnType);
+
     internal IArgumentOperation? WrittenDictionaryKey(InvocationTarget call) =>
         call.Method is { Name: "Add" or "TryAdd", Parameters.Length: 2 } && IsDictionary(call.Method.ContainingType) ? call.Argument(0) : null;
 
@@ -1501,7 +1519,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return type is IArrayTypeSymbol || type?.SpecialType == SpecialType.System_Array || IsList(type) || IsImmutableArray(type)
-            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsQueue(type) || IsStack(type)
+            || IsSet(type) || IsDictionary(type) || IsLookup(type) || IsSequentialCollection(type)
             || IsReadOnlyCollection(type) || IsStorageViewType(type);
     }
 
@@ -2293,7 +2311,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
     {
         "Contains" or "IndexOf" or "LastIndexOf" or "Remove" when IsList(method.ContainingType) => method.ContainingType.TypeArguments[0],
-        _ when IsQueueStackSearch(method) => method.ContainingType.TypeArguments[0],
+        _ when IsSequentialCollectionSearch(method) => method.ContainingType.TypeArguments[0],
         "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
             => method.TypeArguments[0],
         _ when IsSpanIndexSearch(method) => method.TypeArguments[0],
@@ -2301,8 +2319,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         _ => null
     };
 
-    internal bool IsQueueStackSearch(IMethodSymbol method) => method is { Name: "Contains", IsStatic: false, Parameters.Length: 1 }
-        && IsQueueOrStack(method.ContainingType);
+    internal bool IsSequentialCollectionSearch(IMethodSymbol method) => method is { IsStatic: false, Parameters.Length: 1 }
+        && (method.Name == "Contains" && IsSequentialCollection(method.ContainingType)
+            || method.Name is "Find" or "FindLast" && IsLinkedList(method.ContainingType));
 
 
     internal bool IsSpanIndexSearch(IMethodSymbol method) => method.Name is "IndexOf" or "LastIndexOf" && HasSpanComparisonSignature(method);
@@ -2676,6 +2695,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 argument.Parameter is { Ordinal: 0, Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IList_T });
         }
 
+        if (IsLinkedListNode(creation.Type))
+        {
+            return creation.Arguments.FirstOrDefault();
+        }
+
         return IsStorageViewType(creation.Type)
             ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0, Type: IArrayTypeSymbol }) : null;
     }
@@ -2787,6 +2811,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var owner = property.ContainingType;
         return IsIterationMember(property)
+            || IsLinkedListNodeValue(property)
+            || (property.Name is "First" or "Last" && IsLinkedList(owner))
+            || (property.Name is "Next" or "Previous" or "List" && IsLinkedListNode(owner))
             || (property.Name == "Span" && IsMemory(owner))
             || (property.Name == "Array" && IsArraySegment(owner))
             || (property.Name == "Value" && IsNullable(owner))
@@ -2797,6 +2824,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || (property.Name == "Items" && ReadQueries.IsPage(owner, module))
             || IsTaskResult(property);
     }
+
+    internal bool IsLinkedListNodeValue(IPropertySymbol property) => property.Name is "Value" or "ValueRef" && IsLinkedListNode(property.ContainingType);
 
     private bool IsIterationMember(ISymbol member)
     {

@@ -1429,11 +1429,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     }
 
     private bool IsRefCollectionElement(IPropertySymbol property) => (property.ReturnsByRef || property.ReturnsByRefReadonly)
-        && (property.IsIndexer || evaluator.IsSpanEnumeratorCurrent(property));
+        && (property.IsIndexer || evaluator.IsSpanEnumeratorCurrent(property) || evaluator.IsLinkedListNodeValue(property));
 
-    private static IOperation? IndexerReceiver(IOperation? operation) => operation switch
+    private IOperation? IndexerReceiver(IOperation? operation) => operation switch
     {
-        IPropertyReferenceOperation { Property.IsIndexer: true } property => property.Instance,
+        IPropertyReferenceOperation property when property.Property.IsIndexer || evaluator.IsLinkedListNodeValue(property.Property) => property.Instance,
         IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol { IsIndexer: true } } indexer => indexer.Instance,
         IDynamicIndexerAccessOperation indexer => indexer.Operation,
         _ => null
@@ -2925,7 +2925,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         ApplyStoredComparers(call, state, exceptional);
-        UpdateQueueStackState(call, state);
+        UpdateSequentialCollectionState(call, state);
 
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
@@ -3355,7 +3355,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 compareSpanTail = !compareSpanHead || pattern && patternLength != 1;
                 arguments = [Element(source), pattern ? Element(searchedSpanValue) : Value(searchedSpanValue)];
             }
-            else if (evaluator.IsQueueStackSearch(call.Method) && call.Argument(0) is { } searchedItem)
+            else if (evaluator.IsSequentialCollectionSearch(call.Method) && call.Argument(0) is { } searchedItem)
             {
                 var populated = evaluator.InputOrigins(source, state).DefaultIfEmpty(source)
                     .Where(origin => state.Get(new EmptyCollection(origin)) != QueryEvidence.Both).ToImmutableHashSet();
@@ -3616,7 +3616,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void RecordCollectionState(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
-        if (!evaluator.IsComparerCollection(creation.Type) && !evaluator.IsQueueOrStack(creation.Type))
+        if (!evaluator.IsComparerCollection(creation.Type) && !evaluator.IsSequentialCollection(creation.Type))
         {
             return;
         }
@@ -3629,9 +3629,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void UpdateQueueStackState(QueryValue.InvocationTarget call, QueryState state)
+    private void UpdateSequentialCollectionState(QueryValue.InvocationTarget call, QueryState state)
     {
-        if (call.Receiver is not { } receiver || !evaluator.IsQueueOrStack(call.Method.ContainingType))
+        if (call.Receiver is not { } receiver || !evaluator.IsSequentialCollection(call.Method.ContainingType))
         {
             return;
         }
@@ -3643,7 +3643,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             state.Assign(new EmptyCollection(owner), QueryEvidence.Both, []);
             state.RecordCopiedElements(owner, []);
         }
-        else if (evaluator.IsQueueStackInsertion(call.Method))
+        else if (evaluator.IsQueueStackInsertion(call.Method) || evaluator.IsLinkedListInsertion(call.Method))
         {
             foreach (var owner in owners)
             {
@@ -4726,7 +4726,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         if (method is { Name: "SetValue", IsStatic: false, ContainingType.SpecialType: SpecialType.System_Array }
             || (method.Name is "Fill" or "Clear" && evaluator.IsWritableSpan(method.ContainingType))
             || (method.Name == "TryAdd" && evaluator.IsDictionary(method.ContainingType))
-            || evaluator.IsQueueStackInsertion(method))
+            || evaluator.IsQueueStackInsertion(method) || evaluator.IsLinkedListInsertion(method))
         {
             return QueryEvidence.Both;
         }
