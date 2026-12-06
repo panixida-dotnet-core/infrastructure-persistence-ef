@@ -2652,6 +2652,43 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statements} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Caller handlers observe mutations from exceptional delegate paths")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { }", "PANEF143")]
+    [InlineData("Action change = delegate { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch (Exception) when (choice) { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } Action change = Change; try { change(); } catch { }", "PANEF143")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action outer = () => change(); try { outer(); } catch { }", "PANEF143")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; change += () => query = prior; try { change(); } catch { }", "PANEF143")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action keep = () => query = prior; change += keep; change -= keep; try { change(); } catch { }", "PANEF143")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { query = prior; }", "")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; change();", "")]
+    [InlineData("Action change = () => { if (choice) { try { query = " + Project + "; throw new Exception(); } catch { query = prior; } } }; try { change(); } catch { }", "")]
+    public async Task DelegateExceptionalPaths(string statements, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statements} return query.ToArray(); }}", expected);
+    }
+
+    [Fact(DisplayName = "An ordinary source delegate method propagates ref writes before a caught throw")]
+    public async Task MethodGroupExceptionalPath()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                QueryChange change = Change;
+                try { change(ref query, choice); } catch { }
+                return query.ToArray();
+            }
+            private void Change(ref IQueryable<HeroReadModel> query, bool choice)
+            {
+                if (choice)
+                {
+                    query = {{Project}};
+                    throw new Exception();
+                }
+            }
+            """, "PANEF143", "internal delegate void QueryChange(ref IQueryable<HeroReadModel> query, bool choice);");
+    }
+
     [Theory(DisplayName = "Constant loop conditions exclude impossible backward edges")]
     [InlineData("false", "")]
     [InlineData("1 == 2", "")]
