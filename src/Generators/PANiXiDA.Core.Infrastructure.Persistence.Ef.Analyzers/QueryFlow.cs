@@ -229,7 +229,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool CanThrow(BasicBlock block) =>
         block.FallThroughSuccessor?.Semantics is ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow
         || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
-            .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IObjectCreationOperation
+            .Any(operation => operation is IInvocationOperation or IDynamicInvocationOperation or IDynamicMemberReferenceOperation
+                or IDynamicIndexerAccessOperation or IObjectCreationOperation
                 or IArrayCreationOperation or IPropertyReferenceOperation or IAwaitOperation or IArrayElementReferenceOperation
                 or IFieldReferenceOperation { Instance: not null }
                 or IConversionOperation { OperatorMethod: not null } or IUnaryOperation { OperatorMethod: not null }
@@ -349,6 +350,8 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IInvocationOperation { Arguments.Length: > 0 } call => call.Instance,
             IPropertyReferenceOperation property => property.Instance,
             IEventReferenceOperation eventReference => eventReference.Instance,
+            IDynamicMemberReferenceOperation member => member.Instance,
+            IDynamicIndexerAccessOperation indexer => indexer.Operation,
             IFieldReferenceOperation { Type.IsReferenceType: true } field => field.Instance,
             IBinaryOperation { OperatorMethod: not null } binary => binary.LeftOperand,
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String } concatenation => concatenation.LeftOperand,
@@ -1126,6 +1129,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         IPropertyReferenceOperation { Property.IsIndexer: true } property => property.Instance,
         IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol { IsIndexer: true } } indexer => indexer.Instance,
+        IDynamicIndexerAccessOperation indexer => indexer.Operation,
         _ => null
     };
 
@@ -1325,6 +1329,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void InvalidateUntrackedWrite(IOperation? target, QueryState state)
     {
+        if (target is IDynamicIndexerAccessOperation dynamicIndexer)
+        {
+            InvalidateDynamicInput(dynamicIndexer.Operation, state);
+            return;
+        }
+
         if (IndexerReceiver(target) is { } collection)
         {
             Invalidate(state, collection, QueryEvidence.Both);
@@ -1333,6 +1343,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
         for (var receiver = MemberInstance(target); receiver is not null; receiver = MemberInstance(receiver))
         {
+            if (target is IDynamicMemberReferenceOperation)
+            {
+                InvalidateDynamicInput(receiver, state);
+                continue;
+            }
+
             var model = evaluator.CanRepresentElement(receiver.Type);
             var origins = receiver.Type?.IsReferenceType == true
                 ? evaluator.ElementCollectionOrigins(receiver, state, requiresMember: !model)
@@ -1349,6 +1365,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         IFieldReferenceOperation field => field.Instance,
         IPropertyReferenceOperation { Property.IsIndexer: false } property => property.Instance,
+        IDynamicMemberReferenceOperation member => member.Instance,
         _ => null
     };
 

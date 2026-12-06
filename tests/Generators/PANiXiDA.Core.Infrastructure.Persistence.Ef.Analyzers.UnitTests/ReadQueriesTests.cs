@@ -1187,6 +1187,35 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Dynamic writes invalidate ordering on the actual receiver and contents on an indexed collection")]
+    [InlineData("((dynamic)items[0]).SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; model.SortKey += int.MaxValue;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; model.SortKey++;", "PANEF143")]
+    [InlineData("dynamic collection = items; collection[0].SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("dynamic collection = items; collection[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("dynamic model = items[0]; model[0] = int.MaxValue;", "PANEF143")]
+    [InlineData("dynamic model = items[0]; model.SortKey = Replace(); int Replace() { model = new HeroReadModel(); return int.MaxValue; }", "PANEF143")]
+    [InlineData("dynamic model = new HeroReadModel(); model.SortKey = int.MaxValue;", "")]
+    [InlineData("dynamic collection = new HeroReadModel[1]; collection[0] = new HeroReadModel();", "")]
+    [InlineData("dynamic model = items[0]; _ = model.SortKey;", "")]
+    public async Task DynamicAssignmentEffects(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public int this[int index] { set => SortKey = value; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "String concatenation observes the implicit source ToString on its operands")]
     [InlineData("""_ = "model: " + items[0];""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = items[0] + " model";""", "SortKey++;", "PANEF143")]
