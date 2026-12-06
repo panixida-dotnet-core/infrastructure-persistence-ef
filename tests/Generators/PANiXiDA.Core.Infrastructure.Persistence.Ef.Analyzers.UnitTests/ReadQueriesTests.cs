@@ -727,6 +727,38 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Using statements preserve the actual receiver of source disposal")]
+    [InlineData("using (items[0]) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
+    [InlineData("using var first = items[0]; return items;", "public void Dispose() => SortKey++;", "PANEF143")]
+    [InlineData("IDisposable disposable = items[0]; using (disposable) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
+    [InlineData("using (items[0]) { return items; }", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
+    [InlineData("using (items[0]) { } return items;", "public void Dispose() => _ = SortKey;", "")]
+    [InlineData("using (new HeroReadModel()) { } return items;", "public void Dispose() => SortKey++;", "")]
+    public async Task SourceDisposalEffects(string statements, string implementation, string expected)
+    {
+        await AnalyzeAsync($"public HeroReadModel[] Read() {{ var items = {Sorted}.ToArray(); {statements} }}", expected,
+            $"internal sealed partial record HeroReadModel : IDisposable {{ public int SortKey {{ get; set; }} {implementation} }}");
+    }
+
+    [Fact(DisplayName = "Await using observes asynchronous source disposal before returning")]
+    public async Task AsyncSourceDisposalEffects()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                await using var first = items[0];
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel : IAsyncDisposable
+            {
+                public int SortKey { get; set; }
+                async ValueTask IAsyncDisposable.DisposeAsync() { await Task.Yield(); SortKey++; }
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

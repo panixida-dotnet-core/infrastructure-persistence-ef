@@ -177,14 +177,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private bool IsAnalyzedCall(IInvocationOperation call) =>
-        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke || SourceHelper(call.TargetMethod) is not null;
+        call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke
+        || IsDisposal(call.TargetMethod) || SourceHelper(call.TargetMethod) is not null;
+
+    internal bool IsDisposal(IMethodSymbol method) => method.Parameters.IsEmpty && method.Name switch
+    {
+        "Dispose" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.IDisposable")),
+        "DisposeAsync" => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.IAsyncDisposable")),
+        _ => false
+    };
 
     internal IMethodSymbol? SourceHelper(IMethodSymbol? method)
     {
         if (method is not
             {
                 MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet
-                    or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator,
+                    or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator
+                    or MethodKind.ExplicitInterfaceImplementation,
                 IsAbstract: false, IsExtern: false
             }
             || ((method.IsVirtual || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed))

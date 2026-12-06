@@ -414,6 +414,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             } copy:
                 ApplyRecordCopy(copy, clone, source, state);
                 break;
+            case IInvocationOperation { Instance: { } resource } disposal when evaluator.IsDisposal(disposal.TargetMethod):
+                ApplyDisposal(disposal, resource, state);
+                break;
             case IInvocationOperation helperCall when evaluator.SourceHelper(helperCall.TargetMethod) is { } helper:
                 state.Forget(helperCall);
                 state.ReplaceWith(AnalyzeSourceHelper(helper, helperCall, state) ?? UnknownCallEffects(helperCall, state));
@@ -1174,6 +1177,38 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         };
         return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
             receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance, constructedMethod: constructedMethod);
+    }
+
+    private void ApplyDisposal(IInvocationOperation call, IOperation receiver, QueryState state)
+    {
+        while (receiver is IConversionOperation { OperatorMethod: null } conversion)
+        {
+            receiver = conversion.Operand;
+        }
+
+        state.Forget(call);
+        var type = receiver.Type as INamedTypeSymbol;
+        if (type is not { IsSealed: true })
+        {
+            var origins = evaluator.InputOrigins(receiver, state);
+            if (origins.FirstOrDefault()?.Type is INamedTypeSymbol { IsSealed: true } originType
+                && origins.All(origin => SymbolEqualityComparer.Default.Equals(origin.Type, originType)))
+            {
+                type = originType;
+            }
+        }
+
+        if (type is { IsSealed: true }
+            && type.FindImplementationForInterfaceMember(call.TargetMethod) is IMethodSymbol implementation
+            && evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation) is { } result)
+        {
+            state.ReplaceWith(result);
+        }
+        else
+        {
+            InvalidateExposedValue(receiver, state);
+        }
     }
 
     private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state)
