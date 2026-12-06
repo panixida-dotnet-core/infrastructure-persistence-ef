@@ -2885,6 +2885,12 @@ public sealed class ReadQueriesTests
     [InlineData("items.AsMemory().CopyTo(new HeroReadModel[items.Length]);", "")]
     [InlineData("items.AsSpan().Reverse();", "PANEF143")]
     [InlineData("new HeroReadModel[1].AsSpan()[0] = new HeroReadModel();", "")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, items.AsSpan());", "PANEF143,PANEF145")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(destination: alias.AsSpan(), choices: new HeroReadModel[] { new() });", "PANEF143,PANEF145")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(items, new HeroReadModel[1].AsSpan());", "")]
+    [InlineData("_ = Random.Shared.GetItems<HeroReadModel>(items, length: 1);", "")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, items.AsSpan(0, 0));", "")]
+    [InlineData("try { Random.Shared.GetItems<HeroReadModel>(Array.Empty<HeroReadModel>(), items.AsSpan()); } catch (ArgumentException) { }", "")]
     public async Task SpanViews(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); var alias = items; {statements} return alias; }}", expected);
@@ -2908,6 +2914,9 @@ public sealed class ReadQueriesTests
     [InlineData("var list = items.ToList(); list.ForEach(item => { var copy = item with { SortKey = 0 }; copy.SortKey++; }); items = list.ToArray();", "")]
     [InlineData("var element = items[0] with { SortKey = 0 }; element.SortKey++;", "")]
     [InlineData("new HeroReadModel().SortKey = int.MaxValue;", "")]
+    [InlineData("var sampled = new HeroReadModel[1]; Random.Shared.GetItems<HeroReadModel>(items, sampled.AsSpan()); sampled[0].SortKey++;", "PANEF143")]
+    [InlineData("var sampled = new HeroReadModel[1]; Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, sampled.AsSpan()); sampled[0].SortKey++;", "")]
+    [InlineData("var copy = Enumerable.Reverse(items).ToArray(); copy[0].SortKey++;", "PANEF143")]
     public async Task ElementMemberWrites(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
@@ -5933,6 +5942,27 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143", "", "_model.SortKey++;")]
     [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PANEF143",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = input.Reverse().ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Where(static value => value > 0).Count();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("foreach (var value in input.Reverse()) GC.KeepAlive(value);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().LongCount();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().ToArray();", "PANEF143")]
+    [InlineData("_ = input.Reverse().ToArray();", "", "", "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
+    [InlineData("_ = input.Reverse().ToArray();", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = input.Reverse();", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Count();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Count();", "PANEF143")]
+    [InlineData("_ = input.Reverse().Any();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().First();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().TryGetNonEnumeratedCount(out _);", "PANEF143")]
+    [InlineData("_ = input.Reverse().Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Contains(1);", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Contains(1, EqualityComparer<int>.Default);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>> reverse = Enumerable.Reverse; _ = reverse(input).ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("try { _ = input.Reverse().ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
+        "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {

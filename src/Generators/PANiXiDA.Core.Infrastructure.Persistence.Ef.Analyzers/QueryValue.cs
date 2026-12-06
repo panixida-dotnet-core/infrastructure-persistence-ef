@@ -800,7 +800,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return origins.Add(call.Operation);
         }
 
-        if (IsChunk(method) || ProducesTupleElements(method) || IsDeferredGrouping(method)
+        if (IsChunk(method) || IsEnumerableReverse(method) || ProducesTupleElements(method) || IsDeferredGrouping(method)
             || (IsDeferredProjection(method) && ExecutesCallbacksLocally(call, state)))
         {
             return ImmutableHashSet.Create<IOperation>(call.Operation);
@@ -1326,6 +1326,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 Enqueue(state.GetOrigins(field));
             }
+            else if (GetReversedInput(origin, state) is { IsEmpty: false } reversed)
+            {
+                Enqueue(reversed);
+            }
             else if (ElementSource(origin) is { } source)
             {
                 Enqueue(InputOrigins(source, state));
@@ -1365,9 +1369,38 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    internal IEnumerable<IOperation> CollectionElementSources(IEnumerable<IOperation> origins, QueryState state) =>
-        origins.SelectMany(origin => origin is IPropertyReferenceOperation property && IsKeyProjection(property.Property)
-            ? KeyOrigins(state.GetOrigins(property), state) : [origin]);
+    internal IEnumerable<IOperation> CollectionElementSources(IEnumerable<IOperation> origins, QueryState state)
+    {
+        var pending = new Queue<IOperation>(origins);
+        var visited = new HashSet<IOperation>();
+        while (pending.Count > 0)
+        {
+            var origin = pending.Dequeue();
+            if (!visited.Add(origin))
+            {
+                continue;
+            }
+
+            if (GetReversedInput(origin, state) is { IsEmpty: false } reversed)
+            {
+                foreach (var input in reversed)
+                {
+                    pending.Enqueue(input);
+                }
+            }
+            else if (origin is IPropertyReferenceOperation property && IsKeyProjection(property.Property))
+            {
+                foreach (var key in KeyOrigins(state.GetOrigins(property), state))
+                {
+                    yield return key;
+                }
+            }
+            else
+            {
+                yield return origin;
+            }
+        }
+    }
 
     internal bool IsKeyProjection(IPropertySymbol property)
     {
@@ -1769,7 +1802,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool UsesSequenceEqualFastPath(IMethodSymbol method) => method is { Name: "SequenceEqual", IsStatic: true, TypeArguments.Length: 1 }
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
 
-    internal (IMethodSymbol? Count, IMethodSymbol? Access) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state)
+    internal bool IsEnumerableReverse(IMethodSymbol method) => method is { Name: "Reverse", IsStatic: true, TypeArguments.Length: 1 }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable"));
+
+    internal void RememberReversedInput(InvocationTarget call, QueryState state)
+    {
+        if (IsEnumerableReverse(call.Method) && call.Source is { } source)
+        {
+            state.Assign(new ReversedInput(call.Operation), QueryEvidence.None, InputOrigins(source, state));
+        }
+    }
+
+    internal bool HasReversedInput(IOperation origin, QueryState state) => state.HasValue(new ReversedInput(origin));
+
+    internal static ImmutableHashSet<IOperation> GetReversedInput(IOperation origin, QueryState state) => state.GetOrigins(new ReversedInput(origin));
+
+    internal (IMethodSymbol? Count, IMethodSymbol? Access) CollectionFastPath(IOperation receiver, IMethodSymbol operation, QueryState state,
+        bool buffersSource = false)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
         if (ExactReceiverType(value, state) is not { } type)
@@ -1803,7 +1852,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return access is not null || sequenceEqual ? (count, access) : default;
         }
 
-        if (receiverTypeArgument || operation.Name is "ToArray" or "ToList")
+        if (receiverTypeArgument || buffersSource || operation.Name is "ToArray" or "ToList")
         {
             var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
             return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);
@@ -1905,6 +1954,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 => KnownElementCount(new InvocationTarget(wrapper).Source),
             IInvocationOperation wrapper when wrapper.TargetMethod is { Name: "AsSpan", Parameters.Length: 1 } && IsMemoryExtension(wrapper.TargetMethod)
                 => KnownElementCount(new InvocationTarget(wrapper).Source),
+            IInvocationOperation wrapper when wrapper.TargetMethod.Name == "AsSpan" && IsMemoryExtension(wrapper.TargetMethod)
+                && new InvocationTarget(wrapper).Argument("length")?.Value.ConstantValue is { HasValue: true, Value: int length } => length,
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
                 when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
                 => list.Initializer?.Expressions.Count ?? 0,
@@ -2453,9 +2504,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var sequence = ProducesTupleElements(invocation, state) || IsChunk(invocation.TargetMethod);
-            if (!sequence && !IsDeferredCallbackApi(invocation.TargetMethod))
+            var reversed = GetReversedInput(origin, state);
+            if (!sequence && reversed.IsEmpty && !IsDeferredCallbackApi(invocation.TargetMethod))
             {
                 return false;
+            }
+
+            foreach (var input in reversed)
+            {
+                pending.Enqueue(input);
             }
 
             if ((sequence || IsDeferredProjection(invocation.TargetMethod)) && new InvocationTarget(invocation).Source is { } projected)
@@ -2589,6 +2646,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         method.Name is "Replace" or "ReplaceAny" or "ReplaceAnyExcept" && IsMemoryExtension(method);
 
     internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
+
+    internal bool SamplesIntoSpan(IMethodSymbol method) => method is { Name: "GetItems", IsStatic: false, Parameters.Length: 2 }
+        && method.Parameters[1].Name == "destination" && IsWritableSpan(method.Parameters[1].Type)
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
 
     private IArgumentOperation? AdditionalInput(InvocationTarget call)
@@ -2809,6 +2870,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && first.TypeArguments.Zip(second.TypeArguments, TypesEqual).All(equal => equal),
             _ => false
         };
+    }
+
+    private readonly struct ReversedInput(IOperation operation)
+    {
+        internal IOperation Operation { get; } = operation;
     }
 
     internal readonly struct DefaultComparerCallback(IMethodSymbol method, ImmutableArray<(int Index, ISymbol? Member)> components, bool isBaseCall = false)
