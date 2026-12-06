@@ -240,8 +240,16 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }
                 or IInterpolationOperation
-                or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder, Type.IsValueType: true }
-                || CanOverflow(operation) || CanFailCast(operation) || UsesDynamicOperator(operation));
+                || CanFailDivision(operation) || CanOverflow(operation) || CanFailCast(operation) || UsesDynamicOperator(operation));
+
+    private static bool CanFailDivision(IOperation operation) => operation switch
+    {
+        IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder } binary =>
+            HasThrowingArithmetic(ArithmeticType(binary.LeftOperand.Type)) && HasThrowingArithmetic(ArithmeticType(binary.RightOperand.Type)),
+        ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder } compound =>
+            HasThrowingArithmetic(ArithmeticType(compound.Target.Type)) && HasThrowingArithmetic(ArithmeticType(compound.Value.Type)),
+        _ => false
+    };
 
     private static bool CanFailCast(IOperation operation)
     {
@@ -284,23 +292,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private static bool CanOverflow(IOperation operation)
     {
-        var type = operation.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-            ? nullable.TypeArguments[0] : operation.Type;
-        if (type?.TypeKind is not (TypeKind.Dynamic or TypeKind.Enum) && type?.SpecialType is not
-            (SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16
-                or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
-                or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Decimal))
+        var type = ArithmeticType(operation.Type);
+        if (!HasThrowingArithmetic(type))
         {
             return false;
         }
 
         return operation is IConversionOperation { IsChecked: true, Conversion.IsImplicit: false }
-                conversion && (conversion.Conversion.IsNumeric || type.TypeKind is TypeKind.Enum or TypeKind.Dynamic
-                    || conversion.Operand.Type?.TypeKind is TypeKind.Enum or TypeKind.Dynamic)
+                conversion && (conversion.Conversion.IsNumeric || type?.TypeKind is TypeKind.Enum or TypeKind.Dynamic
+                    || ArithmeticType(conversion.Operand.Type)?.TypeKind is TypeKind.Enum or TypeKind.Dynamic)
             || operation is IUnaryOperation { IsChecked: true, OperatorKind: UnaryOperatorKind.Minus }
                 or ICompoundAssignmentOperation { IsChecked: true } or IIncrementOrDecrementOperation { IsChecked: true }
                 or IBinaryOperation { IsChecked: true, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply };
     }
+
+    private static ITypeSymbol? ArithmeticType(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+
+    private static bool HasThrowingArithmetic(ITypeSymbol? type) => type?.TypeKind is TypeKind.Dynamic or TypeKind.Enum
+        || type?.SpecialType is SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16
+            or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64
+            or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Decimal;
 
     private static IEnumerable<(ControlFlowRegion Region, ControlFlowRegion[] Cleanup)> GetHandlers(ControlFlowRegion start,
         ControlFlowRegion limit, List<ControlFlowRegion> finalizers)

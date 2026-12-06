@@ -3215,6 +3215,43 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Compound integral division and remainder expose exceptional paths through helpers")]
+    [InlineData("number /= divisor;", "", "PANEF143")]
+    [InlineData("number %= divisor;", "", "PANEF143")]
+    [InlineData("unchecked { number /= divisor; }", "", "PANEF143")]
+    [InlineData("unchecked { number %= divisor; }", "", "PANEF143")]
+    [InlineData("optional /= nullableDivisor;", "", "PANEF143")]
+    [InlineData("decimalNumber %= decimalDivisor;", "", "PANEF143")]
+    [InlineData("_ = number / divisor;", "", "PANEF143")]
+    [InlineData("_ = number % divisor;", "", "PANEF143")]
+    [InlineData("floating /= fraction;", "", "")]
+    [InlineData("floating %= fraction;", "", "")]
+    [InlineData("_ = floating / fraction;", "", "")]
+    [InlineData("number /= divisor;", "query = sorted;", "")]
+    public async Task CompoundDivisionExceptionalPaths(string statement, string handler, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(int divisor, double fraction, decimal decimalDivisor, int? nullableDivisor)
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change()
+                {
+                    var number = 1;
+                    var floating = 1d;
+                    var decimalNumber = 1m;
+                    int? optional = 1;
+                    query = candidate;
+                    {{statement}}
+                    query = sorted;
+                }
+                try { Change(); } catch (DivideByZeroException) { {{handler}} }
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Caller handlers observe mutations from exceptional delegate paths")]
     [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { }", "PANEF143")]
     [InlineData("Action change = delegate { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch (Exception) when (choice) { }", "PANEF143")]
