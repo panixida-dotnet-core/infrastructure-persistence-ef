@@ -283,6 +283,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsStringBuilderHandler(INamedTypeSymbol type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Text.StringBuilder+AppendInterpolatedStringHandler"));
 
+    internal bool WritesFormattedText(InvocationTarget call, QueryState state)
+    {
+        if (call.Method.IsStatic)
+        {
+            return PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Console"));
+        }
+
+        var writer = module.Type("System.IO.TextWriter");
+        if (!PersistenceSymbols.IsDefinition(call.Method.ContainingType, writer) || call.Receiver is not { } receiver)
+        {
+            return false;
+        }
+
+        var origins = InputOrigins(receiver, state);
+        return origins.IsEmpty || origins.Any(origin => origin is not IFieldReferenceOperation { Field: { Name: "Null", IsStatic: true } field }
+            || !PersistenceSymbols.IsDefinition(field.ContainingType, writer));
+    }
+
     internal bool FormatsInterpolation(IInterpolationOperation operation) =>
         operation.Parent is IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } text
         && (text.Parent is not IConversionOperation conversion

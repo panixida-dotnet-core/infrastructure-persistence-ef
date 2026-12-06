@@ -1467,6 +1467,58 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Console and TextWriter observe the formatting of the actual written values")]
+    [InlineData("Console.WriteLine(items[0]);", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("Console.Write(value: items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("Action<object?> print = Console.WriteLine; print(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("Console.WriteLine(new HeroReadModel());", "SortKey++;", "")]
+    [InlineData("Console.WriteLine(items[0]);", "_ = SortKey;", "")]
+    [InlineData("Console.WriteLine(\"{0}\", items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("Console.WriteLine(\"literal\", items[0]);", "SortKey++;", "")]
+    [InlineData("new System.IO.StringWriter().WriteLine(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write(\"{1}\", new object?[] { 0, items[0] });", "SortKey++;", "PANEF143")]
+    [InlineData("var writer = System.IO.TextWriter.Null; writer.WriteLine(items[0]);", "SortKey++;", "")]
+    [InlineData("try { Console.WriteLine(items[0]); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    public async Task TextOutputFormatting(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{effect}} return "hero"; }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "An object write uses IFormattable without span formatting")]
+    public async Task TextOutputFormattable()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Console.WriteLine(items[0]);
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel : ISpanFormattable
+            {
+                public int SortKey { get; set; }
+                public override string ToString() => "hero";
+                string IFormattable.ToString(string? format, IFormatProvider? provider) { SortKey++; return "hero"; }
+                bool ISpanFormattable.TryFormat(Span<char> destination, out int written, ReadOnlySpan<char> format, IFormatProvider? provider)
+                { written = 0; return false; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]

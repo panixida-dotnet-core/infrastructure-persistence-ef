@@ -1514,6 +1514,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case "AppendFormatted" when evaluator.IsStringBuilderHandler(method.ContainingType) && call.Argument("value") is { } formatted:
                 ApplyStringConversion(call.Operation, formatted, state, exceptional, formatting: true);
                 break;
+            case "Write" or "WriteLine" when evaluator.WritesFormattedText(call, state):
+                if (call.Argument("format") is not null)
+                {
+                    ApplyCompositeFormatting(call, state, exceptional);
+                }
+                else if (call.Argument("value") is { } text && call.Parameter(text)?.Type.SpecialType == SpecialType.System_Object)
+                {
+                    ApplyStringConversion(call.Operation, text, state, exceptional, formatting: true, allowsSpan: false);
+                }
+
+                break;
         }
     }
 
@@ -1533,7 +1544,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        if (call.Argument("args") is not { } packed)
+        if ((call.Argument("args") ?? call.Argument("arg")) is not { } packed)
         {
             var arguments = new[] { call.Argument("arg0"), call.Argument("arg1"), call.Argument("arg2") }.OfType<IOperation>().ToImmutableArray();
             Apply(arguments, state);
