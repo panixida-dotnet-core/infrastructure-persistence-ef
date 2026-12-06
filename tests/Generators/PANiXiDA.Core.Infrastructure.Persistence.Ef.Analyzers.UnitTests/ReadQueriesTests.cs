@@ -3181,6 +3181,36 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Decimal conversions can overflow independently of the checked context")]
+    [InlineData("_ = unchecked((int)value);", "PANEF143")]
+    [InlineData("_ = (long)value;", "PANEF143")]
+    [InlineData("_ = unchecked((int?)optional);", "PANEF143")]
+    [InlineData("_ = unchecked((DayOfWeek)value);", "PANEF143")]
+    [InlineData("_ = unchecked((decimal)floating);", "PANEF143")]
+    [InlineData("_ = unchecked((double)value);", "")]
+    [InlineData("_ = unchecked((float)value);", "")]
+    [InlineData("_ = unchecked((decimal)integer);", "")]
+    [InlineData("_ = (decimal?)value;", "")]
+    public async Task DecimalConversionExceptionalPaths(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(decimal value, decimal? optional, double floating, long integer)
+            {
+                var sorted = {{Sorted}};
+                var candidate = {{Project}};
+                var query = sorted;
+                void Change()
+                {
+                    query = candidate;
+                    {{statement}}
+                    query = sorted;
+                }
+                try { Change(); } catch (OverflowException) { }
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Potentially failing casts preserve exceptional helper state without treating safe casts as throws")]
     [InlineData("_ = (string)value;", "InvalidCastException", "", "PANEF143")]
     [InlineData("_ = (IComparable)value;", "InvalidCastException", "", "PANEF143")]
@@ -4659,6 +4689,103 @@ public sealed class ReadQueriesTests
     public async Task NullableConstruction(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {expression};", expected, modelAsStruct: true);
+    }
+
+    [Theory(DisplayName = "Instance initializers execute once in source constructor order")]
+    [InlineData("public Touch() { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
+    [InlineData("public Touch() { }", "public int Value { get; } = Mutate();", "_ = new Touch();", "PANEF143")]
+    [InlineData("", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
+    [InlineData("public Touch() : this(0) { } public Touch(int _) { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
+    [InlineData("public Touch() { }", "private readonly int _value = 1;", "_ = new Touch();", "")]
+    [InlineData("public Touch() { }", "private readonly int _value = Mutate();", "_ = typeof(Touch);", "")]
+    [InlineData("public Touch() { }", "private readonly int _value = FailAfterMutating();", "try { _ = new Touch(); } catch (InvalidOperationException) { }", "PANEF143")]
+    [InlineData("public Touch() { }", "public HeroReadModel Captured { get; } = Model;", "new Touch().Captured.SortKey++;", "PANEF143")]
+    [InlineData("public Touch() : this(0) { } public Touch(int _) { }", "private readonly int _value = MoveModel();",
+        "Touch.Model = new HeroReadModel(); Touch.Next = items[0]; _ = new Touch();", "")]
+    public async Task ConstructorInitializerEffects(string constructors, string initializer, string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                Touch.Model = items[0];
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class Touch
+            {
+                internal static HeroReadModel Model = null!;
+                internal static HeroReadModel Next = null!;
+                {{initializer}}
+                {{constructors}}
+                private static int Mutate() { Model.SortKey = int.MaxValue; return 1; }
+                private static int FailAfterMutating() { Model.SortKey = int.MaxValue; throw new InvalidOperationException(); }
+                private static int MoveModel() { var result = Mutate(); Model = Next; return result; }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
+    [Theory(DisplayName = "Primary and base constructors bind initializer inputs")]
+    [InlineData("internal sealed class Touch(HeroReadModel model) { private readonly int _value = ++model.SortKey; }", "PANEF143")]
+    [InlineData("internal class Base(HeroReadModel model) { private readonly int _value = ++model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base(model);", "PANEF143")]
+    [InlineData("internal class Base { internal static HeroReadModel Model = null!; private readonly int _value = ++Model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base();", "PANEF143")]
+    [InlineData("internal sealed class Touch(HeroReadModel model) { private readonly int _value = model.SortKey; }", "")]
+    public async Task PrimaryConstructorInitializerEffects(string types, string expected)
+    {
+        var prepare = types.Contains("static HeroReadModel Model", StringComparison.Ordinal) ? "Base.Model = items[0];" : "";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                {{prepare}}
+                _ = new Touch(items[0]);
+                return items;
+            }
+            """, expected, types + "\ninternal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Source enumerable consumption observes its actual receiver and deferred body")]
+    [InlineData("_ = input.Count();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = input.First();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = input.Where(static item => item > 0).ToArray();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("foreach (var value in input) { if (value > 0) break; }", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true)]
+    [InlineData("_ = input.Take(1);", "_model.SortKey = int.MaxValue;", "")]
+    [InlineData("_ = input.Count();", "_ = _model.SortKey;", "")]
+    [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "_model.SortKey = int.MaxValue;", "")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PANEF143")]
+    public async Task SourceEnumerableEffects(string statement, string iteratorBody, string expected, bool factory = false)
+    {
+        var getEnumerator = factory ? iteratorBody : iteratorBody + " yield return 1;";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                IEnumerable<int> input = new TouchSequence(items[0]);
+                {{statement}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class TouchSequence : IEnumerable<int>
+            {
+                private readonly HeroReadModel _model;
+                public TouchSequence(HeroReadModel model) => _model = model;
+                public IEnumerator<int> GetEnumerator() { {{getEnumerator}} }
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed class Cursor(HeroReadModel model) : IEnumerator<int>
+            {
+                private readonly HeroReadModel _model = model;
+                public int Current => 1;
+                object System.Collections.IEnumerator.Current => Current;
+                public bool MoveNext() { _model.SortKey = int.MaxValue; return false; }
+                public void Reset() { }
+                public void Dispose() { }
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
     }
 
     [Theory(DisplayName = "Creating an unused iterator does not apply its captured writes")]

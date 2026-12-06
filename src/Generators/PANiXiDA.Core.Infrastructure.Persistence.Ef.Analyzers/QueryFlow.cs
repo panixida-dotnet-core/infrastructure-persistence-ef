@@ -293,6 +293,12 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static bool CanOverflow(IOperation operation)
     {
         var type = ArithmeticType(operation.Type);
+        if (operation is IConversionOperation { ConstantValue.HasValue: false, Conversion.IsImplicit: false } decimalConversion
+            && CanOverflowDecimalConversion(ArithmeticType(decimalConversion.Operand.Type), type))
+        {
+            return true;
+        }
+
         if (!HasThrowingArithmetic(type))
         {
             return false;
@@ -305,6 +311,10 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 or ICompoundAssignmentOperation { IsChecked: true } or IIncrementOrDecrementOperation { IsChecked: true }
                 or IBinaryOperation { IsChecked: true, OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply };
     }
+
+    private static bool CanOverflowDecimalConversion(ITypeSymbol? source, ITypeSymbol? target) =>
+        (source?.SpecialType == SpecialType.System_Decimal && target?.SpecialType != SpecialType.System_Decimal && HasThrowingArithmetic(target))
+        || (target?.SpecialType == SpecialType.System_Decimal && source?.SpecialType is SpecialType.System_Single or SpecialType.System_Double);
 
     private static ITypeSymbol? ArithmeticType(ITypeSymbol? type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
@@ -1532,9 +1542,95 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             IObjectCreationOperation creation => creation.Constructor,
             _ => null
         };
-        return helper is null ? null : AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback,
-            receiver: method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance, constructedMethod: constructedMethod,
-            exceptional: exceptional);
+        receiver = method.IsStatic ? null : receiver ?? (call as IInvocationOperation)?.Instance;
+        if (helper is not null)
+        {
+            return AnalyzeFunction(helper, method, call, state, bindArguments: bindArguments, callback: callback, receiver: receiver,
+                constructedMethod: constructedMethod, exceptional: exceptional);
+        }
+
+        return method.MethodKind == MethodKind.Constructor && receiver is not null
+            ? AnalyzeConstructorWithoutBody(method, constructedMethod, call, receiver, state, exceptional) : null;
+    }
+
+    private QueryState? AnalyzeConstructorWithoutBody(IMethodSymbol method, IMethodSymbol? constructedMethod, IOperation call,
+        IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        if (!functions.Active.Add(method))
+        {
+            return null;
+        }
+
+        try
+        {
+            var entry = state.Copy();
+            foreach (var argument in CallArguments(call))
+            {
+                if (argument.Parameter is { Ordinal: var index } && index < method.Parameters.Length)
+                {
+                    Assign(entry, method.Parameters[index], argument);
+                }
+            }
+
+            var instance = new QueryValue.CallbackArgument(evaluator.InputEvidence(receiver, state), evaluator.InputOrigins(receiver, state));
+            var bound = evaluator.WithMethodBinding(constructedMethod);
+            for (var type = method.ContainingType; type is not null; type = type.BaseType)
+            {
+                if (AnalyzeInstanceInitializers(type, bound, entry, instance, exceptional) is not { } initialized)
+                {
+                    return null;
+                }
+
+                entry = initialized;
+                var baseConstructor = type.BaseType?.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.IsEmpty);
+                if (bound.SourceHelper(baseConstructor) is not { } baseMethod)
+                {
+                    break;
+                }
+
+                if (SourceHelperGraph(baseMethod) is { } baseBody)
+                {
+                    return AnalyzeFunction(baseBody, baseMethod, call, entry, bindArguments: false, receiver: receiver,
+                        constructedMethod: baseConstructor, exceptional: exceptional);
+                }
+            }
+
+            return entry;
+        }
+        finally
+        {
+            functions.Active.Remove(method);
+        }
+    }
+
+    private QueryState? AnalyzeInstanceInitializers(INamedTypeSymbol type, QueryValue bound, QueryState entry,
+        QueryValue.CallbackArgument receiver, QueryState? exceptional)
+    {
+        if (!functions.Initializers.TryGetValue(type, out var initializers))
+        {
+            initializers = bound.InstanceInitializers(type, cancellationToken).ToImmutableArray();
+            functions.Initializers.Add(type, initializers);
+        }
+
+        foreach (var initializer in initializers)
+        {
+            entry.AssignReceiver(initializer, receiver.Evidence, receiver.Origins);
+            var result = new QueryFlow(initializer, bound, cancellationToken, functions)
+                .AnalyzeRegion(initializer.Root, entry, captureExceptions: exceptional is not null);
+            if (result.EscapedException is { } escaped)
+            {
+                exceptional?.Intersect(escaped);
+            }
+
+            if (result.Completed is not { } completed)
+            {
+                return null;
+            }
+
+            entry = completed;
+        }
+
+        return entry;
     }
 
     private void ApplyDisposal(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
@@ -2920,8 +3016,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         var boundEvaluator = evaluator.WithMethodBinding(constructedMethod);
         var declaration = function.OriginalOperation.Syntax;
-        var deferred = call is IInvocationOperation && declaration.DescendantNodes(node => node == declaration
-            || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
+        var deferred = call is IInvocationOperation && IsIteratorBody(declaration);
         var arguments = bindArguments ? CallArguments(call) : [];
         var receiverSlot = (call, InstanceReferenceKind.ContainingTypeInstance);
         if (callback.BoundReceiver is { } boundReceiver)
@@ -3043,6 +3138,20 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
             }
 
+            if (method.MethodKind == MethodKind.Constructor && state.HasValue(receiverSlot)
+                && declaration is not ConstructorDeclarationSyntax { Initializer.RawKind: (int)SyntaxKind.ThisConstructorInitializer }
+                && !(method.ContainingType.IsRecord && method.Parameters.Length == 1
+                    && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType)))
+            {
+                var instance = new QueryValue.CallbackArgument(state.Get(receiverSlot), state.GetOrigins(receiverSlot));
+                if (AnalyzeInstanceInitializers(method.ContainingType, boundEvaluator, entry, instance, exceptional) is not { } initialized)
+                {
+                    return null;
+                }
+
+                entry = initialized;
+            }
+
             var observed = enumerate ? state.Copy() : null;
             var deferredCompletion = method.IsAsync && call is IInvocationOperation asyncCall
                 && (callback.PreservesTaskResult || !evaluator.IsAwaited(asyncCall));
@@ -3113,25 +3222,68 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
     }
 
-    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional) =>
-        ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional);
+    private static bool IsIteratorBody(SyntaxNode declaration) => declaration.DescendantNodes(node => node == declaration
+        || node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<YieldStatementSyntax>().Any();
 
-    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null)
+    private void ApplyDeferredEffects(IOperation source, QueryState state, QueryState? exceptional) =>
+        ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional,
+            source is IArgumentOperation argument ? argument.Parameter?.Type : source.Type);
+
+    private void ApplyDeferredEffects(IEnumerable<IOperation> origins, QueryState state, QueryState? exceptional = null, ITypeSymbol? inputType = null)
     {
-        var pending = new Queue<IInvocationOperation>(origins.OfType<IInvocationOperation>());
-        var visited = new HashSet<IInvocationOperation>();
+        var pending = new Queue<IOperation>(origins.Where(IsDeferredOrigin));
+        var visited = new HashSet<IOperation>();
         while (pending.Count > 0)
         {
             VisitOperation(pending.Dequeue());
         }
 
-        void VisitOperation(IInvocationOperation call)
+        static bool IsDeferredOrigin(IOperation origin) => origin is IInvocationOperation or IObjectCreationOperation;
+
+        void VisitOperation(IOperation origin)
         {
-            if (!visited.Add(call))
+            if (!visited.Add(origin))
             {
                 return;
             }
 
+            if (origin is IObjectCreationOperation { Type: INamedTypeSymbol type } creation)
+            {
+                if (evaluator.EnumerationImplementation(type, inputType) is { } implementation
+                    && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+                {
+                    var iterator = IsIteratorBody(body.OriginalOperation.Syntax);
+                    var callback = new Callback([], enumeratesResult: false, returnsResult: !iterator);
+                    var token = body.OriginalOperation;
+                    if (AnalyzeFunction(body, method, token, state, enumerate: iterator, bindArguments: false, callback: callback,
+                        receiver: creation, constructedMethod: implementation, exceptional: exceptional) is { } effects)
+                    {
+                        state.ReplaceWith(effects);
+                        foreach (var result in state.GetOrigins(token))
+                        {
+                            if (result is IInvocationOperation)
+                            {
+                                VisitOperation(result);
+                            }
+                            else if (result is IObjectCreationOperation { Type: INamedTypeSymbol enumeratorType } enumerator
+                                && evaluator.EnumeratorAdvance(enumeratorType) is { } advance
+                                && evaluator.SourceHelper(advance, dispatchResolved: true) is { } advanceMethod
+                                && SourceHelperGraph(advanceMethod) is { } advanceBody
+                                && AnalyzeFunction(advanceBody, advanceMethod, advanceBody.OriginalOperation, state, bindArguments: false,
+                                    receiver: enumerator, constructedMethod: advance, exceptional: exceptional) is { } advanced)
+                            {
+                                state.ReplaceWith(advanced);
+                            }
+                        }
+
+                        state.Forget(token);
+                    }
+                }
+
+                return;
+            }
+
+            var call = (IInvocationOperation)origin;
             Visit(new QueryValue.InvocationTarget(call));
             if (functions.DeferredMethods.TryGetValue(call, out var references))
             {
@@ -3151,14 +3303,14 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             var chunk = evaluator.IsChunk(call.Method);
             if ((localCallback || tupleSource || chunk) && call.Source is { } deferredSource)
             {
-                foreach (var input in evaluator.InputOrigins(deferredSource, state).OfType<IInvocationOperation>())
+                foreach (var input in evaluator.InputOrigins(deferredSource, state).Where(IsDeferredOrigin))
                 {
                     VisitOperation(input);
                 }
             }
 
             foreach (var input in evaluator.DeferredSecondarySources(call)
-                .SelectMany(source => evaluator.Origins(source, state)).OfType<IInvocationOperation>())
+                .SelectMany(source => evaluator.Origins(source, state)).Where(IsDeferredOrigin))
             {
                 if (localCallback || tupleSource)
                 {
@@ -3317,6 +3469,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     {
         internal HashSet<IMethodSymbol> Active { get; } = new(SymbolEqualityComparer.Default);
         internal Dictionary<IMethodSymbol, ControlFlowGraph?> SourceHelpers { get; } = new(SymbolEqualityComparer.Default);
+        internal Dictionary<INamedTypeSymbol, ImmutableArray<ControlFlowGraph>> Initializers { get; } = new(SymbolEqualityComparer.Default);
         internal HashSet<IOperation> ActiveCombinations { get; } = [];
         internal Dictionary<IFlowAnonymousFunctionOperation, ControlFlowGraph> AnonymousOwners { get; } = [];
         internal Dictionary<IInvocationOperation, List<(ControlFlowGraph Body, IMethodSymbol Method, QueryValue Evaluator)>> Iterators { get; } = [];

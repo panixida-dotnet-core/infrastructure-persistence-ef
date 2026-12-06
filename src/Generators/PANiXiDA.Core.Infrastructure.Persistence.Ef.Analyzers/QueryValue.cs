@@ -207,8 +207,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var definition = (method.PartialImplementationPart ?? method).OriginalDefinition;
-        if (!definition.DeclaringSyntaxReferences.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
-                && module.Options.IsAuthorSource(reference.SyntaxTree))
+        var declarations = method is
+        {
+            MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.IsEmpty: true,
+            ContainingType.TypeKind: TypeKind.Class
+        } ? method.ContainingType.DeclaringSyntaxReferences : definition.DeclaringSyntaxReferences;
+        if (!declarations.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree))
             || (method.Name == "ProjectTo" && MatchesMapper(method.ContainingType, method))
             || (method.Name == "ApplySorting" && MatchesSorter(method.ContainingType, method)))
         {
@@ -451,6 +455,40 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         return null;
+    }
+
+    internal IEnumerable<ControlFlowGraph> InstanceInitializers(INamedTypeSymbol type, CancellationToken cancellationToken)
+    {
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (!module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
+                || reference.GetSyntax(cancellationToken) is not TypeDeclarationSyntax declaration)
+            {
+                continue;
+            }
+
+            var semantic = module.Compilation.GetSemanticModel(reference.SyntaxTree);
+            var candidates = declaration.Members.SelectMany(member => member switch
+            {
+                FieldDeclarationSyntax field when !field.Modifiers.Any(SyntaxKind.StaticKeyword) && !field.Modifiers.Any(SyntaxKind.ConstKeyword)
+                    => field.Declaration.Variables.Select(variable => variable.Initializer).OfType<EqualsValueClauseSyntax>(),
+                PropertyDeclarationSyntax { Initializer: { } initializer } property when !property.Modifiers.Any(SyntaxKind.StaticKeyword)
+                    => [initializer],
+                _ => []
+            });
+            foreach (var candidate in candidates)
+            {
+                switch (semantic.GetOperation(candidate, cancellationToken))
+                {
+                    case IFieldInitializerOperation field:
+                        yield return ControlFlowGraph.Create(field, cancellationToken);
+                        break;
+                    case IPropertyInitializerOperation property:
+                        yield return ControlFlowGraph.Create(property, cancellationToken);
+                        break;
+                }
+            }
+        }
     }
 
     private QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
@@ -1604,6 +1642,35 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         {
             yield return source;
         }
+    }
+
+    internal IMethodSymbol? EnumerationImplementation(INamedTypeSymbol type, ITypeSymbol? inputType)
+    {
+        var generic = module.Type("System.Collections.Generic.IEnumerable`1");
+        var nongeneric = module.Type("System.Collections.IEnumerable");
+        var async = module.Type("System.Collections.Generic.IAsyncEnumerable`1");
+        var interfaces = type.AllInterfaces;
+        var contract = inputType as INamedTypeSymbol;
+        var view = contract is null ? [] : contract.AllInterfaces.Insert(0, contract);
+        var selected = view.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, generic) || PersistenceSymbols.IsDefinition(item, async));
+        if (selected is null && PersistenceSymbols.IsDefinition(contract, nongeneric))
+        {
+            selected = contract;
+        }
+
+        selected ??= interfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, generic))
+            ?? interfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, nongeneric) || PersistenceSymbols.IsDefinition(item, async));
+        var name = PersistenceSymbols.IsDefinition(selected, async) ? "GetAsyncEnumerator" : "GetEnumerator";
+        return selected?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
+    }
+
+    internal IMethodSymbol? EnumeratorAdvance(INamedTypeSymbol type)
+    {
+        var async = module.Type("System.Collections.Generic.IAsyncEnumerator`1");
+        var contract = type.AllInterfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, async));
+        var name = contract is null ? "MoveNext" : "MoveNextAsync";
+        contract ??= module.Type("System.Collections.IEnumerator");
+        return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
     }
 
     internal int? EagerCallbackCount(InvocationTarget call)
