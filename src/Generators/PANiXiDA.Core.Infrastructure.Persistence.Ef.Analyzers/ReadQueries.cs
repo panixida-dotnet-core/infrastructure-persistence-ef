@@ -13,9 +13,7 @@ internal static class ReadQueries
 {
     internal static void Analyze(OperationBlockAnalysisContext context, PersistenceModule module)
     {
-        if (context.OwningSymbol is not IMethodSymbol { IsStatic: false, IsAbstract: false } method
-            || (method.DeclaredAccessibility != Accessibility.Public && method.ExplicitInterfaceImplementations.IsEmpty)
-            || method.MethodKind is not (MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation)
+        if (context.OwningSymbol is not IMethodSymbol method || !IsQueryMethod(method)
             || !module.Contracts(method.ContainingType, PersistenceSymbols.ReadRepository).Any())
         {
             return;
@@ -41,23 +39,123 @@ internal static class ReadQueries
                 continue;
             }
 
-            var graph = ControlFlowGraph.Create(body, context.CancellationToken);
             var (pagination, basePagination) = PaginationEvidence(method.ContainingType, repository, module, context.CancellationToken);
-            var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination, basePagination);
-            var evidence = QueryFlow.Analyze(graph, evaluator, context.CancellationToken);
             var location = method.Locations.FirstOrDefault(item => item.SourceTree == tree) ?? body.Syntax.GetLocation();
-            if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted)
-                || !PreservesIteratorOrder(body, context.CancellationToken)))
+            var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination, basePagination);
+            AnalyzeBody(body, evaluator, result, repository, $"'{method.Name}'", location, context.ReportDiagnostic, context.CancellationToken);
+        }
+    }
+
+    internal static void AnalyzeInherited(SymbolAnalysisContext context, PersistenceModule module)
+    {
+        if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } owner
+            || owner.BaseType is not { DeclaringSyntaxReferences.IsEmpty: false } || !module.Contracts(owner, PersistenceSymbols.ReadRepository).Any()
+            || owner.Locations.FirstOrDefault(location => location.SourceTree is { } tree && module.Options.IsAuthorSource(tree)
+                && module.Options.Enabled(tree, PersistenceOptions.Query)) is not { } ownerLocation)
+        {
+            return;
+        }
+
+        var token = context.CancellationToken;
+        var repository = module.BaseType(owner, PersistenceSymbols.EfReadRepository);
+        var pagination = PaginationEvidence(owner, repository, module, token);
+        for (var type = owner.BaseType; type is not null; type = type.BaseType)
+        {
+            if (type.DeclaringSyntaxReferences.IsEmpty)
             {
-                context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.QuerySorting, location,
-                    $"'{method.Name}' must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
+                break;
             }
 
-            if (repository is not null && !evidence.HasFlag(QueryEvidence.Mapped))
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(IsQueryMethod))
             {
-                context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.QueryMapping, location,
-                    $"'{method.Name}' must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
+                if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null)
+                    || (method.PartialImplementationPart ?? method).DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
+                    || !module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
+                    || !IsExposed(owner, method, module.Compilation))
+                {
+                    continue;
+                }
+
+                var definition = method.OriginalDefinition;
+                var declaringRepository = module.BaseType(definition.ContainingType, PersistenceSymbols.EfReadRepository);
+                if (module.Contracts(definition.ContainingType, PersistenceSymbols.ReadRepository).Any()
+                    && module.Options.Enabled(reference.SyntaxTree, PersistenceOptions.Query)
+                    && PersistenceSymbols.Equal(repository, declaringRepository)
+                    && ResultModel(definition.ReturnType, module) is { } original
+                    && PersistenceSymbols.Equal(original.Model, result.Model) && PersistenceSymbols.Equal(original.SortModel, result.SortModel)
+                    && PaginationEvidence(definition.ContainingType, declaringRepository, module, token).Current == pagination.Current)
+                {
+                    continue;
+                }
+
+                var declaration = reference.GetSyntax(token);
+                if (module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, token) is IMethodBodyOperation body)
+                {
+                    var inheritedPagination = PaginationEvidence(method.ContainingType, repository, module, token).Base;
+                    var receiver = new QueryValue.RepositoryReceiver(body, owner);
+                    var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination.Current, inheritedPagination, receiver)
+                        .WithMethodBinding(method);
+                    AnalyzeBody(body, evaluator, result, repository, $"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
+                        context.ReportDiagnostic, token, declaration.GetLocation());
+                }
             }
+        }
+    }
+
+    private static bool IsExposed(INamedTypeSymbol owner, IMethodSymbol method, Compilation compilation)
+    {
+        if (!method.ExplicitInterfaceImplementations.IsEmpty)
+        {
+            return method.ExplicitInterfaceImplementations.Any(contract => PersistenceSymbols.Equal(owner.FindImplementationForInterfaceMember(contract), method));
+        }
+
+        for (var type = owner; type is not null && !PersistenceSymbols.Equal(type, method.ContainingType); type = type.BaseType)
+        {
+            if (type.GetMembers(method.Name).Any(member => member.DeclaredAccessibility == Accessibility.Public
+                && (member is not IMethodSymbol candidate || SameSignature(candidate))))
+            {
+                return owner.AllInterfaces.SelectMany(contract => contract.GetMembers(method.Name)).OfType<IMethodSymbol>()
+                    .Any(contract => PersistenceSymbols.Equal(owner.FindImplementationForInterfaceMember(contract), method));
+            }
+        }
+
+        return true;
+
+        bool SameSignature(IMethodSymbol candidate)
+        {
+            if (candidate.Arity != method.Arity || candidate.Parameters.Length != method.Parameters.Length)
+            {
+                return false;
+            }
+
+            var matching = candidate.IsGenericMethod ? candidate.Construct(method.TypeArguments.ToArray()) : candidate;
+            return matching.Parameters.Zip(method.Parameters, (first, second) => first.RefKind == second.RefKind
+                && compilation.ClassifyCommonConversion(first.Type, second.Type).IsIdentity).All(equal => equal);
+        }
+    }
+
+    private static bool IsQueryMethod(IMethodSymbol method) => method is { IsStatic: false, IsAbstract: false }
+        && (method.DeclaredAccessibility == Accessibility.Public || !method.ExplicitInterfaceImplementations.IsEmpty)
+        && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
+
+    private static void AnalyzeBody(IMethodBodyOperation body, QueryValue evaluator, (ITypeSymbol Model, ITypeSymbol? SortModel) result,
+        INamedTypeSymbol? repository, string description, Location location, Action<Diagnostic> report, CancellationToken token,
+        Location? declaration = null)
+    {
+        var graph = ControlFlowGraph.Create(body, token);
+        var initial = declaration is null ? null : new QueryState();
+        initial?.AssignReceiver(graph, QueryEvidence.None, [body]);
+        var evidence = QueryFlow.Analyze(graph, evaluator, token, initial);
+        if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted) || !PreservesIteratorOrder(body, token)))
+        {
+            report(Diagnostic.Create(PersistenceRules.QuerySorting, location, declaration is null ? [] : [declaration], properties: null,
+                $"{description} must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
+        }
+
+        if (repository is not null && !evidence.HasFlag(QueryEvidence.Mapped))
+        {
+            report(Diagnostic.Create(PersistenceRules.QueryMapping, location, declaration is null ? [] : [declaration], properties: null,
+                $"{description} must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
         }
     }
 

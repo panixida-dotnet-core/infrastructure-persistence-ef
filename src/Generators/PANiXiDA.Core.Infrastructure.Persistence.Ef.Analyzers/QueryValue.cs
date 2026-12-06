@@ -13,7 +13,7 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
-    QueryEvidence pagination, QueryEvidence basePagination)
+    QueryEvidence pagination, QueryEvidence basePagination, QueryValue.RepositoryReceiver? repositoryReceiver = null)
 {
     private static readonly Regex s_compositeFormatItems = new(
         @"\{\{|\}\}|\{(?<index>[0-9]+) *(?:, *(?<alignment>-?[0-9]+) *)?(?::[^{}]*)?\}|[{}]", RegexOptions.CultureInvariant);
@@ -239,6 +239,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var origins = InputOrigins(receiver, state);
+        if (repositoryReceiver is { } context && origins.Count == 1 && origins.Contains(context.Origin))
+        {
+            return context.Type;
+        }
+
         return origins.FirstOrDefault()?.Type is INamedTypeSymbol originType
             && origins.All(origin => (originType.IsSealed || origin is IObjectCreationOperation) && PersistenceSymbols.Equal(origin.Type, originType))
             ? originType : null;
@@ -545,8 +550,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
-        QueryEvidence pagination, QueryEvidence basePagination, ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments)
-        : this(module, model, sortModel, repository, pagination, basePagination)
+        QueryEvidence pagination, QueryEvidence basePagination, QueryValue.RepositoryReceiver? repositoryReceiver,
+        ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments)
+        : this(module, model, sortModel, repository, pagination, basePagination, repositoryReceiver)
     {
         _typeArguments = typeArguments;
     }
@@ -565,7 +571,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             Bind(type.OriginalDefinition.TypeParameters, type.TypeArguments);
         }
 
-        return ReferenceEquals(arguments, _typeArguments) ? this : new QueryValue(module, model, sortModel, repository, pagination, basePagination, arguments);
+        return ReferenceEquals(arguments, _typeArguments) ? this
+            : new QueryValue(module, model, sortModel, repository, pagination, basePagination, repositoryReceiver, arguments);
 
         void Bind(ImmutableArray<ITypeParameterSymbol> parameters, ImmutableArray<ITypeSymbol> values)
         {
@@ -751,6 +758,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsQueue(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Queue`1"));
 
     private bool IsStack(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Stack`1"));
+
+    internal bool IsQueueOrStack(ITypeSymbol? type) => IsQueue(type) || IsStack(type);
 
     private bool IsImmutableArray(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Immutable.ImmutableArray`1"));
 
@@ -2266,11 +2275,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
     {
         "Contains" or "IndexOf" or "LastIndexOf" or "Remove" when IsList(method.ContainingType) => method.ContainingType.TypeArguments[0],
+        _ when IsQueueStackSearch(method) => method.ContainingType.TypeArguments[0],
         "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
             => method.TypeArguments[0],
         _ when IsDictionaryValueSearch(method) => method.ContainingType.TypeArguments[1],
         _ => null
     };
+
+    internal bool IsQueueStackSearch(IMethodSymbol method) => method is { Name: "Contains", IsStatic: false, Parameters.Length: 1 }
+        && IsQueueOrStack(method.ContainingType);
 
     internal bool IsDictionaryValueSearch(IMethodSymbol method) => method is { Name: "ContainsValue", IsStatic: false, Parameters.Length: 1 }
         && IsDictionary(method.ContainingType);
@@ -2875,6 +2888,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private readonly struct ReversedInput(IOperation operation)
     {
         internal IOperation Operation { get; } = operation;
+    }
+
+    internal readonly struct RepositoryReceiver(IOperation origin, INamedTypeSymbol type)
+    {
+        internal IOperation Origin { get; } = origin;
+        internal INamedTypeSymbol Type { get; } = type;
     }
 
     internal readonly struct DefaultComparerCallback(IMethodSymbol method, ImmutableArray<(int Index, ISymbol? Member)> components, bool isBaseCall = false)

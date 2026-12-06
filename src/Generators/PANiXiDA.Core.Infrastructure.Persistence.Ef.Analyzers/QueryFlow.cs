@@ -681,7 +681,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 }
 
                 var collectionSource = evaluator.CollectionConstructorSource(creation);
-                RecordCollectionComparers(creation, collectionSource, state);
+                RecordCollectionState(creation, collectionSource, state);
                 if (collectionSource is not null)
                 {
                     if (creation.Constructor is { } materializer && evaluator.UsesCollectionConstructorFastPath(creation))
@@ -2903,6 +2903,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         }
 
         ApplyStoredComparers(call, state, exceptional);
+        UpdateQueueStackState(call, state);
 
         if (evaluator.ChunkRetrievalSource(call, state) is { } chunkSource)
         {
@@ -3279,6 +3280,17 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
                 var key = new QueryValue.CallbackArgument(state.Get(orderingKey), selectedKeys);
                 arguments = [key, key];
             }
+            else if (evaluator.IsQueueStackSearch(call.Method) && call.Argument(0) is { } searchedItem)
+            {
+                var populated = evaluator.InputOrigins(source, state).DefaultIfEmpty(source)
+                    .Where(origin => state.Get(new EmptyCollection(origin)) != QueryEvidence.Both).ToImmutableHashSet();
+                if (populated.IsEmpty || HasNullValue(searchedItem, state))
+                {
+                    return false;
+                }
+
+                arguments = [new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, populated), Value(searchedItem)];
+            }
             else if (evaluator.IsDictionaryValueSearch(call.Method) && call.Argument(0) is { } searchedValue)
             {
                 var values = StoredDictionaryValues(evaluator.InputOrigins(source, state).DefaultIfEmpty(source), state)
@@ -3519,9 +3531,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         return result;
     }
 
-    private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
+    private void RecordCollectionState(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
-        if (!evaluator.IsComparerCollection(creation.Type))
+        if (!evaluator.IsComparerCollection(creation.Type) && !evaluator.IsQueueOrStack(creation.Type))
         {
             return;
         }
@@ -3531,6 +3543,29 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         foreach (var argument in evaluator.CollectionComparerArguments(creation))
         {
             Assign(state, new CollectionComparer(creation, evaluator.IsEqualityComparer(argument.Parameter)), argument);
+        }
+    }
+
+    private void UpdateQueueStackState(QueryValue.InvocationTarget call, QueryState state)
+    {
+        if (call.Receiver is not { } receiver || !evaluator.IsQueueOrStack(call.Method.ContainingType))
+        {
+            return;
+        }
+
+        var owners = evaluator.InputOrigins(receiver, state);
+        if (call.Method.Name == "Clear" && owners.Count == 1)
+        {
+            var owner = owners.Single();
+            state.Assign(new EmptyCollection(owner), QueryEvidence.Both, []);
+            state.RecordCopiedElements(owner, []);
+        }
+        else if (evaluator.IsQueueStackInsertion(call.Method))
+        {
+            foreach (var owner in owners)
+            {
+                state.Forget(new EmptyCollection(owner));
+            }
         }
     }
 

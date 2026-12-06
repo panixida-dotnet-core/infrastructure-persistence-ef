@@ -3850,6 +3850,36 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Queue and stack searches use default equality on stored and searched elements")]
+    [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
+    [InlineData("var collection = new Queue<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(new()); _ = collection.Contains(item: items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(new()); _ = collection.Contains(items[0]);", "SortKey++;", "")]
+    [InlineData("var collection = new Queue<HeroReadModel>(); _ = collection.Contains(items[0]);", "other!.SortKey++;", "")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); collection.Clear(); collection.Push(new()); _ = collection.Contains(items[1]);", "SortKey++;", "")]
+    [InlineData("var collection = new Queue<HeroReadModel?>(); collection.Enqueue(items[0]); _ = collection.Contains(null);", "SortKey++;", "")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); try { _ = collection.Contains(new()); } catch (InvalidOperationException) { }",
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    public async Task QueueStackComparerEffects(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { {{effect}} return ReferenceEquals(this, other); }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
     [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
@@ -4264,6 +4294,80 @@ public sealed class ReadQueriesTests
             }
             """)], ["query"]);
         Assert.Equal(["PANEF143"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory(DisplayName = "Inherited public queries are analyzed in their concrete repository context")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "", "PANEF143")]
+    [InlineData("public HeroReadModel[] Read() => [];", "", "")]
+    [InlineData("protected HeroReadModel[] Read() => [new()];", "", "")]
+    [InlineData("public static HeroReadModel[] Read() => [new()];", "", "")]
+    [InlineData("public virtual HeroReadModel[] Read() => [new()];", "public override HeroReadModel[] Read() => [];", "")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];", "")]
+    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read() => [];", "PANEF143")]
+    [InlineData("public T[] Read() => [new()];", "", "PANEF143")]
+    public async Task InheritedPlainQueries(string baseMethod, string repositoryMethod, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("QueryBase.cs", $$"""
+            using PANiXiDA.Core.Application.Querying;
+            namespace Sample.Game.Infrastructure;
+            internal sealed record HeroReadModel : IReadModel;
+            internal abstract class QueryBase<T> where T : class, new()
+            {
+                {{baseMethod}}
+            }
+            """), ("Repository.cs", $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Application.Persistence;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Repository : QueryBase<HeroReadModel>, IReadRepository<int>
+            {
+                public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                {{repositoryMethod}}
+            }
+            """)], ["query"]);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Inherited generic EF queries use the constructed model and repository receiver")]
+    [InlineData(Sorted, "")]
+    [InlineData(Project, "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    public async Task InheritedEfQueries(string source, string expected)
+    {
+        await AnalyzeAsync("", expected, $$"""
+            internal abstract class QueryBase<T>(GameReadDbContext context)
+                : EfReadRepository<GameReadDbContext, int, HeroReadDbModel>(context) where T : class
+            {
+                protected abstract IQueryable<T> Source();
+                public T[] Read() => Source().ToArray();
+            }
+            internal sealed class Repository(GameReadDbContext context) : QueryBase<HeroReadModel>(context)
+            {
+                protected override IQueryable<HeroReadModel> Source() => {{source}};
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "An interface can expose an inherited query")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];")]
+    [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "public HeroReadModel[] Read() => [];")]
+    public async Task InheritedInterfaceQueries(string baseMethod, string repositoryMethod)
+    {
+        await AnalyzeAsync("", "PANEF143", $$"""
+            internal interface IQueries { HeroReadModel[] Read(); }
+            internal class QueryBase : IQueries
+            {
+                {{baseMethod}}
+            }
+            internal sealed class Repository : QueryBase, IReadRepository<int>
+            {
+                {{repositoryMethod}}
+                public Task<bool> AnyAsync(System.Threading.CancellationToken token) => Task.FromResult(false);
+                public Task<bool> ExistsByIdAsync(int id, System.Threading.CancellationToken token) => Task.FromResult(false);
+            }
+            """);
     }
 
     [Theory(DisplayName = "Empty iterators and paths that always throw do not return unverified models")]
