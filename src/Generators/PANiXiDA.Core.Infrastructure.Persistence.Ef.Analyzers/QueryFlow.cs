@@ -456,6 +456,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
                 break;
             case IAwaitOperation awaited:
+                ApplyAwaiterAcquisition(awaited, state);
                 CompleteTasks(awaited.Operation, state);
                 break;
             case IPropertyReferenceOperation { Instance: { } task } property when evaluator.IsTaskResult(property.Property):
@@ -784,6 +785,27 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private void CompleteTasks(IOperation operation, QueryState state) =>
         CompleteTasks([.. evaluator.AwaitableOrigins(operation, state)], state, evaluator.MaySuppressTaskExceptions(operation, state));
+
+    private void ApplyAwaiterAcquisition(IAwaitOperation awaited, QueryState state)
+    {
+        if (evaluator.CustomAwaiterAcquisition(awaited) is not { } acquisition)
+        {
+            return;
+        }
+
+        var implementation = acquisition.GetConstructedReducedFrom() ?? acquisition;
+        if (evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
+            && AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation,
+                receiver: implementation.IsStatic ? null : awaited.Operation,
+                valueArguments: implementation.IsStatic ? [awaited.Operation] : []) is { } result)
+        {
+            state.ReplaceWith(result);
+        }
+        else
+        {
+            InvalidateExposedValue(awaited.Operation, state);
+        }
+    }
 
     private void CompleteTasks(ImmutableArray<IOperation> tasks, QueryState state, bool suppressThrowing)
     {

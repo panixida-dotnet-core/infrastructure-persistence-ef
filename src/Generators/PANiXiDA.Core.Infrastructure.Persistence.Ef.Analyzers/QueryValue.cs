@@ -1155,6 +1155,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         (method.Name == "GetAwaiter" && (IsAwaitable(method.ContainingType) || IsConfiguredAwaitable(method.ContainingType)))
         || (method.Name == "GetResult" && IsTaskAwaiter(method.ContainingType));
 
+    internal IMethodSymbol? CustomAwaiterAcquisition(IAwaitOperation operation)
+    {
+        if (operation.Syntax is not AwaitExpressionSyntax syntax)
+        {
+            return null;
+        }
+
+        var method = module.Compilation.GetSemanticModel(syntax.SyntaxTree).GetAwaitExpressionInfo(syntax).GetAwaiterMethod;
+        return method is not null && !IsAwaiterAccess(method) ? method : null;
+    }
+
     private bool IsTaskAwaiter(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter`1"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.ValueTaskAwaiter"))
@@ -1359,6 +1370,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 when owner.SpecialType == SpecialType.System_Array
                     || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
             IInvocationOperation repeat when IsRepeat(repeat.TargetMethod) => RepeatCount(new InvocationTarget(repeat)),
+            IInvocationOperation wrapper when IsLinq(wrapper.TargetMethod.ContainingType)
+                && wrapper.TargetMethod.Name is "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable"
+                => KnownElementCount(new InvocationTarget(wrapper).Source),
             IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
                 when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
                 => list.Initializer?.Expressions.Count ?? 0,
@@ -1504,7 +1518,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var linq = IsLinq(call.Method.ContainingType);
         if (IsOrderingComparer(parameter))
         {
-            return ((linq && IsLinqOrdering(call.Method.Name)) || (call.Method.Name == "Sort" && IsCollectionCallbackApi(call.Method)))
+            var name = call.Method.Name;
+            var extremum = name is "Min" or "Max" or "MinBy" or "MaxBy" or "MinAsync" or "MaxAsync" or "MinByAsync" or "MaxByAsync";
+            return ((linq && (IsLinqOrdering(name) || extremum)) || (name == "Sort" && IsCollectionCallbackApi(call.Method)))
                 && KnownElementCount(call.Source) is not < 2;
         }
 

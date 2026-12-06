@@ -727,6 +727,101 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "LINQ extrema invoke the bound comparer when comparing multiple elements")]
+    [InlineData("_ = new[] { 1, 2 }.Min(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.MinBy(value => value, comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.MaxBy(value => value, comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.AsQueryable().Max(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.AsQueryable().Max(comparer);", "")]
+    [InlineData("_ = new[] { 1 }.Min(comparer);", "")]
+    [InlineData("_ = Array.Empty<int>().MaxBy(value => value, comparer);", "")]
+    [InlineData("_ = new[] { 1, 2 }.Max(Comparer<int>.Create((left, right) => left.CompareTo(right)));", "")]
+    [InlineData("_ = items.Max(Comparer<HeroReadModel>.Create((left, right) => ++left.SortKey));", "PANEF143")]
+    public async Task ExtremumComparerCallbacks(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = Comparer<int>.Create((left, right) =>
+                {
+                    items[0].SortKey = int.MaxValue;
+                    return left.CompareTo(right);
+                });
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Async LINQ extrema invoke the bound comparer")]
+    [InlineData("1, 2", "MinAsync(comparer)", "PANEF143")]
+    [InlineData("1, 2", "MaxByAsync(value => value, comparer)", "PANEF143")]
+    [InlineData("1", "MinAsync(comparer)", "")]
+    public async Task AsyncExtremumComparerCallbacks(string values, string extremum, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = Comparer<int>.Create((left, _) => left + ++items[0].SortKey);
+                _ = await new[] { {{values}} }.ToAsyncEnumerable().{{extremum}};
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Await observes effects of the bound source GetAwaiter method")]
+    [InlineData("await items[0];", "SortKey++;", "PANEF143")]
+    [InlineData("var alias = items[0]; await alias;", "SortKey++;", "PANEF143")]
+    [InlineData("await items[0];", "_ = SortKey;", "")]
+    [InlineData("await new HeroReadModel();", "SortKey++;", "")]
+    public async Task SourceAwaiterAcquisition(string statements, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statements}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public System.Runtime.CompilerServices.TaskAwaiter GetAwaiter()
+                {
+                    {{effect}}
+                    return Task.CompletedTask.GetAwaiter();
+                }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Await follows extension GetAwaiter on the actual operand")]
+    public async Task ExtensionAwaiterAcquisition()
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                await items[0];
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal static class HeroAwaiterExtensions
+            {
+                public static System.Runtime.CompilerServices.TaskAwaiter GetAwaiter(this HeroReadModel model)
+                {
+                    model.SortKey++;
+                    return Task.CompletedTask.GetAwaiter();
+                }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Value-type fields and properties preserve the references of nested members")]
     [InlineData("var box = new Box { Value = holder }; box.Value.Model.SortKey++;", "PANEF143")]
     [InlineData("var box = new Box { Value = new Holder { Model = items[0] } }; box.Value.Model.SortKey++;", "PANEF143")]
