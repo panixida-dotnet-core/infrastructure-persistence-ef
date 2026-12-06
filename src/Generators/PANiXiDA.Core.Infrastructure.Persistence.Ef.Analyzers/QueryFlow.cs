@@ -450,6 +450,9 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             case IInvocationOperation { TargetMethod: { Name: "Format", IsStatic: true, ContainingType.SpecialType: SpecialType.System_String } } format:
                 ApplyCompositeFormatting(format, state, exceptional);
                 break;
+            case IInvocationOperation { TargetMethod: { Name: "Join" or "Concat", IsStatic: true, ContainingType.SpecialType: SpecialType.System_String } } join:
+                ApplyStringJoining(join, state, exceptional);
+                break;
             case IInvocationOperation invocation:
                 if (invocation is { IsVirtual: true, Instance: { } modelReceiver } && evaluator.CanRepresentElement(modelReceiver.Type)
                     && ApplyVirtualModelCall(invocation, modelReceiver, state, exceptional))
@@ -1489,29 +1492,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             return;
         }
 
-        var origins = evaluator.InputOrigins(packed, state);
-        var paths = origins.Select(origin =>
-        {
-            var path = state.Copy();
-            switch (origin)
-            {
-                case IArrayCreationOperation { Initializer: { } initializer }:
-                    Apply(initializer.ElementValues, path);
-                    break;
-                case ICollectionExpressionOperation collection when collection.Elements.All(element => element is not ISpreadOperation):
-                    Apply(collection.Elements, path);
-                    break;
-                default:
-                    path.InvalidateElementOrdering(evaluator.ElementCollectionOrigins([origin], path));
-                    break;
-            }
-
-            return path;
-        });
-        if (Merge(paths) is { } merged)
-        {
-            state.ReplaceWith(merged);
-        }
+        ApplyPackedStringValues(packed, state, Apply);
 
         void Apply(ImmutableArray<IOperation> arguments, QueryState path)
         {
@@ -1547,6 +1528,93 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
             {
                 ApplyStringConversion(invocation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan);
             }
+        }
+    }
+
+    private void ApplyStringJoining(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
+    {
+        var call = new QueryValue.InvocationTarget(invocation);
+        if ((call.Argument("values") ?? call.Argument("args")) is not { } values)
+        {
+            foreach (var argument in invocation.Arguments.Where(argument => argument.Parameter?.Name is "arg0" or "arg1" or "arg2")
+                .OrderBy(argument => argument.Parameter!.Ordinal))
+            {
+                ApplyStringConversion(invocation, argument, state, exceptional);
+            }
+
+            return;
+        }
+
+        if (evaluator.StringSequenceElement(values) is { } element)
+        {
+            ApplyDeferredEffects(values, state);
+            if (element.SpecialType == SpecialType.System_String || evaluator.KnownElementCount(values) == 0)
+            {
+                return;
+            }
+
+            if (element is INamedTypeSymbol { IsSealed: true } type && evaluator.ObjectToString(type) is { } implementation)
+            {
+                if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not null)
+                {
+                    var receiver = new QueryValue.CallbackArgument(evaluator.InputEvidence(values, state) & QueryEvidence.Mapped,
+                        ImmutableHashSet.Create<IOperation>(values));
+                    var callback = new Callback([], enumeratesResult: false, returnsResult: false, sourceMethod: implementation, boundReceiver: receiver);
+                    ApplyCallbackTargets(invocation, state, [(values, callback)], evaluator.KnownElementCount(values));
+                }
+                else if (!implementation.IsImplicitlyDeclared && implementation.ContainingType.SpecialType != SpecialType.System_Object
+                    && evaluator.CanRepresentElement(type))
+                {
+                    state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(values, state));
+                }
+            }
+            else if (evaluator.CanRepresentElement(element))
+            {
+                state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(values, state));
+            }
+
+            return;
+        }
+
+        var packedType = values.Parameter?.Type;
+        if (packedType is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String }
+            || (packedType is INamedTypeSymbol { TypeArguments.Length: 1 } span && span.TypeArguments[0].SpecialType == SpecialType.System_String))
+        {
+            return;
+        }
+
+        ApplyPackedStringValues(values, state, (arguments, path) =>
+        {
+            foreach (var argument in arguments)
+            {
+                ApplyStringConversion(invocation, argument, path, exceptional);
+            }
+        });
+    }
+
+    private void ApplyPackedStringValues(IOperation packed, QueryState state, Action<ImmutableArray<IOperation>, QueryState> apply)
+    {
+        var paths = evaluator.InputOrigins(packed, state).Select(origin =>
+        {
+            var path = state.Copy();
+            switch (origin)
+            {
+                case IArrayCreationOperation { Initializer: { } initializer }:
+                    apply(initializer.ElementValues, path);
+                    break;
+                case ICollectionExpressionOperation collection when collection.Elements.All(element => element is not ISpreadOperation):
+                    apply(collection.Elements, path);
+                    break;
+                default:
+                    path.InvalidateElementOrdering(evaluator.ElementCollectionOrigins([origin], path));
+                    break;
+            }
+
+            return path;
+        });
+        if (Merge(paths) is { } merged)
+        {
+            state.ReplaceWith(merged);
         }
     }
 
@@ -2303,7 +2371,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
     private static IEnumerable<(IOperation? Target, Callback Callback)> DefaultComparerTargets(IOperation source, IEnumerable<IMethodSymbol> methods,
         QueryValue.CallbackArgument receiver, QueryValue.CallbackArgument argument) =>
         methods.Select(method => (Target: (IOperation?)source, Callback: new Callback(method.Parameters.IsEmpty ? [] : [argument],
-            enumeratesResult: false, returnsResult: false, comparerMethod: method, boundReceiver: receiver)));
+            enumeratesResult: false, returnsResult: false, sourceMethod: method, boundReceiver: receiver)));
 
     private void RecordCollectionComparers(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
@@ -2403,7 +2471,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private QueryState? AnalyzeCallbackTarget(IOperation operation, IOperation call, QueryState state, Callback callback)
     {
-        if (callback.ComparerMethod is not { } implementation)
+        if (callback.SourceMethod is not { } implementation)
         {
             return AnalyzeDelegateTarget(operation, call, state, bindArguments: false, callback: callback);
         }
@@ -2811,7 +2879,7 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
 
     private readonly struct Callback(ImmutableArray<QueryValue.CallbackArgument> arguments, bool enumeratesResult, bool returnsResult,
         bool isInitialInvocation = false, bool aggregates = false, bool returnsKey = false, bool preservesTaskResult = false,
-        IMethodSymbol? comparerMethod = null, QueryValue.CallbackArgument? boundReceiver = null)
+        IMethodSymbol? sourceMethod = null, QueryValue.CallbackArgument? boundReceiver = null)
     {
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal bool EnumeratesResult { get; } = enumeratesResult;
@@ -2820,11 +2888,11 @@ internal sealed class QueryFlow(ControlFlowGraph graph, QueryValue evaluator, Ca
         internal bool Aggregates { get; } = aggregates;
         internal bool ReturnsKey { get; } = returnsKey;
         internal bool PreservesTaskResult { get; } = preservesTaskResult;
-        internal IMethodSymbol? ComparerMethod { get; } = comparerMethod;
+        internal IMethodSymbol? SourceMethod { get; } = sourceMethod;
         internal QueryValue.CallbackArgument? BoundReceiver { get; } = boundReceiver;
 
         internal Callback ForInvocation(bool initial) =>
-            new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey, PreservesTaskResult, ComparerMethod, BoundReceiver);
+            new(Arguments, EnumeratesResult, ReturnsResult, initial, Aggregates, ReturnsKey, PreservesTaskResult, SourceMethod, BoundReceiver);
 
         internal Callback ForComparer(IMethodSymbol? method) =>
             new(Arguments, EnumeratesResult, ReturnsResult, IsInitialInvocation, Aggregates, ReturnsKey, PreservesTaskResult, method, BoundReceiver);

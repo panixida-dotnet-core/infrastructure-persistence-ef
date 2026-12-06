@@ -274,6 +274,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return target is null ? null : VirtualImplementation(type, target);
     }
 
+    internal ITypeSymbol? StringSequenceElement(IArgumentOperation values) =>
+        values.Parameter?.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence
+            ? ResolveTypeParameter(sequence.TypeArguments[0]) : null;
+
     internal bool FormatsInterpolation(IInterpolationOperation operation) =>
         operation.Parent is IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } text
         && (text.Parent is not IConversionOperation conversion

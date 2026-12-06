@@ -1239,6 +1239,37 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "String joining and concatenation observe source conversions of their actual values")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(',', items);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", new[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", Array.Empty<HeroReadModel>());""", "SortKey++;", "")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", new[] { new HeroReadModel() });""", "SortKey++;", "")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "_ = SortKey;", "")]
+    [InlineData("""_ = string.Join(",", new object?[] { items[0], new HeroReadModel() });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join(",", new object?[] { new HeroReadModel() });""", "SortKey++;", "")]
+    [InlineData("""_ = string.Concat<HeroReadModel>(items);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Concat(new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join(",", items.Select(model => { model.SortKey++; return "hero"; }));""", "_ = SortKey;", "PANEF143")]
+    public async Task StringSequenceConversions(string operation, string effect, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { {{effect}} return "hero"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
     [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
     [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
