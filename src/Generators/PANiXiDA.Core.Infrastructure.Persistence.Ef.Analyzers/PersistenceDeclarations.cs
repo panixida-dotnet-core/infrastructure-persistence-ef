@@ -37,7 +37,8 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
         {
             var mappers = module.Contracts(_type, PersistenceSymbols.Mapper).ToArray();
             var sorters = module.Contracts(_type, PersistenceSymbols.Sorting).ToArray();
-            foreach (var declaration in authorDeclarations.Where(UsesLayout))
+            var layoutDeclarations = authorDeclarations.Where(UsesLayout).ToArray();
+            foreach (var declaration in layoutDeclarations)
             {
                 CheckComponents(declaration, mappers, sorters, concrete);
                 if (concrete)
@@ -64,6 +65,11 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
                     }
                 }
             }
+
+            if (concrete && layoutDeclarations.FirstOrDefault() is { } firstDeclaration)
+            {
+                CheckSortingLocations(firstDeclaration, sorters);
+            }
         }
 
         if (!concrete)
@@ -85,8 +91,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
     private void CheckMigrationLocation()
     {
         foreach (var declaration in Declarations().Where(UsesLayout).Where(declaration =>
-            !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(segment =>
-                segment.Equals("obj", StringComparison.OrdinalIgnoreCase) || segment.Equals("bin", StringComparison.OrdinalIgnoreCase))))
+            !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(PersistenceOptions.IsBuildOutputSegment)))
         {
             CheckLocation(declaration, PersistenceRules.MigrationLocation, [["Persistence", "Core", "Migrations"]]);
         }

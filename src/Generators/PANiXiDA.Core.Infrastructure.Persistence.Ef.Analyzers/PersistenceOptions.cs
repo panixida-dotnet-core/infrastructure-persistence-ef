@@ -31,10 +31,12 @@ internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
         var parts = SplitPath(tree.FilePath);
         return !parts.Any(part => part.Equals("Generated", StringComparison.OrdinalIgnoreCase)
                 || part.Equals("Migrations", StringComparison.OrdinalIgnoreCase)
-                || part.Equals("obj", StringComparison.OrdinalIgnoreCase)
-                || part.Equals("bin", StringComparison.OrdinalIgnoreCase))
+                || IsBuildOutputSegment(part))
             && parts.LastOrDefault()?.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) != true;
     }
+
+    internal static bool IsBuildOutputSegment(string segment) => segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("bin", StringComparison.OrdinalIgnoreCase);
 
     internal static string[] SplitPath(string path)
     {

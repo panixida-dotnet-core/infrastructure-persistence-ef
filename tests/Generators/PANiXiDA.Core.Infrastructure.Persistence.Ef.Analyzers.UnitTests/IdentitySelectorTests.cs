@@ -17,6 +17,8 @@ public sealed class IdentitySelectorTests
     [InlineData("int Select((int First, int Second) item) => item.First;", 1, false)]
     [InlineData("int Select((int First, int Second) item) => item.Second;", 1, true)]
     [InlineData("int Select((int First, int Second) item) => item.Second;", null, false)]
+    [InlineData("int Select(int item, (int First, int Second) other) => other.First;", null, false)]
+    [InlineData("int Select((int First, int Second) item, int other) => other;", 1, false)]
     [InlineData("object Select(string item) => item;", null, false)]
     [InlineData("int Select(int item) => throw new System.Exception();", null, false)]
     [InlineData("int Select(int item, bool choice) => choice ? item : 0;", null, false)]

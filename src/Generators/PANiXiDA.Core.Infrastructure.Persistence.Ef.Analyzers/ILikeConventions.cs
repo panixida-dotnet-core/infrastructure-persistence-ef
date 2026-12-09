@@ -22,11 +22,11 @@ internal static class ILikeConventions
             return;
         }
 
-        var match = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "matchExpression");
-        var pattern = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "pattern");
+        var match = call.Arguments.First(argument => argument.Parameter!.Name == "matchExpression");
+        var pattern = call.Arguments.First(argument => argument.Parameter!.Name == "pattern");
         var isSubstringOverload = method.Parameters.Length == 3;
         var named = IsNamed(match) && IsNamed(pattern);
-        if (!isSubstringOverload || !named || !IsSubstring(pattern!.Value))
+        if (!isSubstringOverload || !named || !IsSubstring(pattern.Value))
         {
             var properties = isSubstringOverload && !named
                 ? ImmutableDictionary<string, string?>.Empty.Add(PersistenceDiagnosticIds.NameArguments, "true") : null;
@@ -34,14 +34,14 @@ internal static class ILikeConventions
                 "Use named 'matchExpression' and 'pattern' arguments and a $\"%{value.Trim()}%\" pattern for PostgreSQL 'ILike'."));
         }
 
-        if (match is not null && HasNullGuard(call.Syntax, match.Value, call.SemanticModel!, context.CancellationToken))
+        if (HasNullGuard(call.Syntax, match.Value, call.SemanticModel!, context.CancellationToken))
         {
             context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.ILikeGuard, call.Syntax.GetLocation(),
                 "Remove the explicit null guard for 'matchExpression' after checking SQL null semantics."));
         }
     }
 
-    private static bool IsNamed(IArgumentOperation? argument) => argument?.Syntax is ArgumentSyntax { NameColon: not null };
+    private static bool IsNamed(IArgumentOperation argument) => argument.Syntax is ArgumentSyntax { NameColon: not null };
 
     private static bool IsSubstring(IOperation? value)
     {
@@ -95,37 +95,31 @@ internal static class ILikeConventions
         return model.GetOperation(expression, cancellationToken) switch
         {
             IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } comparison =>
-                IsNull(comparison.LeftOperand) && SameReference(match, comparison.RightOperand)
-                || IsNull(comparison.RightOperand) && SameReference(match, comparison.LeftOperand),
+                PersistenceOperations.IsNullConstant(comparison.LeftOperand) && SameReference(match, comparison.RightOperand)
+                || PersistenceOperations.IsNullConstant(comparison.RightOperand) && SameReference(match, comparison.LeftOperand),
             IIsPatternOperation { Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation constant } } pattern =>
-                IsNull(constant.Value) && SameReference(match, pattern.Value),
+                PersistenceOperations.IsNullConstant(constant.Value) && SameReference(match, pattern.Value),
             _ => false
         };
     }
-
-    private static bool IsNull(IOperation operation) => operation.ConstantValue is { HasValue: true, Value: null };
 
     private static bool SameReference(IOperation? left, IOperation? right)
     {
         left = PersistenceOperations.UnwrapBuiltInConversions(left);
         right = PersistenceOperations.UnwrapBuiltInConversions(right);
-        if (left is null)
-        {
-            return right is null;
-        }
-
-        if (right is null || left.Kind != right.Kind)
+        if (left?.Kind != right?.Kind)
         {
             return false;
         }
 
         return left switch
         {
-            ILocalReferenceOperation local => PersistenceSymbols.Equal(local.Local, ((ILocalReferenceOperation)right).Local),
-            IParameterReferenceOperation parameter => PersistenceSymbols.Equal(parameter.Parameter, ((IParameterReferenceOperation)right).Parameter),
-            IPropertyReferenceOperation property => SameProperty(property, (IPropertyReferenceOperation)right),
-            IFieldReferenceOperation field => SameField(field, (IFieldReferenceOperation)right),
-            IInstanceReferenceOperation instance => instance.ReferenceKind == ((IInstanceReferenceOperation)right).ReferenceKind,
+            null => true,
+            ILocalReferenceOperation local => PersistenceSymbols.Equal(local.Local, ((ILocalReferenceOperation)right!).Local),
+            IParameterReferenceOperation parameter => PersistenceSymbols.Equal(parameter.Parameter, ((IParameterReferenceOperation)right!).Parameter),
+            IPropertyReferenceOperation property => SameProperty(property, (IPropertyReferenceOperation)right!),
+            IFieldReferenceOperation field => SameField(field, (IFieldReferenceOperation)right!),
+            IInstanceReferenceOperation instance => instance.ReferenceKind == ((IInstanceReferenceOperation)right!).ReferenceKind,
             _ => false
         };
     }

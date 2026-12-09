@@ -33,7 +33,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
             {
                 TypeKind: TypeKind.Class, IsAbstract: false, DeclaredAccessibility: Accessibility.Internal, ContainingType: null, IsFileLocal: false
             } type
-            || HasExternalFriends(document.Project, type)
+            || await HasExternalFriendsAsync(document.Project, type.ContainingAssembly, cancellation).ConfigureAwait(false)
             || type.DeclaringSyntaxReferences.Any(reference =>
                 document.Project.Solution.GetDocument(reference.SyntaxTree) is { } part && IsLinked(part)))
         {
@@ -48,13 +48,46 @@ public sealed partial class PersistenceConventionCodeFixProvider
     private static bool IsLinked(Document document) =>
         document.FilePath is { } path && document.Project.Solution.GetDocumentIdsWithFilePath(path).Length > 1;
 
-    private static bool HasExternalFriends(Project project, INamedTypeSymbol type)
+    private static async Task<bool> HasExternalFriendsAsync(Project project, IAssemblySymbol assembly, CancellationToken cancellation)
     {
-        var friends = type.ContainingAssembly.GetAttributes()
+        var friends = assembly.GetAttributes()
             .Where(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute")
-            .Select(attribute => (attribute.ConstructorArguments.FirstOrDefault().Value as string)?.Split(',')[0].Trim());
-        return friends.Any(friend => !project.Solution.Projects.Any(candidate =>
-            string.Equals(candidate.AssemblyName, friend, StringComparison.OrdinalIgnoreCase)));
+            .ToArray();
+        if (friends.Length == 0)
+        {
+            return false;
+        }
+
+        var solution = project.Solution;
+        var dependents = solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(project.Id)
+            .Select(id => solution.GetProject(id)!).ToLookup(candidate => candidate.AssemblyName, StringComparer.OrdinalIgnoreCase);
+        foreach (var attribute in friends)
+        {
+            if (attribute.ConstructorArguments.FirstOrDefault().Value is not string name
+                || !AssemblyIdentity.TryParseDisplayName(name, out var friend, out var parts)
+                || (parts & ~(AssemblyIdentityParts.Name | AssemblyIdentityParts.PublicKey)) != 0
+                || !await ContainsFriendAsync(friend).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        async Task<bool> ContainsFriendAsync(AssemblyIdentity friend)
+        {
+            foreach (var candidate in dependents[friend.Name])
+            {
+                var compilation = await candidate.GetCompilationAsync(cancellation).ConfigureAwait(false);
+                if (compilation?.Assembly is { } consumer && assembly.GivesAccessTo(consumer)
+                    && (!friend.HasPublicKey || friend.PublicKey.SequenceEqual(consumer.Identity.PublicKey)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     private static async Task<Solution?> SealAsync(Document document, TypeDeclarationSyntax declaration, INamedTypeSymbol type,
@@ -133,15 +166,9 @@ public sealed partial class PersistenceConventionCodeFixProvider
             return false;
         }
 
-        var name = expression.ArgumentList.Arguments[0].Expression switch
-        {
-            MemberAccessExpressionSyntax member => member.Name,
-            QualifiedNameSyntax qualified => qualified.Right,
-            AliasQualifiedNameSyntax alias => alias.Name,
-            SimpleNameSyntax simple => simple,
-            _ => null
-        };
-        if (name is null || !span.Contains(name.Identifier.Span))
+        var argument = expression.ArgumentList.Arguments[0].Expression;
+        if (!argument.DescendantNodesAndSelf().OfType<SimpleNameSyntax>()
+            .Any(name => name.Span.End == argument.Span.End && span.Contains(name.Identifier.Span)))
         {
             return false;
         }
@@ -223,8 +250,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
     private static bool IsILike(IInvocationOperation call)
     {
         var method = TargetMethod(call);
-        return method is { Name: "ILike", ContainingAssembly.Name: PersistenceSymbols.NpgsqlAssembly }
-            && method.ContainingType.ToDisplayString() == PersistenceSymbols.NpgsqlFunctions;
+        return method.Name == "ILike" && PersistenceSymbols.IsNpgsqlFunctions(method.ContainingType);
     }
 
     private static IMethodSymbol TargetMethod(IInvocationOperation call) => call.TargetMethod.ReducedFrom ?? call.TargetMethod;

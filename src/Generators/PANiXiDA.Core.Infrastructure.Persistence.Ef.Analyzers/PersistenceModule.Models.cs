@@ -15,15 +15,19 @@ internal sealed partial class PersistenceModule
     internal IEnumerable<INamedTypeSymbol> ReadDatabaseModels => _types.Value.Where(type =>
         BaseType(type, PersistenceSymbols.ReadDbModel) is not null);
 
-    internal bool HasMapperAt(INamedTypeSymbol sorter, ITypeSymbol model, string path)
+    internal bool HasColocatedMapper(INamedTypeSymbol sorter, ITypeSymbol model)
     {
-        var folder = GetDirectory(path);
+        var folders = new HashSet<string>(SourceDirectories(sorter), StringComparer.OrdinalIgnoreCase);
         return _types.Value.Any(mapper =>
             PersistenceSymbols.Equal(mapper.ContainingNamespace, sorter.ContainingNamespace)
             && Contracts(mapper, PersistenceSymbols.Mapper).Any(contract => PersistenceSymbols.Equal(contract.TypeArguments[2], model))
-            && mapper.DeclaringSyntaxReferences.Any(reference =>
-                folder.Equals(GetDirectory(reference.SyntaxTree.FilePath), StringComparison.OrdinalIgnoreCase)));
+            && SourceDirectories(mapper).Any(folders.Contains));
     }
+
+    private static IEnumerable<string> SourceDirectories(INamedTypeSymbol type) => type.DeclaringSyntaxReferences
+        .Select(reference => reference.SyntaxTree.FilePath)
+        .Where(path => !PersistenceOptions.SplitPath(path).Any(PersistenceOptions.IsBuildOutputSegment))
+        .Select(GetDirectory);
 
     private static string GetDirectory(string path)
     {

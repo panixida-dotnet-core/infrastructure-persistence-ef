@@ -251,7 +251,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool? KnownBoolean(IOperation operation, QueryState state)
     {
-        if (operation.ConstantValue is { HasValue: true, Value: bool value })
+        if (PersistenceOperations.ConstantValue(operation) is bool value)
         {
             return value;
         }
@@ -264,10 +264,24 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         };
     }
 
+    private static bool? KnownBooleanOutcome(ImmutableHashSet<IOperation> origins)
+    {
+        var first = PersistenceOperations.ConstantValue(origins.FirstOrDefault()) as bool?;
+        return first.HasValue && origins.All(origin => Equals(PersistenceOperations.ConstantValue(origin), first.Value)) ? first : null;
+    }
+
     private bool CanThrow(BasicBlock block, Func<IFieldSymbol, bool> mayInitialize) =>
         block.FallThroughSuccessor?.Semantics is ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow
-        || block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(operation => operation.DescendantsAndSelf())
-            .Any(operation => CanThrow(operation, mayInitialize));
+        || block.Operations.Concat(block.BranchValue is { } value ? [value] : [])
+            .Any(operation => CanThrowTree(operation, mayInitialize));
+
+    private bool CanThrowTree(IOperation operation, Func<IFieldSymbol, bool> mayInitialize) => !IsOmittedPartialCall(operation)
+        && (CanThrow(operation, mayInitialize) || operation.ChildOperations.Any(child => CanThrowTree(child, mayInitialize)));
+
+    private static bool IsOmittedPartialCall(IOperation operation) => operation is IInvocationOperation
+    {
+        TargetMethod.OriginalDefinition: { IsPartialDefinition: true, ReturnsVoid: true, PartialImplementationPart: null }
+    };
 
     private bool CanThrow(IOperation operation, Func<IFieldSymbol, bool> mayInitialize) => operation.Kind switch
     {
@@ -295,41 +309,47 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         operation.OperatorMethod is not null || CanOverflowConversion(operation) || CanFailCast(operation);
 
     private static bool CanThrow(IUnaryOperation operation) =>
-        operation.OperatorMethod is not null || IsDynamic(operation.Operand)
-        || (operation.IsChecked && operation.OperatorKind == UnaryOperatorKind.Minus
-            && ArithmeticType(operation.Type) is { SpecialType: not SpecialType.System_Decimal } type && HasThrowingArithmetic(type));
+        !operation.ConstantValue.HasValue && (!operation.IsLifted || !PersistenceOperations.IsNullConstant(operation.Operand))
+        && (operation.OperatorMethod is not null || IsDynamic(operation.Operand)
+            || (operation.IsChecked && operation.OperatorKind == UnaryOperatorKind.Minus
+                && ArithmeticType(operation.Type) is { SpecialType: not SpecialType.System_Decimal } type && HasThrowingArithmetic(type)));
 
     private static bool CanThrow(IBinaryOperation operation) => CanThrowArithmetic(operation.OperatorKind, operation.OperatorMethod,
-        operation.Type, operation.LeftOperand, operation.RightOperand,
+        operation.Type, operation.LeftOperand, operation.RightOperand, operation.IsLifted,
         operation.IsChecked && operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply,
         operation.ConstantValue.HasValue);
 
     private static bool CanThrow(ICompoundAssignmentOperation operation) => CanThrowArithmetic(operation.OperatorKind, operation.OperatorMethod,
-        operation.Type, operation.Target, operation.Value, operation.IsChecked, folded: false);
+        operation.Type, operation.Target, operation.Value, operation.IsLifted, operation.IsChecked, folded: false);
 
     private static bool CanThrowArithmetic(BinaryOperatorKind kind, IMethodSymbol? method, ITypeSymbol? result, IOperation left,
-        IOperation right, bool checkedRange, bool folded)
+        IOperation right, bool lifted, bool checkedRange, bool folded)
     {
+        if (folded || (lifted && (PersistenceOperations.IsNullConstant(left) || PersistenceOperations.IsNullConstant(right))))
+        {
+            return false;
+        }
+
         if (method is not null || IsConcatenation(kind, result) || CanFailDivision(kind, left, right) || HasDynamicOperand(left, right))
         {
             return true;
         }
 
         var type = ArithmeticType(result);
-        return type?.SpecialType == SpecialType.System_Decimal
-            ? !folded && CanOverflowDecimalArithmetic(kind, left, right)
+        return PersistenceSymbols.IsSpecialType(type, SpecialType.System_Decimal)
+            ? CanOverflowDecimalArithmetic(kind, left, right)
             : checkedRange && HasThrowingArithmetic(type);
     }
 
     private static bool CanThrow(IIncrementOrDecrementOperation operation)
     {
         var type = ArithmeticType(operation.Type);
-        return operation.OperatorMethod is not null || IsDynamic(operation.Target) || type?.SpecialType == SpecialType.System_Decimal
+        return operation.OperatorMethod is not null || IsDynamic(operation.Target) || PersistenceSymbols.IsSpecialType(type, SpecialType.System_Decimal)
             || (operation.IsChecked && HasThrowingArithmetic(type));
     }
 
     private static bool IsConcatenation(BinaryOperatorKind kind, ITypeSymbol? type) =>
-        kind == BinaryOperatorKind.Add && type?.SpecialType == SpecialType.System_String;
+        kind == BinaryOperatorKind.Add && PersistenceSymbols.IsSpecialType(type, SpecialType.System_String);
 
     private bool CanFailStaticFieldAccess(IFieldSymbol field, QueryState input)
     {
@@ -356,7 +376,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         if (conversion.Conversion.IsReference)
         {
-            return conversion.Operand.ConstantValue is not { HasValue: true, Value: null };
+            return !PersistenceOperations.IsNullConstant(conversion.Operand);
         }
 
         return (source.IsReferenceType && (target.IsValueType || target.TypeKind == TypeKind.TypeParameter))
@@ -375,7 +395,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private bool CanOverflowConversion(IConversionOperation conversion)
     {
         if (conversion.Conversion.IsImplicit || conversion.ConstantValue.HasValue
-            || conversion.Operand.ConstantValue is { HasValue: true, Value: null })
+            || PersistenceOperations.IsNullConstant(conversion.Operand))
         {
             return false;
         }
@@ -389,11 +409,6 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool CanOverflowDecimalArithmetic(BinaryOperatorKind kind, IOperation left, IOperation right)
     {
-        if (left.ConstantValue is { HasValue: true, Value: null } || right.ConstantValue is { HasValue: true, Value: null })
-        {
-            return false;
-        }
-
         var first = left.ConstantValue.Value as decimal?;
         var second = right.ConstantValue.Value as decimal?;
         return kind switch
@@ -407,9 +422,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     }
 
     private static bool CanOverflowDecimalConversion(ITypeSymbol? source, ITypeSymbol? target) =>
-        target?.SpecialType == SpecialType.System_Decimal
+        PersistenceSymbols.IsSpecialType(target, SpecialType.System_Decimal)
             ? source?.SpecialType is SpecialType.System_Single or SpecialType.System_Double
-            : source?.SpecialType == SpecialType.System_Decimal && HasThrowingArithmetic(target);
+            : PersistenceSymbols.IsSpecialType(source, SpecialType.System_Decimal) && HasThrowingArithmetic(target);
 
     private static ITypeSymbol? ArithmeticType(ITypeSymbol? type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
@@ -507,7 +522,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        if (operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
+        if (operation is IAnonymousFunctionOperation or ILocalFunctionOperation || IsOmittedPartialCall(operation))
         {
             return;
         }
@@ -549,7 +564,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             ApplyEffects(child, state, exceptional, observed);
             if (child == receiver || operation is ITupleOperation
                 || (operation is IArrayInitializerOperation or ICollectionExpressionOperation
-                    && (evaluator.IsTaskExpression(child) || child.Type?.IsReferenceType == true)))
+                    && (evaluator.IsTaskExpression(child) || PersistenceSymbols.IsReferenceType(child.Type))))
             {
                 evaluator.CaptureEvaluation(child, state);
             }
@@ -608,18 +623,21 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static IFieldSymbol TupleMember(IFieldSymbol field) => (field.CorrespondingTupleField ?? field).OriginalDefinition;
 
-    private bool TryTupleElement(IOperation tuple, int index, QueryState state, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
+    private bool TryTupleElement(IOperation? tuple, int index, QueryState state, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
     {
-        var tupleType = tuple is IArgumentOperation argument ? argument.Value.Type : tuple.Type;
+        if (QueryValue.TupleVariable(tuple) is CaptureId capture && state.TryGetTupleElement(capture, index, out evidence, out origins))
+        {
+            return true;
+        }
+
+        var tupleType = tuple is IArgumentOperation argument ? argument.Value.Type : tuple?.Type;
         if (tupleType is INamedTypeSymbol { IsTupleType: true } type && index < type.TupleElements.Length)
         {
             var member = TupleMember(type.TupleElements[index]);
             ObjectMember[] slots = tuple is IArgumentOperation ? [new ObjectMember(tuple, member)]
-                : [.. StorageLocations(tuple, state).Select(location => new ObjectMember(location, member))];
-            if (slots.Any(slot => state.HasValue(slot)))
+                : [.. StorageLocations(tuple!, state).Select(location => new ObjectMember(location, member))];
+            if (TryReadMemberSlots(slots, state, out evidence, out origins))
             {
-                evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
-                origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
                 return true;
             }
         }
@@ -629,17 +647,29 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private void ReadMember(IOperation reference, ISymbol member, IOperation? owner, QueryState state)
     {
-        var slots = MemberSlots(member, owner, state);
-        if (slots.Any(slot => state.HasValue(slot)))
+        if (TryReadMemberSlots(MemberSlots(member, owner, state), state, out var evidence, out var origins))
         {
-            var evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
-            var origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
             state.StoreSourceResult(reference, evidence, origins);
         }
         else
         {
             state.ForgetSourceResult(reference);
         }
+    }
+
+    private static bool TryReadMemberSlots(ObjectMember[] slots, QueryState state, out QueryEvidence evidence,
+        out ImmutableHashSet<IOperation> origins)
+    {
+        if (!slots.Any(slot => state.HasValue(slot)))
+        {
+            evidence = QueryEvidence.None;
+            origins = [];
+            return false;
+        }
+
+        evidence = slots.Aggregate(QueryEvidence.Both, (known, slot) => known & state.Get(slot));
+        origins = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+        return true;
     }
 
     private void AssignMember(IOperation target, IOperation? value, QueryState state, QueryState input)
@@ -752,7 +782,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void BindListPattern(IListPatternOperation list, IOperation value, QueryState state, QueryState? exceptional, QueryState? observed)
     {
         var origins = evaluator.InputOrigins(value, state);
-        if ((!origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null }))
+        if (AllOriginsNull(origins)
             || (list.Patterns.Length == 1 && list.Patterns[0] is ISlicePatternOperation { Pattern: null }))
         {
             return;
@@ -761,7 +791,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var length = ApplyListPatternMember(list.LengthSymbol, value, state, exceptional);
         var required = list.Patterns.Count(item => item is not ISlicePatternOperation);
         var hasSlice = required != list.Patterns.Length;
-        if (length is { Origins.IsEmpty: false } known && known.Origins.All(origin => origin.ConstantValue is { HasValue: true, Value: int count }
+        if (length is { Origins.IsEmpty: false } known && known.Origins.All(origin => PersistenceOperations.ConstantValue(origin) is int count
             && (hasSlice ? count < required : count != required)))
         {
             return;
@@ -819,7 +849,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             implementation = QueryValue.VirtualImplementation(actual, candidate) ?? candidate;
         }
 
-        if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+        if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
         {
             return null;
         }
@@ -949,15 +979,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             state.ReplaceWith(completed);
         }
 
-        var completionValues = completed?.GetOrigins(awaited) ?? [];
-        if (completionValues.IsEmpty || !completionValues.All(origin => origin.ConstantValue is { HasValue: true, Value: true }))
+        var isCompleted = KnownBooleanOutcome(completed?.GetOrigins(awaited) ?? []);
+        if (isCompleted is not true)
         {
             var registered = AnalyzeAwaiterMember(evaluator.AwaitContinuation(awaiterType), awaited, state, awaited, exceptional, [null]);
             if (registered is null)
             {
                 InvalidateExposedValue(awaited, state, awaiterType);
             }
-            else if (completionValues.Count > 0 && completionValues.All(origin => origin.ConstantValue is { HasValue: true, Value: false }))
+            else if (isCompleted is false)
             {
                 state.ReplaceWith(registered);
             }
@@ -981,7 +1011,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private QueryState? AnalyzeAwaiterMember(IMethodSymbol? implementation, IAwaitOperation awaited, QueryState state, IOperation? receiver,
         QueryState? exceptional, ImmutableArray<IOperation?> arguments = default) =>
-        evaluator.SourceHelper(implementation) is { } method && SourceHelperGraph(method) is { } body
+        TryGetSourceBody(implementation, out var method, out var body)
             ? AnalyzeFunction(body, method, awaited, state, constructedMethod: implementation, receiver: receiver, valueArguments: arguments,
                 exceptional: exceptional)
             : null;
@@ -1148,7 +1178,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return operation switch
         {
             IConversionOperation { OperatorMethod: null } conversion => StorageLocations(conversion.Operand, state),
-            IFieldReferenceOperation field when field.Type?.IsReferenceType == true || UsesValueMemberStorage(field.Type) =>
+            IFieldReferenceOperation field when PersistenceSymbols.IsReferenceType(field.Type) || UsesValueMemberStorage(field.Type) =>
                 [.. MemberSlots(field.Field, field.Instance, state)],
             IPropertyReferenceOperation property when UsesValueMemberStorage(property.Type) && evaluator.IsAutoProperty(property.Property) =>
                 [.. MemberSlots(property.Property, property.Instance, state)],
@@ -1263,7 +1293,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private ImmutableArray<(QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)> AnalyzeDeconstruct(
         IMethodSymbol symbol, IOperation call, IOperation source, QueryState state, QueryState? exceptional)
     {
-        if (evaluator.SourceHelper(symbol.ReducedFrom ?? symbol) is { } method && SourceHelperGraph(method) is { } body)
+        if (TryGetSourceBody(symbol.ReducedFrom ?? symbol, out var method, out var body))
         {
             var values = new IOperation?[method.Parameters.Length];
             if (method.IsExtensionMethod)
@@ -1320,14 +1350,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             && QueryValue.TupleVariable(field.Instance) is { } tupleReceiver && QueryValue.TupleElementIndex(field.Field) is var index && index >= 0)
         {
             var component = state.TupleStorage(tupleReceiver, index);
-            if (value is null)
-            {
-                state.Assign(component, QueryEvidence.None, []);
-            }
-            else
-            {
-                state.Assign(component, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
-            }
+            state.Assign(component, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
         }
 
         if (target is IPropertyReferenceOperation indexer)
@@ -1355,10 +1378,6 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             InvalidateUntrackedWrite(target, state);
             AssignMember(target, value, state, input);
         }
-        else if (value is null)
-        {
-            state.ForgetStorage(storage);
-        }
         else
         {
             state.AssignStorage(storage, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
@@ -1375,7 +1394,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         for (var index = 0; index < tuple.TupleElements.Length; index++)
         {
             var target = state.TupleStorage(storage, index);
-            if (value is not null && TryTupleElement(value, index, input, out var evidence, out var origins))
+            if (TryTupleElement(value, index, input, out var evidence, out var origins))
             {
                 state.Assign(target, evidence, origins);
             }
@@ -1412,7 +1431,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             }
 
             var model = evaluator.CanRepresentElement(receiver.Type);
-            var origins = receiver.Type?.IsReferenceType == true
+            var origins = PersistenceSymbols.IsReferenceType(receiver.Type)
                 ? evaluator.ElementCollectionOrigins(receiver, state, requiresMember: !model)
                 : model ? ValueElementOrigins(receiver, state) : [];
             if (!origins.IsEmpty)
@@ -1452,9 +1471,6 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
-    private static IEnumerable<IOperation> ArrayElements(IArrayInitializerOperation initializer) =>
-        initializer.ElementValues.SelectMany(element => element is IArrayInitializerOperation nested ? ArrayElements(nested) : [element]);
-
     private IEnumerable<IOperation> MaterializedOrigins(IEnumerable<IOperation> sources, QueryState state) =>
         evaluator.CollectionElementSources(sources.SelectMany(source => evaluator.InputOrigins(source, state)), state)
             .Where(origin => evaluator.IsMaterializedCollection(origin.Type) || state.HasCopiedElements(origin) || evaluator.ProducesTupleElements(origin, state));
@@ -1462,12 +1478,45 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void AddKey(IOperation dictionary, IOperation key, QueryState state)
     {
         var evidence = evaluator.Evaluate(key, state) & QueryEvidence.Mapped;
-        var keyOrigins = evaluator.HasReferenceElements ? evaluator.ElementCollectionOrigins(key, state) : [];
+        var keyOrigins = CapturedKeyOrigins(key, state);
         foreach (var origin in evaluator.InputOrigins(dictionary, state))
         {
             var storage = new KeyedCollectionKeys(origin);
             state.Assign(storage, state.Get(storage) & evidence, state.GetOrigins(storage).Union(keyOrigins));
         }
+    }
+
+    private ImmutableHashSet<IOperation> CapturedKeyOrigins(IOperation key, QueryState state) => evaluator.HasReferenceElements
+        ? evaluator.ElementCollectionOrigins(key, state).Union(evaluator.InputOrigins(key, state)) : [];
+
+    private ImmutableHashSet<IOperation> DictionaryKeyOrigins(IEnumerable<IOperation> sources, QueryState state)
+    {
+        var pending = new Queue<IOperation>(sources);
+        var visited = new HashSet<IOperation>();
+        var keys = ImmutableHashSet.CreateBuilder<IOperation>();
+        while (pending.Count > 0)
+        {
+            var source = pending.Dequeue();
+            if (!visited.Add(source))
+            {
+                continue;
+            }
+
+            if (evaluator.PairKey(source) is { } key)
+            {
+                keys.UnionWith(CapturedKeyOrigins(key, state));
+                continue;
+            }
+
+            keys.UnionWith(evaluator.KeyOrigins([source], state));
+            var entries = PersistenceOperations.LiteralCollectionElements(source) ?? evaluator.InputOrigins(source, state);
+            foreach (var entry in entries)
+            {
+                pending.Enqueue(entry);
+            }
+        }
+
+        return keys.ToImmutable();
     }
 
     private QueryState? AnalyzeLocalFunction(IMethodSymbol method, IOperation call, QueryState state, bool bindArguments = true,
@@ -1693,10 +1742,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         receiver = PersistenceOperations.UnwrapBuiltInConversions(receiver)!;
         state.Forget(call);
-        if (evaluator.ExactReceiverType(receiver, state) is { } type
-            && QueryValue.VirtualImplementation(type, call.TargetMethod) is { } implementation
-            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation, exceptional: exceptional) is { } result)
+        if (AnalyzeVirtualCall(call, receiver, state, exceptional) is { } result)
         {
             state.ReplaceWith(result);
         }
@@ -1709,10 +1755,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private bool ApplyVirtualCall(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
     {
         state.ForgetSourceResult(call);
-        if (evaluator.ExactReceiverType(receiver, state) is { } type
-            && QueryValue.VirtualImplementation(type, call.TargetMethod) is { } implementation
-            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
-            && AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation, exceptional: exceptional) is { } result)
+        if (AnalyzeVirtualCall(call, receiver, state, exceptional) is { } result)
         {
             state.ReplaceWith(result);
             state.StoreSourceResult(call, state.Get(call), state.GetOrigins(call));
@@ -1727,11 +1770,23 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return false;
     }
 
+    private QueryState? AnalyzeVirtualCall(IInvocationOperation call, IOperation receiver, QueryState state, QueryState? exceptional)
+    {
+        if (evaluator.ExactReceiverType(receiver, state) is not { } type)
+        {
+            return null;
+        }
+
+        var implementation = QueryValue.VirtualImplementation(type, call.TargetMethod);
+        return TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true)
+            ? AnalyzeFunction(body, method, call, state, receiver: receiver, constructedMethod: implementation, exceptional: exceptional) : null;
+    }
+
     private void ApplyStringConversion(IOperation call, IOperation operand, QueryState state, QueryState? exceptional,
         bool formatting = false, bool allowsSpan = true, IOperation? provider = null)
     {
         var value = PersistenceOperations.UnwrapBuiltInConversions(operand)!;
-        if (value.Type?.SpecialType == SpecialType.System_String || value.ConstantValue is { HasValue: true, Value: null })
+        if (PersistenceSymbols.IsSpecialType(value.Type, SpecialType.System_String) || PersistenceOperations.IsNullConstant(value))
         {
             return;
         }
@@ -1765,7 +1820,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 return;
             }
 
-            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+            if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true)
                 && AnalyzeMethodEffects(body, method, call, state, operand, provider is not null && !method.Parameters.IsEmpty ? [provider] : [],
                     implementation, exceptional, bindArguments: false) is { } result)
             {
@@ -1782,8 +1837,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         for (var index = 0; index < type.TupleElements.Length; index++)
         {
-            if (TryTupleElement(tuples, index, state, out _, out var origins)
-                || (operand is not null && TryTupleElement(operand, index, state, out _, out origins)))
+            if (TryTupleElement(tuples, index, state, out _, out var origins) || TryTupleElement(operand, index, state, out _, out origins))
             {
                 ApplyPrintedValues(call, origins, state, exceptional, type.TupleElements[index].Type);
             }
@@ -1851,7 +1905,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         ImmutableHashSet<IOperation> ApplyPrinter(IMethodSymbol implementation, bool captureValue)
         {
-            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+            if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
             {
                 var token = captureValue ? body.OriginalOperation : call;
                 var callback = new Callback([], enumeratesResult: false, returnsResult: captureValue, boundReceiver: element);
@@ -1883,7 +1937,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (Merge(values.Select(value =>
             {
                 var path = state.Copy();
-                var originType = (value as IArgumentOperation)?.Value.Type ?? value.Type;
+                var originType = PersistenceOperations.ArgumentValue(value).Type ?? value.Type;
                 if (printedType is not null && !evaluator.IsCollectionType(printedType) && evaluator.IsCollectionType(originType))
                 {
                     ApplyEnumeratedStringValue(call, value, printedType, path, exceptional);
@@ -1948,7 +2002,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         var provider = call.Argument(1);
-        if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+        if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true)
             && AnalyzeMethodEffects(body, method, call.Operation, state, value, method.Parameters.Length == 1 ? [provider] : [null, provider],
                 implementation, exceptional, bindArguments: false) is { } result)
         {
@@ -2029,11 +2083,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         QueryState FormatWithProvider(IOperation formatter, IOperation argument, QueryState input, bool allowsSpan)
         {
             var path = input.Copy();
-            if (formatter.ConstantValue is not { HasValue: true, Value: null })
+            if (!PersistenceOperations.IsNullConstant(formatter))
             {
                 if (evaluator.ExactReceiverType(formatter, path) is not { } type
                     || evaluator.CustomFormatterMethod(type) is not { } implementation
-                    || evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+                    || !TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
                 {
                     InvalidateDynamicInput(formatter, path);
                     InvalidateDynamicInput(argument, path);
@@ -2049,7 +2103,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                     var outputs = formatted.GetOrigins(call.Operation);
                     formatted.Forget(call.Operation);
                     path = formatted;
-                    if (!outputs.IsEmpty && outputs.All(output => output.ConstantValue is { HasValue: true, Value: string }))
+                    if (!outputs.IsEmpty && outputs.All(output => PersistenceOperations.ConstantValue(output) is string))
                     {
                         return path;
                     }
@@ -2070,7 +2124,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         var callback = new Callback([], enumeratesResult: false, returnsResult: true);
         if (evaluator.ExactReceiverType(provider.Value, state) is { } type && evaluator.FormatProviderMethod(type) is { } implementation
-            && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+            && TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
         {
             QueryState? escaped = null;
             if (AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback, receiver: provider,
@@ -2194,7 +2248,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void ApplyRecordCopy(IInvocationOperation call, IMethodSymbol clone, IOperation source, QueryState state, QueryState? exceptional)
     {
         state.Forget(call);
-        var dispatches = !clone.ContainingType.IsSealed && !clone.IsSealed && (clone.IsVirtual || clone.IsOverride || clone.IsAbstract);
+        var dispatches = !clone.ContainingType.IsSealed && QueryValue.DispatchesVirtually(clone);
         var dispatched = dispatches && evaluator.ExactReceiverType(source, state) is { } receiver
             ? QueryValue.VirtualImplementation(receiver, clone) : null;
         var type = (dispatched ?? clone).ContainingType;
@@ -2209,7 +2263,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         {
             state.ForgetMemberValues(call);
             QueryState? copied = null;
-            if (evaluator.SourceHelper(constructor) is { } method && SourceHelperGraph(method) is { } body)
+            if (TryGetSourceBody(constructor, out var method, out var body))
             {
                 copied = AnalyzeMethodEffects(body, method, call, state, call, [source], constructor, exceptional);
             }
@@ -2230,6 +2284,21 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
+    private bool TryGetSourceBody(IMethodSymbol? implementation, out IMethodSymbol method, out ControlFlowGraph body,
+        bool dispatchResolved = false)
+    {
+        if (evaluator.SourceHelper(implementation, dispatchResolved) is { } declaration && SourceHelperGraph(declaration) is { } graph)
+        {
+            method = declaration;
+            body = graph;
+            return true;
+        }
+
+        method = null!;
+        body = null!;
+        return false;
+    }
+
     private ControlFlowGraph? SourceHelperGraph(IMethodSymbol method)
     {
         if (!functions.SourceHelpers.TryGetValue(method, out var helper))
@@ -2245,8 +2314,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         QueryState? exceptional = null)
     {
         var implementation = accessor;
-        var virtualDispatch = receiver is not null && receiver.Syntax is not BaseExpressionSyntax
-            && accessor is { IsSealed: false } && (accessor.IsVirtual || accessor.IsOverride || accessor.IsAbstract);
+        var virtualDispatch = receiver is not null && receiver.Syntax is not BaseExpressionSyntax && QueryValue.DispatchesVirtually(accessor);
         var resolved = !virtualDispatch;
         if (virtualDispatch && evaluator.ExactReceiverType(receiver!, state) is { } type
             && QueryValue.VirtualImplementation(type, accessor!) is { } target)
@@ -2255,7 +2323,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             resolved = true;
         }
 
-        if (evaluator.SourceHelper(implementation, dispatchResolved: resolved) is not { } method || SourceHelperGraph(method) is not { } body)
+        if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: resolved))
         {
             if (virtualDispatch && (!resolved || implementation?.AssociatedSymbol is not IPropertySymbol property || !evaluator.IsAutoProperty(property))
                 && evaluator.CanRepresentElement(receiver!.Type))
@@ -2307,7 +2375,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         var receiver = symbol.IsStatic ? null : operands[0];
         var arguments = symbol.IsStatic ? operands : operands.RemoveAt(0);
-        if (evaluator.SourceHelper(symbol) is { } method && SourceHelperGraph(method) is { } body
+        if (TryGetSourceBody(symbol, out var method, out var body)
             && AnalyzeMethodEffects(body, method, operation, state, receiver, arguments, symbol, exceptional) is { } result)
         {
             state.ReplaceWith(result);
@@ -2346,7 +2414,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         var symbol = reference.Event;
         if (reference.Instance is { } instance && instance.Syntax is not BaseExpressionSyntax
-            && accessor is { IsSealed: false } && (accessor.IsAbstract || accessor.IsVirtual || accessor.IsOverride)
+            && QueryValue.DispatchesVirtually(accessor)
             && evaluator.ExactReceiverType(instance, state) is { } receiver
             && QueryValue.VirtualImplementation(receiver, accessor)?.AssociatedSymbol is IEventSymbol implementation)
         {
@@ -2455,14 +2523,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private void InvalidateExposedValue(IOperation operation, QueryState state, ITypeSymbol? valueType = null)
     {
-        var value = operation is IArgumentOperation argument ? argument.Value : operation;
+        var value = PersistenceOperations.ArgumentValue(operation);
         valueType ??= value.Type;
         if (evaluator.IsCollectionType(valueType))
         {
             Invalidate(state, operation, QueryEvidence.Both);
         }
 
-        if (valueType?.IsReferenceType == true)
+        if (PersistenceSymbols.IsReferenceType(valueType))
         {
             state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(operation, state,
                 requiresMember: !evaluator.CanRepresentElement(valueType)));
@@ -2499,9 +2567,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         return target switch
         {
-            { ConstantValue: { HasValue: true, Value: null } } => state.Copy(),
-            IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
-                AnalyzeFunction(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, call, state,
+            _ when PersistenceOperations.IsNullConstant(target) => state.Copy(),
+            IFlowAnonymousFunctionOperation anonymous when AnonymousFunctionGraph(anonymous) is { } body =>
+                AnalyzeFunction(body, anonymous.Symbol, call, state,
                     bindArguments: bindArguments, callback: callback, exceptional: exceptional),
             IAnonymousFunctionOperation anonymous => AnalyzeUnloweredCallback(anonymous, call, state, bindArguments, callback, exceptional),
             IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local =>
@@ -2562,7 +2630,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         foreach (var target in targets)
         {
-            if (target.ConstantValue is { HasValue: true, Value: null })
+            if (PersistenceOperations.IsNullConstant(target))
             {
                 yield return [];
             }
@@ -2778,7 +2846,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
         else if (evaluator.IsListRangeInsertion(call.Method) && call.Argument("collection") is { } collection)
         {
-            if (call.Argument("index")?.Value.ConstantValue is not { HasValue: true, Value: int index }
+            if (PersistenceOperations.IntConstant(call.Argument("index")?.Value) is not { } index
                 || (index >= 0 && (evaluator.KnownElementCount(call.Receiver) is not { } length || index <= length)))
             {
                 ApplyCollectionFastPath(call.Method, collection, state, exceptional, readsElements: true, atMostOne: false);
@@ -2915,11 +2983,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private QueryValue.CallbackArgument ComparerOperand(IArgumentOperation argument, QueryValue.DefaultComparerCallback method, QueryState state) =>
         new(evaluator.InputEvidence(argument, state), method.Components.IsDefaultOrEmpty ? evaluator.InputOrigins(argument, state) : ImmutableHashSet.Create<IOperation>(argument));
 
-    private bool HasNullValue(IOperation operation, QueryState state) => operation.ConstantValue is { HasValue: true, Value: null }
+    private bool HasNullValue(IOperation operation, QueryState state) => PersistenceOperations.IsNullConstant(operation)
         || AllOriginsNull(evaluator.InputOrigins(operation, state));
 
     private static bool AllOriginsNull(ImmutableHashSet<IOperation> origins) =>
-        !origins.IsEmpty && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null });
+        !origins.IsEmpty && origins.All(PersistenceOperations.IsNullConstant);
 
     private void ApplyObjectEquality(IInvocationOperation call, IArgumentOperation left, IArgumentOperation right, QueryState state,
         QueryState? exceptional)
@@ -2939,7 +3007,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 return;
             }
 
-            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+            if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true)
                 && AnalyzeMethodEffects(body, method, call, state, left, [right], implementation, exceptional, bindArguments: false) is { } result)
             {
                 state.ReplaceWith(result);
@@ -2989,7 +3057,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private bool CountCanGrow(IArgumentOperation list, IOperation value, QueryState state)
     {
-        if (value.ConstantValue is { HasValue: true, Value: int count } && count <= 0)
+        if (PersistenceOperations.IntConstant(value) is <= 0)
         {
             return false;
         }
@@ -2997,10 +3065,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var bound = value is IBinaryOperation { OperatorMethod: null, RightOperand.ConstantValue: { HasValue: true, Value: int amount } } arithmetic
             && ((arithmetic.OperatorKind == BinaryOperatorKind.Subtract && amount >= 0)
                 || (arithmetic.OperatorKind == BinaryOperatorKind.Add && amount <= 0)) ? arithmetic.LeftOperand : value;
-        if (list.Value is not (ILocalReferenceOperation or IParameterReferenceOperation)
+        if (Storage(list.Value) is not ISymbol listVariable
             || bound is not IPropertyReferenceOperation { Instance: { } source } property || !evaluator.IsListCount(property.Property))
         {
             return true;
+        }
+
+        if (PersistenceSymbols.Equal(listVariable, Storage(source) as ISymbol))
+        {
+            return false;
         }
 
         var targets = evaluator.Origins(list, state);
@@ -3018,10 +3091,13 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 && methods.All(method => evaluator.IsTupleIndex(method.Method)))));
     }
 
+    private ControlFlowGraph? AnonymousFunctionGraph(IFlowAnonymousFunctionOperation function) =>
+        functions.AnonymousOwners.TryGetValue(function, out var owner) ? owner.GetAnonymousFunctionControlFlowGraph(function, cancellationToken) : null;
+
     private bool IsIdentityProjection(IOperation target, int? tupleItem = null) => target switch
     {
-        IFlowAnonymousFunctionOperation anonymous when functions.AnonymousOwners.TryGetValue(anonymous, out var owner) =>
-            IdentitySelector.ReturnsElement(owner.GetAnonymousFunctionControlFlowGraph(anonymous, cancellationToken), anonymous.Symbol, tupleItem),
+        IFlowAnonymousFunctionOperation anonymous when AnonymousFunctionGraph(anonymous) is { } body =>
+            IdentitySelector.ReturnsElement(body, anonymous.Symbol, tupleItem),
         IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction } local
             when LocalFunctionGraph(local.Method.OriginalDefinition) is { } function => IdentitySelector.ReturnsElement(function, local.Method.OriginalDefinition, tupleItem),
         _ => false
@@ -3235,7 +3311,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             else if (evaluator.IsDictionaryValueSearch(call.Method) && call.Argument(0) is { } searchedValue)
             {
                 var values = StoredDictionaryValues(evaluator.InputOrigins(source, state).DefaultIfEmpty(source), state)
-                    .Where(value => value.ConstantValue is not { HasValue: true, Value: null }).ToImmutableHashSet();
+                    .Where(value => !PersistenceOperations.IsNullConstant(value)).ToImmutableHashSet();
                 if (values.IsEmpty || HasNullValue(searchedValue, state))
                 {
                     return false;
@@ -3305,7 +3381,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         var origins = evaluator.IsDictionary(creation.Type)
-            ? evaluator.KeyOrigins(evaluator.InputOrigins(source, state), state).ToImmutableHashSet() : ImmutableHashSet.Create(source);
+            ? DictionaryKeyOrigins(evaluator.InputOrigins(source, state), state) : ImmutableHashSet.Create(source);
         var element = new QueryValue.CallbackArgument(evaluator.InputEvidence(source, state) & QueryEvidence.Mapped, origins);
         var callback = new Callback([element, element], enumeratesResult: false, returnsResult: false);
         var targets = comparers.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)))
@@ -3362,8 +3438,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private void ApplyCollectionBuilder(ICollectionExpressionOperation collection, QueryState state, QueryState? exceptional)
     {
-        if (collection.ConstructMethod is not { IsStatic: true } factory || evaluator.SourceHelper(factory) is not { } method
-            || SourceHelperGraph(method) is not { } body)
+        if (collection.ConstructMethod is not { IsStatic: true } factory || !TryGetSourceBody(factory, out var method, out var body))
         {
             return;
         }
@@ -3464,13 +3539,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 continue;
             }
 
-            var sources = value switch
-            {
-                IArrayCreationOperation { Initializer: { } initializer } => ArrayElements(initializer),
-                ICollectionExpressionOperation collection => collection.Elements,
-                ISpreadOperation spread => [spread.Operand],
-                _ => evaluator.InputOrigins(value, state).Concat(state.CopiedElementOrigins(value))
-            };
+            var sources = PersistenceOperations.LiteralCollectionElements(value)
+                ?? evaluator.InputOrigins(evaluator.ElementSource(value) ?? value, state).Concat(state.CopiedElementOrigins(value));
             foreach (var source in sources)
             {
                 pending.Enqueue(source);
@@ -3637,7 +3707,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             }
 
             var implementation = evaluator.CollectionContainsImplementation(receiver, call.Method, input);
-            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+            if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
             {
                 return AnalyzeFunction(body, method, call.Operation, input, bindArguments: false, receiver: receiver,
                     valueArguments: [value], constructedMethod: implementation, exceptional: exceptional) ?? input;
@@ -3742,7 +3812,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return AnalyzeDelegateTarget(operation, call, state, bindArguments: false, callback: callback, exceptional: exceptional);
         }
 
-        return evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body
+        return TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true)
             ? AnalyzeFunction(body, method, call, state, bindArguments: false, callback: callback,
                 receiver: callback.BoundReceiver is null ? operation : null, constructedMethod: implementation, exceptional: exceptional)
             : null;
@@ -3982,7 +4052,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             if ((bindArguments || callback.ReturnsResult || callback.Aggregates) && completion is not null)
             {
                 completion.Assign(call, result.Returns ?? QueryEvidence.None, result.Origins);
-                if (bindArguments && call.Type?.SpecialType == SpecialType.System_Boolean)
+                if (bindArguments && PersistenceSymbols.IsSpecialType(call.Type, SpecialType.System_Boolean))
                 {
                     var boolean = result.ConstantBoolean switch
                     {
@@ -4025,7 +4095,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         QueryState Compare(IOperation left, IOperation right)
         {
             var input = state.Copy();
-            if (left.ConstantValue is { HasValue: true, Value: null } || right.ConstantValue is { HasValue: true, Value: null })
+            if (PersistenceOperations.IsNullConstant(left) || PersistenceOperations.IsNullConstant(right))
             {
                 return input;
             }
@@ -4071,8 +4141,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             }
 
             var measured = ReadCollectionAccessor(getter, receiver, input, exceptional, returnsResult: true, out var sizes);
-            var constant = Integer(sizes.FirstOrDefault());
-            if (constant is { } known && sizes.All(origin => Integer(origin) == known))
+            var constant = PersistenceOperations.IntConstant(sizes.FirstOrDefault());
+            if (constant is { } known && sizes.All(origin => PersistenceOperations.IntConstant(origin) == known))
             {
                 size = known;
             }
@@ -4157,7 +4227,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                     ? ReadCollectionAccessor(count, origin, input, exceptional, returnsResult: access is not null || skipsEmptySource, out sizes) : input;
                 if (measured is not null)
                 {
-                    if (countsBeforeEnumerating && (!skipsEmptySource || sizes.IsEmpty || sizes.Any(size => Integer(size) != 0)))
+                    if (countsBeforeEnumerating && (!skipsEmptySource || sizes.IsEmpty || sizes.Any(size => PersistenceOperations.IntConstant(size) != 0)))
                     {
                         mayEnumerate = true;
                         ApplyDeferredEffects([origin], measured, exceptional, inputType, readsElements, atMostOne);
@@ -4179,7 +4249,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         bool CanAccess(IOperation size)
         {
-            if (size.ConstantValue is not { HasValue: true, Value: int length })
+            if (PersistenceOperations.IntConstant(size) is not { } length)
             {
                 return true;
             }
@@ -4198,14 +4268,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         bool returnsResult, out ImmutableHashSet<IOperation> origins, IArgumentOperation? index = null)
     {
         origins = [];
-        if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+        if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
         {
             return input;
         }
 
         var token = body.OriginalOperation;
         var callback = new Callback([], enumeratesResult: false, returnsResult: returnsResult);
-        var arguments = implementation.AssociatedSymbol is IPropertySymbol { IsIndexer: true } && index?.Value.Type?.SpecialType == SpecialType.System_Int32
+        var arguments = implementation.AssociatedSymbol is IPropertySymbol { IsIndexer: true } && PersistenceSymbols.IsSpecialType(index?.Value.Type, SpecialType.System_Int32)
             ? ImmutableArray.Create<IOperation?>(index) : [];
         var result = AnalyzeFunction(body, method, token, input, bindArguments: false, callback: callback, receiver: receiver,
             valueArguments: arguments, constructedMethod: implementation, exceptional: exceptional);
@@ -4218,21 +4288,32 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return result;
     }
 
-    private static (int? Offset, bool? FromEnd) IndexArgument(IOperation? index) => index switch
+    private (int? Offset, bool? FromEnd) IndexArgument(IOperation? index)
     {
-        { Type.SpecialType: SpecialType.System_Int32 } => (Integer(index), false),
-        IUnaryOperation { OperatorKind: UnaryOperatorKind.Hat } end => (Integer(end.Operand), true),
-        IConversionOperation conversion when conversion.Operand.Type?.SpecialType == SpecialType.System_Int32 => (Integer(conversion.Operand), false),
-        IInvocationOperation { TargetMethod.Name: "FromStart" or "FromEnd" } factory =>
-            (Integer(factory.Arguments[0].Value), factory.TargetMethod.Name == "FromEnd"),
-        IObjectCreationOperation creation => (Integer(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value),
-            creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "fromEnd")?.Value.ConstantValue is { HasValue: true, Value: bool end }
-                ? end : null),
-        IPropertyReferenceOperation { Property.Name: "Start" or "End" } bound => (0, bound.Property.Name == "End"),
-        _ => (null, null)
-    };
+        if (index is { Type.SpecialType: SpecialType.System_Int32 })
+        {
+            return (PersistenceOperations.IntConstant(index), false);
+        }
 
-    private static int? Integer(IOperation? operation) => operation?.ConstantValue is { HasValue: true, Value: int value } ? value : null;
+        if (index is null || !evaluator.IsSystemIndex(index.Type))
+        {
+            return (null, null);
+        }
+
+        return index switch
+        {
+            IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true } => (0, false),
+            IUnaryOperation { OperatorKind: UnaryOperatorKind.Hat } end => (PersistenceOperations.IntConstant(end.Operand), true),
+            IConversionOperation { Operand.Type.SpecialType: SpecialType.System_Int32 } conversion => (PersistenceOperations.IntConstant(conversion.Operand), false),
+            IInvocationOperation { TargetMethod.Name: "FromStart" or "FromEnd" } factory when evaluator.IsSystemIndex(factory.TargetMethod.ContainingType) =>
+                (PersistenceOperations.IntConstant(factory.Arguments.FirstOrDefault()?.Value), factory.TargetMethod.Name == "FromEnd"),
+            IObjectCreationOperation creation => (PersistenceOperations.IntConstant(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value),
+                PersistenceOperations.ConstantValue(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "fromEnd")?.Value) as bool?),
+            IPropertyReferenceOperation { Property.Name: "Start" or "End" } bound when evaluator.IsSystemIndex(bound.Property.ContainingType) =>
+                (0, bound.Property.Name == "End"),
+            _ => (null, null)
+        };
+    }
 
     private void ApplyLazyValue(IPropertyReferenceOperation property, IOperation receiver, QueryState state, QueryState? exceptional)
     {
@@ -4266,8 +4347,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
                     callback: callback, exceptional: exceptional)).OfType<QueryState>());
             }
-            else if (input.HasValue(factory) && origin is IObjectCreationOperation { Type: INamedTypeSymbol lazyType } creation
-                && evaluator.LazyFactory(creation) is null && evaluator.ResolveBoundNamedType(lazyType).TypeArguments[0] is INamedTypeSymbol activated)
+            else if (input.HasValue(factory) && origin is IObjectCreationOperation creation
+                && evaluator.LazyFactory(creation) is null
+                && evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
             {
                 evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);
                 if (evaluated is not null)
@@ -4327,10 +4409,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 return;
             }
 
-            if (origin is IObjectCreationOperation { Type: INamedTypeSymbol type } creation)
+            if (origin is IObjectCreationOperation creation)
             {
-                if (evaluator.EnumerationImplementation(type, inputType) is { } implementation
-                    && evaluator.SourceHelper(implementation, dispatchResolved: true) is { } method && SourceHelperGraph(method) is { } body)
+                if (evaluator.EnumerationImplementation(creation.Constructor!.ContainingType, inputType) is { } implementation
+                    && TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
                 {
                     var iterator = IsIteratorBody(body.OriginalOperation.Syntax);
                     var callback = new Callback([], enumeratesResult: false, returnsResult: !iterator);
@@ -4345,11 +4427,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                             {
                                 VisitOperation(result);
                             }
-                            else if (result is IObjectCreationOperation { Type: INamedTypeSymbol enumeratorType } enumerator
-                                && evaluator.EnumeratorAdvance(enumeratorType) is { } advance)
+                            else if (result is IObjectCreationOperation enumerator)
                             {
-                                var current = readsElements ? evaluator.EnumeratorCurrent(enumeratorType, implementation.ReturnType as INamedTypeSymbol) : null;
-                                ApplyEnumerationCursor(enumerator, enumeratorType, advance, current, state, exceptional, singleAdvance);
+                                var enumeratorType = enumerator.Constructor!.ContainingType;
+                                if (evaluator.EnumeratorAdvance(enumeratorType) is { } advance)
+                                {
+                                    var current = readsElements ? evaluator.EnumeratorCurrent(enumeratorType, implementation.ReturnType as INamedTypeSymbol) : null;
+                                    ApplyEnumerationCursor(enumerator, enumeratorType, advance, current, state, exceptional, singleAdvance);
+                                }
                             }
                         }
 
@@ -4512,12 +4597,13 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         while (Run(advance, entry, capture, returnsResult: true, out var outcomes) is { } advanced)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (outcomes.IsEmpty || outcomes.Any(origin => origin.ConstantValue is not { HasValue: true, Value: true }))
+            var hasItem = KnownBooleanOutcome(outcomes);
+            if (hasItem is not true)
             {
                 completed = Merge(new[] { completed, advanced }.OfType<QueryState>());
             }
 
-            if (!outcomes.IsEmpty && outcomes.All(origin => origin.ConstantValue is { HasValue: true, Value: false }))
+            if (hasItem is false)
             {
                 break;
             }
@@ -4557,7 +4643,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             out ImmutableHashSet<IOperation> resultOrigins)
         {
             resultOrigins = [];
-            if (evaluator.SourceHelper(implementation, dispatchResolved: true) is not { } method || SourceHelperGraph(method) is not { } body)
+            if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
             {
                 return input.Copy();
             }
@@ -4688,7 +4774,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         bool HasExtent() =>
-            (call.Argument("length") ?? call.Argument("count"))?.Value.ConstantValue is not { HasValue: true, Value: 0 or 0L };
+            PersistenceOperations.ConstantValue((call.Argument("length") ?? call.Argument("count"))?.Value) is not (0 or 0L);
 
         void Write(IArgumentOperation? destination, QueryEvidence evidence, IOperation? element = null, IOperation? sequence = null)
         {

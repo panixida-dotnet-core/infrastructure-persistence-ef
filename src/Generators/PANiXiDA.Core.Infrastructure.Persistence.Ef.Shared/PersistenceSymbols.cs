@@ -33,7 +33,12 @@ internal static class PersistenceSymbols
     internal const string Migration = MicrosoftEf + "Migrations.Migration";
     internal const string Snapshot = MicrosoftEf + "Infrastructure.ModelSnapshot";
     internal const string NpgsqlFunctions = MicrosoftEf + "NpgsqlDbFunctionsExtensions";
-    internal const string NpgsqlAssembly = "Npgsql.EntityFrameworkCore.PostgreSQL";
+
+    private const string NpgsqlAssembly = "Npgsql.EntityFrameworkCore.PostgreSQL";
+
+    internal static bool IsNpgsqlFunctions(INamedTypeSymbol type) => type.ContainingAssembly.Identity is { Name: NpgsqlAssembly } identity
+        && identity.PublicKeyToken.AsSpan().SequenceEqual<byte>([0x5d, 0x8b, 0x90, 0xd5, 0x2f, 0x46, 0xfd, 0xa7])
+        && type.ToDisplayString() == NpgsqlFunctions;
 
     internal static bool Equal(ISymbol? left, ISymbol? right)
     {
@@ -44,6 +49,14 @@ internal static class PersistenceSymbols
     {
         return definition is not null && Equal(type?.OriginalDefinition, definition);
     }
+
+    internal static bool IsSpecialType(ITypeSymbol? type, SpecialType specialType) => type?.SpecialType == specialType;
+
+    internal static bool IsNullable(ITypeSymbol? type) => IsSpecialType(type?.OriginalDefinition, SpecialType.System_Nullable_T);
+
+    internal static bool IsDelegate(ITypeSymbol? type) => type is { TypeKind: TypeKind.Delegate };
+
+    internal static bool IsReferenceType(ITypeSymbol? type) => type is { IsReferenceType: true };
 
     internal static ITypeSymbol UnwrapNullable(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable

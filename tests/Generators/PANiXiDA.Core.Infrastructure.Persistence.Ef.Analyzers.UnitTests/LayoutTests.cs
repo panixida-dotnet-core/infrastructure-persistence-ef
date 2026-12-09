@@ -386,10 +386,60 @@ public sealed class LayoutTests
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF082");
     }
 
+    [Theory(DisplayName = "A partial sorter shares its mapper directory if any declaration is colocated")]
+    [InlineData("Details", 0)]
+    [InlineData("Elsewhere", 1)]
+    public async Task PartialSorterColocation(string mapperFolder, int expected)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [
+                ($"Persistence/Features/Heroes/Read/{mapperFolder}/HeroReadModelMapper.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed class HeroReadDbModel : ReadDbModel<int>;
+                    internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+                    {
+                        public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+                    }
+                    """),
+                ("Persistence/Features/Heroes/Read/Details/HeroReadModelSorting.cs", """
+                    using System.Linq;
+                    using PANiXiDA.Core.Application.Querying.Sorting;
+                    using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+                    using Sample.Game.Application.Heroes.Read.Details;
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed partial class HeroReadModelSorting : IReadModelSorting<HeroReadModel>
+                    {
+                        public static SortingParameters DefaultSorting => SortingParameters.None;
+                        public static IQueryable<HeroReadModel> ApplySorting(IQueryable<HeroReadModel> query, SortingParameters sorting) => query;
+                    }
+                    """),
+                ("Persistence/Features/Heroes/Read/Other/HeroReadModelSorting.cs", """
+                    namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                    internal sealed partial class HeroReadModelSorting { }
+                    """)
+            ], ["layout"], references: application);
+
+        Assert.Equal(expected, diagnostics.Count(diagnostic => diagnostic.Id == "PANEF080"));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF079"
+            && diagnostic.Location.SourceTree!.FilePath.Contains("/Other/", StringComparison.Ordinal));
+    }
+
     [Theory(DisplayName = "Colocation uses the directories available in compiler input paths")]
     [InlineData("HeroReadModelMapper.cs", "HeroReadModelSorting.cs", true)]
     [InlineData("Different/HeroReadModelMapper.cs", "HeroReadModelSorting.cs", false)]
     [InlineData("Read\\Details\\HeroReadModelMapper.cs", "Read/Details/HeroReadModelSorting.cs", true)]
+    [InlineData("Read/Details/HeroReadModelMapper.cs", "read/details/HeroReadModelSorting.cs", true)]
+    [InlineData("Generated/HeroReadModelMapper.cs", "Generated/HeroReadModelSorting.cs", true)]
+    [InlineData("obj/HeroReadModelMapper.cs", "obj/HeroReadModelSorting.cs", false)]
+    [InlineData("bin/HeroReadModelMapper.cs", "bin/HeroReadModelSorting.cs", false)]
     public void ComponentsWithCompilerPaths(string mapperPath, string sortingPath, bool colocated)
     {
         var cancellation = TestContext.Current.CancellationToken;
@@ -421,7 +471,7 @@ public sealed class LayoutTests
         var sorter = compilation.GetTypeByMetadataName("HeroReadModelSorting")!;
         var model = compilation.GetTypeByMetadataName("HeroReadModel")!;
 
-        Assert.Equal(colocated, module.HasMapperAt(sorter, model, sortingPath));
+        Assert.Equal(colocated, module.HasColocatedMapper(sorter, model));
     }
 
     [Fact(DisplayName = "Nullable struct sorters use the underlying mapper and Application slice")]
@@ -541,11 +591,39 @@ public sealed class LayoutTests
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
+    [Theory(DisplayName = "An incomplete mapper declaration still identifies an invalid Application payload")]
+    [InlineData("HeroReadModel", ";")]
+    [InlineData("HeroReadModel[]", " : PANiXiDA.Core.Application.Querying.IReadModel;")]
+    public async Task InvalidMapperPayload(string payload, string modelDeclaration)
+    {
+        var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", $$"""
+            namespace Sample.Game.Application.Heroes.Read.Details;
+            public sealed record HeroReadModel{{modelDeclaration}}
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Read/Details/HeroReadModelMapper.cs", $$"""
+                using System.Linq;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+                using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+                using Sample.Game.Application.Heroes.Read.Details;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
+                internal sealed class HeroReadDbModel : ReadDbModel<int>;
+                internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, {{payload}}>
+                {
+                    public static IQueryable<{{payload}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+                }
+                """)], ["layout"], compile: false, references: application);
+
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF079");
+    }
+
     [Theory(DisplayName = "Length constants in another module must belong to the same product")]
-    [InlineData("Sample.Other.Domain", "")]
-    [InlineData("External.Other.Domain", "PANEF129")]
-    [InlineData("Sample.Other.Shared", "PANEF129")]
-    public async Task LengthConstantAssembly(string assembly, string expected)
+    [InlineData("Sample.Other.Domain", "Sample.Game.Infrastructure", "")]
+    [InlineData("External.Other.Domain", "Sample.Game.Infrastructure", "PANEF129")]
+    [InlineData("Sample.Other.Shared", "Sample.Game.Infrastructure", "PANEF129")]
+    [InlineData("Game.Domain", "Game.Infrastructure", "")]
+    [InlineData("External.Game.Domain", "Game.Infrastructure", "PANEF129")]
+    public async Task LengthConstantAssembly(string assembly, string infrastructure, string expected)
     {
         var domain = PersistenceWorkspace.CompileReference(assembly, """
             namespace Other;
@@ -561,7 +639,7 @@ public sealed class LayoutTests
             {
                 public void Configure(EntityTypeBuilder<Item> builder) => builder.Property(item => item.Name).HasMaxLength(Label.MaxLength);
             }
-            """)], ["ef_mapping"], references: domain);
+            """)], ["ef_mapping"], infrastructure, references: domain);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 

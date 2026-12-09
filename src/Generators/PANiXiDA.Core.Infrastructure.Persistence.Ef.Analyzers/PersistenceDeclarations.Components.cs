@@ -49,7 +49,15 @@ internal sealed partial class PersistenceDeclarations
         {
             var model = PersistenceSymbols.UnwrapNullable(sorter.TypeArguments[0]);
             CheckComponent(declaration, model, "Sorting", mappers.Length + sorters.Length == 1);
-            if (!module.HasMapperAt(_type, model, declaration.SyntaxTree.FilePath))
+        }
+    }
+
+    private void CheckSortingLocations(TypeDeclarationSyntax declaration, INamedTypeSymbol[] sorters)
+    {
+        foreach (var sorter in sorters)
+        {
+            var model = PersistenceSymbols.UnwrapNullable(sorter.TypeArguments[0]);
+            if (!module.HasColocatedMapper(_type, model))
             {
                 Report(PersistenceRules.SortingLocation, declaration,
                     $"'{_type.Name}' must share its directory and namespace with a mapper for '{model}'.");

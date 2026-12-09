@@ -35,7 +35,7 @@ internal static class ConfigurationConventions
         {
             if (call.Arguments.Any(argument => !argument.IsImplicit
                 && argument.Parameter?.Name == "name"
-                && argument.Value.ConstantValue is not { HasValue: true, Value: null }))
+                && !PersistenceOperations.IsNullConstant(argument.Value)))
             {
                 var rule = module.BaseType(configuration, PersistenceSymbols.AuditableConfiguration) is null
                     ? PersistenceRules.StoreName : PersistenceRules.AuditableStoreName;

@@ -99,6 +99,14 @@ internal sealed class QueryState
 
     internal (object Storage, int Index) TupleStorage(object storage, int index) => (Key(storage), index);
 
+    internal bool TryGetTupleElement(object storage, int index, out QueryEvidence evidence, out ImmutableHashSet<IOperation> origins)
+    {
+        var found = _values.TryGetValue(TupleStorage(storage, index), out var value);
+        evidence = value.Evidence;
+        origins = found ? value.Origins : [];
+        return found;
+    }
+
     internal void AssignReceiver(ControlFlowGraph scope, QueryEvidence evidence, ImmutableHashSet<IOperation> origins) =>
         Assign((scope, InstanceReferenceKind.ContainingTypeInstance), evidence, origins);
 

@@ -127,8 +127,10 @@ public sealed class PersistenceCodeFixTests
         Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
     }
 
-    [Fact(DisplayName = "Named ILIKE arguments are declined when they would select a nearer extension")]
-    public async Task NamingArgumentsDoesNotRebindExtension()
+    [Theory(DisplayName = "Named ILIKE arguments are declined when they would select or ambiguously bind a nearer extension")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NamingArgumentsDoesNotRebindExtension(bool ambiguous)
     {
         using var workspace = new AdhocWorkspace();
         var source = ILike.Replace("ILike(value,", "ILike(matchExpression: value,", StringComparison.Ordinal) + """
@@ -138,6 +140,13 @@ public sealed class PersistenceCodeFixTests
                 internal static bool ILike(this DbFunctions functions, string pattern, string matchExpression) => false;
             }
             """;
+        if (ambiguous)
+        {
+            source = source.Replace("string matchExpression) => false;", """
+                string matchExpression, int first = 0) => false;
+                internal static bool ILike(this DbFunctions functions, string pattern, string matchExpression, long second = 0) => false;
+                """, StringComparison.Ordinal);
+        }
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
         var named = document.WithText(SourceText.From(source.Replace("$\"%{value.Trim()}%\"", "pattern: $\"%{value.Trim()}%\"",
             StringComparison.Ordinal)));
@@ -146,9 +155,17 @@ public sealed class PersistenceCodeFixTests
         var root = (await named.GetSyntaxRootAsync(token))!;
         var invocation = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
             .First(node => node.Expression.ToString() == "EF.Functions.ILike");
-        var target = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation, token).Symbol);
+        var target = model.GetSymbolInfo(invocation, token);
 
-        Assert.Equal("LocalExtensions", target.ContainingType.Name);
+        if (ambiguous)
+        {
+            Assert.Equal(CandidateReason.OverloadResolutionFailure, target.CandidateReason);
+            Assert.Equal(2, target.CandidateSymbols.Length);
+        }
+        else
+        {
+            Assert.Equal("LocalExtensions", Assert.IsAssignableFrom<IMethodSymbol>(target.Symbol).ContainingType.Name);
+        }
         Assert.Empty(await GetActionsAsync(document, "PANEF146"));
     }
 
@@ -247,6 +264,62 @@ public sealed class PersistenceCodeFixTests
         };
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
         Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+    }
+
+    [Theory(DisplayName = "Sealing requires the friend assembly that the dependent project can actually reference")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FriendAssemblyIdentity(bool signedFriend, bool verified)
+    {
+        using var workspace = new AdhocWorkspace();
+        const string friend = "Sample.Dependent.Infrastructure";
+        var publicKey = typeof(object).Assembly.GetName().GetPublicKey()!;
+        var friendName = signedFriend ? friend + ", PublicKey=" + Convert.ToHexString(publicKey) : friend;
+        var source = ReadRepository.Replace("namespace Sample", $$"""
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{{friendName}}")]
+            namespace Sample
+            """, StringComparison.Ordinal);
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var consumer = AddProject(repository.Project.Solution, friend, "Consumer.cs", "internal sealed class Consumer;");
+        if (signedFriend && verified)
+        {
+            consumer = consumer.Project.WithCompilationOptions(consumer.Project.CompilationOptions!.WithCryptoPublicKey([.. publicKey]))
+                .GetDocument(consumer.Id)!;
+        }
+
+        var solution = signedFriend || verified
+            ? consumer.Project.Solution.AddProjectReference(consumer.Project.Id, new ProjectReference(repository.Project.Id))
+            : consumer.Project.Solution;
+
+        var actions = await GetActionsAsync(solution.GetDocument(repository.Id)!, "PANEF091");
+
+        if (verified)
+        {
+            var updated = await ApplyAsync(Assert.Single(actions));
+            Assert.DoesNotContain(await DiagnosticsAsync(updated.GetProject(repository.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+        }
+        else
+        {
+            Assert.Empty(actions);
+        }
+    }
+
+    [Theory(DisplayName = "Incomplete or invalid friend assembly declarations keep sealing unavailable")]
+    [InlineData("null")]
+    [InlineData("\"Sample.Dependent.Infrastructure, PublicKey=unexpected\"")]
+    [InlineData("\"Sample.Dependent.Infrastructure, Version=1.0.0.0\"")]
+    public async Task InvalidFriendAssemblyIdentity(string declaration)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("namespace Sample", $$"""
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo({{declaration}})]
+            namespace Sample
+            """, StringComparison.Ordinal);
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+
+        Assert.Empty(await GetActionsAsync(repository, "PANEF091"));
     }
 
     [Fact(DisplayName = "A semantic rename updates a dependent project's reference to an internal repository")]
@@ -589,6 +662,27 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
         var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
         var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().First();
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PANEF146", "NameArguments", "true"));
+    }
+
+    [Fact(DisplayName = "A stale ILIKE diagnostic cannot edit a provider lookalike with a different signing identity")]
+    public async Task DeclinesLookalikeProvider()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, "Npgsql.EntityFrameworkCore.PostgreSQL", "Search.cs", """
+            namespace Microsoft.EntityFrameworkCore;
+            internal static class NpgsqlDbFunctionsExtensions
+            {
+                internal static bool ILike(DbFunctions functions, string matchExpression, string pattern) => false;
+            }
+            internal static class Search
+            {
+                internal static bool Match(string value) => NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value, "%");
+            }
+            """);
+        var root = (await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken))!;
+        var target = Assert.Single(root.DescendantNodes().OfType<InvocationExpressionSyntax>());
+
         Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PANEF146", "NameArguments", "true"));
     }
 

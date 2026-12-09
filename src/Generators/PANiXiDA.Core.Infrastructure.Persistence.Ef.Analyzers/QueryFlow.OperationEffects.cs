@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed partial class QueryFlow
@@ -33,13 +35,13 @@ internal sealed partial class QueryFlow
 
     private (INamedTypeSymbol? Type, bool FieldAccess) InitializationTarget(IOperation operation) => operation.Kind switch
     {
-        OperationKind.ObjectCreation => (((IObjectCreationOperation)operation).Constructor?.ContainingType, false),
+        OperationKind.ObjectCreation => (((IObjectCreationOperation)operation).Constructor!.ContainingType, false),
         OperationKind.Invocation => MethodInitialization(((IInvocationOperation)operation).TargetMethod),
         OperationKind.FieldReference => ((IFieldReferenceOperation)operation).Field is { IsStatic: true, IsConst: false } field
             && ReadsMember(operation) ? (field.ContainingType, true) : default,
         OperationKind.PropertyReference => ((IPropertyReferenceOperation)operation).Property is { IsStatic: true } property
             && ReadsMember(operation) ? (property.ContainingType, evaluator.IsAutoProperty(property)) : default,
-        OperationKind.EventAssignment => ((IEventAssignmentOperation)operation).EventReference is IEventReferenceOperation { Event: { IsStatic: true } item }
+        OperationKind.EventAssignment => EventReference((IEventAssignmentOperation)operation).Event is { IsStatic: true } item
             ? (item.ContainingType, false) : default,
         _ => default
     };
@@ -160,7 +162,7 @@ internal sealed partial class QueryFlow
                 var conversion = (IConversionOperation)operation;
                 if (conversion.OperatorMethod is { } conversionOperator && !evaluator.IsStorageViewConversion(conversion))
                 {
-                    var lifted = conversion.Operand.Type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                    var lifted = PersistenceSymbols.IsNullable(conversion.Operand.Type)
                         && conversionOperator.Parameters[0].Type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T };
                     ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], lifted, exceptional);
                 }
@@ -209,9 +211,9 @@ internal sealed partial class QueryFlow
                 break;
             case OperationKind.ArrayCreation:
                 var array = (IArrayCreationOperation)operation;
-                if (array.Initializer is { } initializer)
+                if (PersistenceOperations.LiteralCollectionElements(array) is { } elements)
                 {
-                    RecordCopiedElements(array, [], state, ArrayElements(initializer));
+                    RecordCopiedElements(array, [], state, elements);
                 }
 
                 RecordTaskGroup(array, state);
@@ -310,7 +312,7 @@ internal sealed partial class QueryFlow
             }
         }
         else if (compound.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract
-            && compound.Type?.TypeKind == TypeKind.Delegate && Storage(compound.Target) is { } destination)
+            && PersistenceSymbols.IsDelegate(compound.Type) && Storage(compound.Target) is { } destination)
         {
             RecordDelegateCombination(compound, compound.Target, compound.Value, compound.OperatorKind, state);
             state.AssignStorage(destination, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(compound));
@@ -340,7 +342,7 @@ internal sealed partial class QueryFlow
         {
             ApplyOperator(binary, method, state, [binary.LeftOperand, binary.RightOperand], binary.IsLifted, exceptional);
         }
-        else if (binary.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract && binary.Type?.TypeKind == TypeKind.Delegate)
+        else if (binary.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract && PersistenceSymbols.IsDelegate(binary.Type))
         {
             RecordDelegateCombination(binary, binary.LeftOperand, binary.RightOperand, binary.OperatorKind, state);
         }
@@ -411,9 +413,10 @@ internal sealed partial class QueryFlow
 
     private void ApplyObjectCreation(IObjectCreationOperation creation, QueryState state, QueryState? exceptional)
     {
-        if (evaluator.SourceHelper(creation.Constructor) is { } constructor)
+        var constructor = creation.Constructor!;
+        if (evaluator.SourceHelper(constructor) is { } sourceConstructor)
         {
-            state.ReplaceWith(AnalyzeSourceHelper(constructor, creation, state, receiver: creation, exceptional: exceptional)
+            state.ReplaceWith(AnalyzeSourceHelper(sourceConstructor, creation, state, receiver: creation, exceptional: exceptional)
                 ?? UnknownCallEffects(creation, state));
         }
         else
@@ -425,9 +428,9 @@ internal sealed partial class QueryFlow
         RecordCollectionState(creation, collectionSource, state);
         if (collectionSource is not null)
         {
-            if (creation.Constructor is { } materializer && evaluator.UsesCollectionConstructorFastPath(creation))
+            if (evaluator.UsesCollectionConstructorFastPath(creation))
             {
-                ApplyCollectionFastPath(materializer, collectionSource, state, exceptional, readsElements: true, atMostOne: false);
+                ApplyCollectionFastPath(constructor, collectionSource, state, exceptional, readsElements: true, atMostOne: false);
             }
             else
             {
@@ -450,7 +453,7 @@ internal sealed partial class QueryFlow
         {
             var sources = evaluator.InputOrigins(collectionSource, state);
             var evidence = collectionSource is null ? QueryEvidence.Mapped : evaluator.KeyEvidence(sources, state);
-            state.Assign(new KeyedCollectionKeys(creation), evidence, evaluator.KeyOrigins(sources, state).ToImmutableHashSet());
+            state.Assign(new KeyedCollectionKeys(creation), evidence, DictionaryKeyOrigins(sources, state));
             var values = new DictionaryValues(creation);
             if (!sources.IsEmpty)
             {
@@ -479,11 +482,7 @@ internal sealed partial class QueryFlow
 
     private void ApplyEventAssignment(IEventAssignmentOperation assignment, QueryState state, QueryState? exceptional)
     {
-        if (assignment.EventReference is not IEventReferenceOperation reference)
-        {
-            return;
-        }
-
+        var reference = EventReference(assignment);
         var accessor = assignment.Adds ? reference.Event.AddMethod : reference.Event.RemoveMethod;
         if (ApplyAccessor(assignment, accessor, reference.Instance, state, assignment.HandlerValue, exceptional)
             || FieldLikeEventForSubscription(reference, accessor, state) is not { } field)
@@ -501,6 +500,9 @@ internal sealed partial class QueryFlow
                 : state.GetOrigins(slot).Add(assignment));
         }
     }
+
+    private static IEventReferenceOperation EventReference(IEventAssignmentOperation assignment) =>
+        (IEventReferenceOperation)assignment.EventReference;
 
     private void ApplyIncrement(IIncrementOrDecrementOperation increment, QueryState state, QueryState? exceptional)
     {

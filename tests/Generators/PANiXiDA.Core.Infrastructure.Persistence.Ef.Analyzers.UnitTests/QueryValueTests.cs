@@ -115,6 +115,12 @@ public sealed class QueryValueTests
     [InlineData("Task.CompletedTask.ContinueWith(static task => task.IsCompleted)", "continuationFunction", "Both")]
     [InlineData("Task.CompletedTask.ContinueWith(static (_, state) => state, null)", "continuationFunction", "Both,Both")]
     [InlineData("Task.Factory.StartNew(static state => state, null)", "function", "Both")]
+    [InlineData("Task.Factory.StartNew(static () => 1)", "function", "")]
+    [InlineData("Task.Factory.StartNew(static state => state, values)", "function", "None")]
+    [InlineData("Task.CompletedTask.ContinueWith(static (_, state) => state, values)", "continuationFunction", "Both,None")]
+    [InlineData("values.AsQueryable().Where(static (value, index) => value > index)", "predicate", "Mapped,None")]
+    [InlineData("values.AsQueryable().ForEachAsync(static _ => { })", "action", "Mapped")]
+    [InlineData("new List<int>().ConvertAll(static value => value)", "converter", "Mapped")]
     public void CallbackInputs(string expression, string argumentName, string expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
@@ -129,6 +135,22 @@ public sealed class QueryValueTests
         var bindings = evaluator.CallbackArguments(call, argument, state);
 
         Assert.Equal(expected, string.Join(",", bindings.Select(binding => binding.Evidence)));
+    }
+
+    [Fact(DisplayName = "Varargs do not bind to a formal positional or named parameter")]
+    public void BoundVarargParameters()
+    {
+        var (_, operation) = BindExpression("Lookup.Vararg(values, __arglist(1, new Element()))", discardResult: false);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var call = new QueryValue.InvocationTarget(invocation);
+        var first = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument("first"));
+        var variadic = invocation.Arguments.Where(argument => argument.Parameter is null).ToArray();
+
+        Assert.NotEmpty(variadic);
+        Assert.Same(first, call.Argument(0));
+        Assert.Same(invocation.TargetMethod.Parameters[0], call.Parameter(first));
+        Assert.Null(call.Argument(1));
+        Assert.All(variadic, argument => Assert.Null(call.Parameter(argument)));
     }
 
     [Theory(DisplayName = "Direct awaiting follows task wrappers and their exception flags")]
@@ -229,8 +251,11 @@ public sealed class QueryValueTests
     [InlineData("values.AsSpan().CopyTo(values)", "destination")]
     [InlineData("System.MemoryExtensions.CopyTo(values, values.AsSpan())", "destination")]
     [InlineData("new ReadOnlyMemory<int>(values).TryCopyTo(values.AsMemory())", "destination")]
+    [InlineData("((ReadOnlySpan<int>)values).TryCopyTo(values)", "destination")]
     [InlineData("new ArraySegment<int>(values).CopyTo(values)", "destination")]
+    [InlineData("System.Collections.Immutable.ImmutableArray.Create(1).CopyTo(values, 0)", "destination")]
     [InlineData("new Lookup().CopyTo(values)", null)]
+    [InlineData("new Lookup().TryCopyTo(values)", null)]
     public void CollectionCopyOutputs(string expression, string? expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
@@ -240,6 +265,27 @@ public sealed class QueryValueTests
 
         Assert.Equal(expected, destination?.Parameter?.Name);
         Assert.False(evaluator.IsCopyDestination(call.TargetMethod, null));
+    }
+
+    [Theory(DisplayName = "Marshal storage views are recognized by their bound owner and overload")]
+    [InlineData("System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(values)", "array", null)]
+    [InlineData("System.Runtime.InteropServices.MemoryMarshal.GetReference(values.AsSpan())", "span", null)]
+    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrNullRef(new Dictionary<int, int>(), 0)", null, "dictionary")]
+    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(new Dictionary<int, string>(), 0, out _)", null, "dictionary")]
+    [InlineData("Lookup.GetReference(values)", null, null)]
+    [InlineData("Lookup.GetValueRefOrNullRef(new Dictionary<int, int>(), 0)", null, null)]
+    [InlineData("Lookup.GetValueRefOrAddDefault(new Dictionary<int, int>(), 0)", null, null)]
+    [InlineData("Lookup.GetValueRefOrAddDefault(new Dictionary<int, int>(), 0, out _)", null, null)]
+    public void MarshalStorageViews(string expression, string? collection, string? dictionary)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var collectionSource = evaluator.ReferencedCollection(call) as IArgumentOperation;
+        var dictionarySource = evaluator.ReferencedDictionary(call);
+
+        Assert.Equal(collection, collectionSource?.Parameter?.Name);
+        Assert.Equal(dictionary, dictionarySource?.Parameter?.Name);
     }
 
     [Theory(DisplayName = "Collection lookup output is tracked only for the bound supported collection and result type")]
@@ -304,6 +350,28 @@ public sealed class QueryValueTests
         Assert.True(origins.SetEquals(tuples.Select(tuple => tuple.Elements[1])));
     }
 
+    [Theory(DisplayName = "Tuple aliases remain finite when collections copy elements between each other")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TupleElementCopies(bool assigned)
+    {
+        var (evaluator, operation) = BindExpression("(new (int, int)[1], new (int, int)[1], (1, 2))");
+        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
+        var array = Assert.IsAssignableFrom<IArrayCreationOperation>(tuple.Elements[0]);
+        var copy = Assert.IsAssignableFrom<IArrayCreationOperation>(tuple.Elements[1]);
+        var value = Assert.IsAssignableFrom<ITupleOperation>(tuple.Elements[2]);
+        var state = new QueryState();
+        state.RecordCopiedElements(array, [copy]);
+        state.RecordCopiedElements(copy, assigned ? [array, value] : [array]);
+        state.Assign(((IOperation)value, 0), QueryEvidence.Mapped, [value.Elements[0]]);
+
+        var found = evaluator.TryTupleElement(copy, 0, state, out var evidence, out var origins);
+
+        Assert.Equal(assigned, found);
+        Assert.Equal(assigned ? QueryEvidence.Mapped : QueryEvidence.Both, evidence);
+        Assert.Equal(assigned ? [value.Elements[0]] : [], origins);
+    }
+
     [Theory(DisplayName = "A nested tuple field uses its tracked value and independent mapping evidence")]
     [InlineData(true)]
     [InlineData(false)]
@@ -355,15 +423,46 @@ public sealed class QueryValueTests
     [InlineData("new List<KeyValuePair<int, string>>().ToDictionary()", "get_Count", null)]
     [InlineData("new List<int>().ToDictionary(static item => item)", "get_Count", null)]
     [InlineData("((IEnumerable<int>)values).First()", null, null)]
+    [InlineData("new List<int>(new List<int>())", "get_Count", "CopyTo")]
+    [InlineData("new List<int>(new Queue<int>())", null, null)]
+    [InlineData("new Queue<int>(new List<int>())", "get_Count", "CopyTo")]
+    [InlineData("new Stack<int>(new List<int>())", "get_Count", "CopyTo")]
+    [InlineData("new HashSet<int>(new List<int>())", "get_Count", null)]
+    [InlineData("new Dictionary<int, string>(new List<KeyValuePair<int, string>>())", "get_Count", null)]
+    [InlineData("new Dictionary<int, string>(new Dictionary<int, string>())", "get_Count", null)]
     public void CollectionAccessors(string expression, string? count, string? access)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var (source, method) = operation is IObjectCreationOperation creation
+            ? (evaluator.CollectionConstructorSource(creation), creation.Constructor!)
+            : BoundCall(Assert.IsAssignableFrom<IInvocationOperation>(operation));
 
-        var actual = evaluator.CollectionFastPath(invocation.Source!, invocation.Method, new QueryState());
+        var actual = evaluator.CollectionFastPath(source!, method, new QueryState());
 
         Assert.Equal(count, actual.Count?.Name);
         Assert.Equal(access, actual.Access?.Name);
+
+        static (IOperation? Source, IMethodSymbol Method) BoundCall(IInvocationOperation call)
+        {
+            var invocation = new QueryValue.InvocationTarget(call);
+            return (invocation.Source, invocation.Method);
+        }
+    }
+
+    [Theory(DisplayName = "Enumerable Contains dispatches through the implemented generic collection contract")]
+    [InlineData("Enumerable.Contains(new List<int>(), 0)", "List")]
+    [InlineData("Enumerable.Contains(new LinkedList<int>(), 0)", "LinkedList")]
+    [InlineData("Enumerable.Contains(new HashSet<int>(), 0)", "HashSet")]
+    [InlineData("Enumerable.Contains(new Queue<int>(), 0)", null)]
+    [InlineData("Enumerable.Contains(values, 0)", null)]
+    public void CollectionContainsBinding(string expression, string? declaringType)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var implementation = evaluator.CollectionContainsImplementation(call.Source!, call.Method, new QueryState());
+
+        Assert.Equal(declaringType, implementation?.ContainingType.Name);
     }
 
     [Theory(DisplayName = "Enumeration sources follow the bound overload and retain the semantic argument order")]
@@ -402,12 +501,27 @@ public sealed class QueryValueTests
     [InlineData("new Element[2].Distinct()", "GetHashCode,Equals")]
     [InlineData("new Element[2].Distinct(EqualityComparer<Element>.Default)", "GetHashCode,Equals")]
     [InlineData("new Element[2].Distinct(ReferenceEqualityComparer.Instance)", "")]
+    [InlineData("new ShadowEquality[2].Distinct()", "")]
+    [InlineData("new ShadowEquality[1].Contains(new ShadowEquality())", "")]
+    [InlineData("new InheritedEquality[2].Distinct()", "GetHashCode,Equals")]
     [InlineData("new Element[2].Order()", "CompareTo")]
     [InlineData("new Element[2].Order(Comparer<Element>.Create(static (_, _) => 0))", "")]
+    [InlineData("new int[2].Min()", "")]
+    [InlineData("new Element[2].Min()", "CompareTo")]
+    [InlineData("new Element[2].MaxBy(static item => item)", "CompareTo")]
+    [InlineData("new Element[2].Max(static item => 0)", "")]
+    [InlineData("new Element[2].Min(Comparer<Element>.Default)", "CompareTo")]
+    [InlineData("new Element[2].ToAsyncEnumerable().MinAsync()", "CompareTo")]
     [InlineData("Array.Sort((Array)new Element[2])", "CompareTo")]
     [InlineData("Array.Sort((Array)new Element[1])", "")]
     [InlineData("Array.BinarySearch((Array)new Element[2], new Element())", "CompareTo")]
+    [InlineData("Array.BinarySearch((Array)new Element[2], 0, 0, new Element())", "")]
+    [InlineData("Array.BinarySearch(new Element[2], new Element())", "CompareTo")]
+    [InlineData("Array.Sort((Array)(length > 0 ? new Element[2] : new ValueElement[2]))", "")]
     [InlineData("Array.IndexOf(new Element[1], new Element())", "Equals")]
+    [InlineData("Array.LastIndexOf(new Element?[1], null)", "")]
+    [InlineData("new Element[2].Distinct(comparer: null)", "GetHashCode,Equals")]
+    [InlineData("Array.Empty<Element>().Union(new[] { new Element() })", "GetHashCode,Equals")]
     [InlineData("new List<Element> { new() }.LastIndexOf(new Element(), 0, 0)", "")]
     [InlineData("new Queue<Element>().Contains(new Element())", "Equals")]
     [InlineData("new LinkedList<Element>().Find(new Element())", "Equals")]
@@ -434,6 +548,9 @@ public sealed class QueryValueTests
     [InlineData("new Element().Equals(new Element())", "")]
     [InlineData("new Lookup().Compare(new Element(), new Element())", "")]
     [InlineData("Lookup.CaseComparer.Compare(new Element(), new Element())", "")]
+    [InlineData("object.Equals(new Element(), new Element())", "")]
+    [InlineData("((System.Collections.IEqualityComparer)EqualityComparer<Element>.Default).GetHashCode(new Element())", "GetHashCode")]
+    [InlineData("EqualityComparer<(Element, int)>.Default.GetHashCode((new Element(), 0))", "GetHashCode")]
     public void DirectDefaultComparison(string expression, string expected)
     {
         var (evaluator, operation) = BindExpression(expression);
@@ -923,6 +1040,22 @@ public sealed class QueryValueTests
                 public bool Equals(ValueElement other) => true;
                 public override int GetHashCode() => 0;
             }
+            internal class ShadowEqualityBase
+            {
+                public new virtual bool Equals(object? other) => false;
+                public new virtual int GetHashCode() => 0;
+            }
+            internal sealed class ShadowEquality : ShadowEqualityBase
+            {
+                public override bool Equals(object? other) => true;
+                public override int GetHashCode() => 1;
+            }
+            internal class ObjectEquality
+            {
+                public override bool Equals(object? other) => false;
+                public override int GetHashCode() => 0;
+            }
+            internal sealed class InheritedEquality : ObjectEquality;
             internal sealed class Lookup
             {
                 internal bool TryGetValue(int key, out string? value) { value = null; return false; }
@@ -941,9 +1074,22 @@ public sealed class QueryValueTests
                 internal static IEnumerable<int> AsEnumerable(int[] values) => values;
                 internal static Span<int> AsSpan(int[] values) => values.AsSpan();
                 internal static T Identity<T>(T value) => value;
+                internal static void Vararg(int[] first, __arglist) { }
                 internal int[] ToArray() => [];
                 internal int[] FindAll(Predicate<int> predicate) => [];
                 internal void CopyTo(int[] array) { }
+                internal bool TryCopyTo(int[] array) => false;
+                internal static ref int GetReference(int[] values) => ref values[0];
+                internal static ref TValue GetValueRefOrNullRef<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key) where TKey : notnull =>
+                    ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
+                internal static ref TValue GetValueRefOrAddDefault<TValue>(Dictionary<int, TValue> dictionary, int key) =>
+                    ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
+                internal static TValue? GetValueRefOrAddDefault<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key, out bool exists)
+                    where TKey : notnull
+                {
+                    exists = dictionary.TryGetValue(key, out var value);
+                    return value;
+                }
                 internal static int[] GetSubArray(int[] source, Range range) => [];
                 internal static T[] CreateRange<T>(T[] source) => [];
             }

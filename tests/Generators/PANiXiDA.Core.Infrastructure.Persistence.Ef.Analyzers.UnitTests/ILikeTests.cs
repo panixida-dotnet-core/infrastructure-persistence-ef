@@ -79,8 +79,10 @@ public sealed class ILikeTests
         Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
-    [Fact(DisplayName = "An extension with the Npgsql metadata name in a different assembly is ignored")]
-    public async Task RejectsProviderLookalike()
+    [Theory(DisplayName = "An extension with the Npgsql metadata name is ignored when the assembly identity differs")]
+    [InlineData("Sample.Game.Presentation")]
+    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL")]
+    public async Task RejectsProviderLookalike(string assemblyName)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Search.cs", """
             namespace Microsoft.EntityFrameworkCore;
@@ -92,7 +94,26 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string value) => NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value, "literal");
             }
-            """)], ["ilike"], "Sample.Game.Presentation");
+            """)], ["ilike"], assemblyName);
+
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "Incomplete ILIKE calls in the editor do not supply bound arguments")]
+    [InlineData("EF.Functions.ILike()")]
+    [InlineData("EF.Functions.ILike(value)")]
+    [InlineData("EF.Functions.ILike(value, )")]
+    [InlineData("EF.Functions.ILike(matchExpression: value, unknown: \"%\")")]
+    [InlineData("EF.Functions.ILike(matchExpression: value, pattern: Missing)")]
+    public async Task IncompleteProviderCall(string expression)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Search.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string value) => {{expression}};
+            }
+            """)], ["ilike"], "Sample.Game.Presentation", compile: false);
 
         Assert.Empty(diagnostics);
     }
