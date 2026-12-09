@@ -28,6 +28,12 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private static readonly ImmutableHashSet<string> s_collectionInsertions =
         ["Add", "AddRange", "Insert", "InsertRange", "UnionWith", "SymmetricExceptWith"];
 
+    private static readonly ImmutableHashSet<OperationKind> s_branchingOperationKinds =
+    [
+        OperationKind.Conditional, OperationKind.Coalesce, OperationKind.ConditionalAccess, OperationKind.SwitchExpression,
+        OperationKind.Throw, OperationKind.Await
+    ];
+
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
     {
         return new QueryFlow(graph, evaluator, cancellationToken, new Functions())
@@ -360,7 +366,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             BinaryOperatorKind.Multiply when decimalArithmetic => CanIncreaseMagnitude(DecimalConstant(left)) && CanIncreaseMagnitude(DecimalConstant(right)),
             BinaryOperatorKind.Divide when decimalArithmetic => DecimalConstant(right) is not (<= -1m or >= 1m),
             BinaryOperatorKind.Remainder when decimalArithmetic => DecimalConstant(right) is null or 0m,
-            _ => !decimalArithmetic && (CanFailDivision(kind, left, right) || (checkedRange && HasThrowingArithmetic(type)))
+            BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder => CanFailIntegralDivision(left, right),
+            _ => !decimalArithmetic && checkedRange && HasThrowingArithmetic(type)
         };
 
         static bool CanIncreaseMagnitude(decimal? multiplier) => multiplier is not (>= -1m and <= 1m);
@@ -387,9 +394,25 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             && TypeInitializer(type.OriginalDefinition).MayThrow;
     }
 
-    private static bool CanFailDivision(BinaryOperatorKind kind, IOperation left, IOperation right) =>
-        kind is BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder
-        && HasThrowingArithmetic(ArithmeticType(left.Type)) && HasThrowingArithmetic(ArithmeticType(right.Type));
+    private static bool CanFailIntegralDivision(IOperation left, IOperation right)
+    {
+        var divisorType = ArithmeticType(right.Type);
+        if (!HasThrowingArithmetic(ArithmeticType(left.Type)) || !HasThrowingArithmetic(divisorType))
+        {
+            return false;
+        }
+
+        var divisor = right is IConversionOperation { Conversion.IsNullable: true, OperatorMethod: null } lift
+            && PersistenceSymbols.Equal(divisorType, lift.Operand.Type) ? lift.Operand : right;
+        return divisor.ConstantValue.Value switch
+        {
+            int value => value is 0 or -1,
+            long value => value is 0L or -1L,
+            uint value => value == 0U,
+            ulong value => value == 0UL,
+            _ => true
+        };
+    }
 
     private static bool CanFailCast(IConversionOperation conversion)
     {
@@ -2667,9 +2690,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         return input;
 
-        static bool RequiresFlowGraph(IOperation operation) => operation.Kind is OperationKind.Conditional or OperationKind.Coalesce
-            or OperationKind.ConditionalAccess or OperationKind.SwitchExpression or OperationKind.Throw or OperationKind.Await
-            || operation is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr };
+        static bool RequiresFlowGraph(IOperation operation) => s_branchingOperationKinds.Contains(operation.Kind)
+            || (operation.Kind == OperationKind.Binary
+                && ((IBinaryOperation)operation).OperatorKind is BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr);
     }
 
     private IEnumerable<ImmutableArray<IOperation?>> DelegateInvocationLists(

@@ -18,6 +18,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private static readonly Regex s_compositeFormatItems = new(
         @"\{\{|\}\}|\{(?<index>[0-9]+) *(?:, *(?<alignment>-?[0-9]+) *)?(?::[^{}]*)?\}|[{}]", RegexOptions.CultureInvariant);
 
+    private static readonly ImmutableHashSet<MethodKind> s_analyzableMethodKinds =
+    [
+        MethodKind.Ordinary, MethodKind.Constructor, MethodKind.StaticConstructor, MethodKind.PropertyGet, MethodKind.PropertySet,
+        MethodKind.EventAdd, MethodKind.EventRemove, MethodKind.Conversion, MethodKind.UserDefinedOperator, MethodKind.ExplicitInterfaceImplementation
+    ];
+
     private readonly ImmutableDictionary<ITypeParameterSymbol, ITypeSymbol> _typeArguments =
         ImmutableDictionary.Create<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
 
@@ -321,13 +327,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IMethodSymbol? SourceHelper(IMethodSymbol? method, bool dispatchResolved = false)
     {
-        if (method is not
-            {
-                MethodKind: MethodKind.Ordinary or MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.PropertyGet or MethodKind.PropertySet
-                    or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.Conversion or MethodKind.UserDefinedOperator
-                    or MethodKind.ExplicitInterfaceImplementation,
-                IsAbstract: false, IsExtern: false
-            }
+        if (method is not { IsAbstract: false, IsExtern: false } || !s_analyzableMethodKinds.Contains(method.MethodKind)
             || (!dispatchResolved && DispatchesVirtually(method) && !method.ContainingType.IsSealed))
         {
             return null;
@@ -2639,6 +2639,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 var minimumCount = name == "BinarySearch" ? 1 : 2;
                 var types = InputOrigins(call.Source, state).Where(origin => (KnownElementCount(origin) ?? minimumCount) >= minimumCount)
+                    .SelectMany(origin => state.CopiedElementOrigins(origin).Prepend(origin))
                     .Select(origin => origin.Type).OfType<IArrayTypeSymbol>()
                     .Where(type => type.Rank == 1).Select(type => ResolveTypeParameter(type.ElementType)).OfType<INamedTypeSymbol>()
                     .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);

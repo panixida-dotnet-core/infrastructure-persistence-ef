@@ -890,14 +890,29 @@ public sealed class PersistenceCodeFixTests
     public async Task DeclinesDocumentWithoutSyntaxTree()
     {
         using var fallback = new AdhocWorkspace();
-        using var workspace = new AdhocWorkspace(new TextOnlyHost(fallback.Services));
-        var project = workspace.AddProject("Text project", TextOnlyHost.Language);
+        using var workspace = new AdhocWorkspace(new HostWithoutCompilation(fallback.Services, HostWithoutCompilation.PlainText));
+        var project = workspace.AddProject("Text project", HostWithoutCompilation.PlainText);
         var document = workspace.AddDocument(project.Id, "Input.txt", SourceText.From("Adapter"));
         var location = Location.Create(document.Name, new TextSpan(0, 7),
             new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 7)));
 
         Assert.False(document.SupportsSyntaxTree);
         Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PANEF091", "SealType", "true"));
+    }
+
+    [Fact(DisplayName = "A stale fix requires a semantic model even when the source can be parsed")]
+    public async Task DeclinesDocumentWithoutSemanticModel()
+    {
+        using var fallback = new AdhocWorkspace();
+        using var workspace = new AdhocWorkspace(new HostWithoutCompilation(fallback.Services, LanguageNames.CSharp));
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var cancellation = TestContext.Current.CancellationToken;
+        var root = await document.GetSyntaxRootAsync(cancellation);
+        Assert.NotNull(root);
+        var repository = Assert.Single(root.DescendantNodes().OfType<ClassDeclarationSyntax>());
+        Assert.Null(await document.GetSemanticModelAsync(cancellation));
+
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, repository.Identifier.GetLocation(), "PANEF091", "SealType", "true"));
     }
 
     private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, Location location, string id,
@@ -974,28 +989,30 @@ public sealed class PersistenceCodeFixTests
                 """));
     }
 
-    private sealed class TextOnlyHost(HostWorkspaceServices fallback) : HostServices
+    private sealed class HostWithoutCompilation(HostWorkspaceServices fallback, string language) : HostServices
     {
-        internal const string Language = "PlainText";
+        internal const string PlainText = "PlainText";
 
-        protected override HostWorkspaceServices CreateWorkspaceServices(Workspace workspace) => new TextWorkspaceServices(this, workspace, fallback);
+        protected override HostWorkspaceServices CreateWorkspaceServices(Workspace workspace) => new WorkspaceServices(this, workspace, fallback, language);
 
-        private sealed class TextWorkspaceServices(TextOnlyHost host, Workspace workspace, HostWorkspaceServices fallback) : HostWorkspaceServices
+        private sealed class WorkspaceServices(HostWithoutCompilation host, Workspace workspace, HostWorkspaceServices fallback, string language) : HostWorkspaceServices
         {
             public override HostServices HostServices => host;
             public override Workspace Workspace => workspace;
-            public override IEnumerable<string> SupportedLanguages => [Language];
-            public override bool IsSupported(string languageName) => languageName == Language;
-            public override HostLanguageServices GetLanguageServices(string languageName) => new TextLanguageServices(this, languageName);
+            public override IEnumerable<string> SupportedLanguages => [language];
+            public override bool IsSupported(string languageName) => languageName == language;
+            public override HostLanguageServices GetLanguageServices(string languageName) => new LanguageServices(this, languageName,
+                fallback.IsSupported(languageName) ? fallback.GetLanguageServices(languageName) : null);
             public override TWorkspaceService? GetService<TWorkspaceService>() where TWorkspaceService : default => fallback.GetService<TWorkspaceService>();
             public override IEnumerable<TLanguageService> FindLanguageServices<TLanguageService>(MetadataFilter filter) => [];
         }
 
-        private sealed class TextLanguageServices(HostWorkspaceServices workspace, string language) : HostLanguageServices
+        private sealed class LanguageServices(HostWorkspaceServices workspace, string language, HostLanguageServices? fallback) : HostLanguageServices
         {
             public override HostWorkspaceServices WorkspaceServices => workspace;
             public override string Language => language;
-            public override TLanguageService? GetService<TLanguageService>() where TLanguageService : default => default;
+            public override TLanguageService? GetService<TLanguageService>() where TLanguageService : default =>
+                fallback is not null && typeof(TLanguageService).Name != "ICompilationFactoryService" ? fallback.GetService<TLanguageService>() : default;
         }
     }
 

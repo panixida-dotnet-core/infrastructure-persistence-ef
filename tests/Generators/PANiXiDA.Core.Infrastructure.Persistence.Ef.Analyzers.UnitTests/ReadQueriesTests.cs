@@ -1735,6 +1735,11 @@ public sealed class ReadQueriesTests
     [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel());", "PANEF143")]
     [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "PANEF143")]
     [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel(), System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray());", "PANEF143")]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray().Clone());", "PANEF143")]
+    [InlineData("Array.Sort((Array)new object[] { items[0], items[1] });", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch((Array)items.Cast<object>().ToArray(), new object());", "PANEF143")]
+    [InlineData("Array.Sort((Array)new object[] { new HeroReadModel(), new HeroReadModel() });", "")]
     [InlineData("Array.Sort((Array)new HeroReadModel[1]);", "")]
     public async Task DefaultNongenericOrderingComparer(string operation, string expected)
     {
@@ -2874,6 +2879,29 @@ public sealed class ReadQueriesTests
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
+    }
+
+    [Theory(DisplayName = "An incomplete pattern does not erase query evidence in exception analysis")]
+    [InlineData("[1]")]
+    [InlineData("{ Missing: var value }")]
+    public async Task IncompletePatternExceptionalPaths(string pattern)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(object? source)
+            {
+                var sorted = {{Sorted}};
+                var unsorted = {{Project}};
+                var query = sorted;
+                void Update()
+                {
+                    query = unsorted;
+                    _ = source is {{pattern}};
+                    query = sorted;
+                }
+                try { Update(); } catch { }
+                return query.ToArray();
+            }
+            """, "", compile: false);
     }
 
     [Theory(DisplayName = "Dictionary indexers use the comparer stored by the actual dictionary")]
@@ -5628,6 +5656,20 @@ public sealed class ReadQueriesTests
     [InlineData("_ = checked(value - 1);", "", "PANEF143")]
     [InlineData("_ = checked(value * 2);", "", "PANEF143")]
     [InlineData("_ = checked(value / divisor);", "", "PANEF143")]
+    [InlineData("_ = checked(value / 2);", "", "")]
+    [InlineData("_ = value / -2;", "", "")]
+    [InlineData("_ = value % 2;", "", "")]
+    [InlineData("_ = value / -1;", "", "PANEF143")]
+    [InlineData("_ = value % -1;", "", "PANEF143")]
+    [InlineData("_ = wide % -1L;", "", "PANEF143")]
+    [InlineData("_ = checked(wide / 2L);", "", "")]
+    [InlineData("_ = checked(unsigned / 2u);", "", "")]
+    [InlineData("_ = wideUnsigned % 2UL;", "", "")]
+    [InlineData("_ = checked(optional / (int?)2);", "", "")]
+    [InlineData("_ = optional / unchecked((int?)4294967295L);", "", "PANEF143")]
+    [InlineData("_ = optional / unchecked((int?)wideOptional);", "", "PANEF143")]
+    [InlineData("checked { value /= 2; }", "", "")]
+    [InlineData("checked { value %= -1; }", "", "PANEF143")]
     [InlineData("_ = checked(value >> divisor);", "", "")]
     [InlineData("_ = checked(value & divisor);", "", "")]
     [InlineData("_ = checked(-value);", "", "PANEF143")]
@@ -5664,7 +5706,7 @@ public sealed class ReadQueriesTests
     public async Task CheckedOverflowPaths(string statement, string handler, string expected, bool checkOverflow = false)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(int value, DayOfWeek day, int? optional, int divisor)
+            public HeroReadModel[] Read(int value, DayOfWeek day, int? optional, int divisor, long wide, long? wideOptional, uint unsigned, ulong wideUnsigned)
             {
                 var sorted = {{Sorted}};
                 var candidate = {{Project}};
@@ -6392,6 +6434,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Control flow in a nested action preserves evidence for the independent returned query")]
     [InlineData("choice ? 1 : 0", Project, "PANEF143")]
     [InlineData("choice ? 1 : 0", Sorted, "")]
+    [InlineData("number.GetValueOrDefault() + 1", Sorted, "")]
     [InlineData("number ?? 0", Sorted, "")]
     [InlineData("Convert.ToInt32(choice && number.HasValue)", Sorted, "")]
     [InlineData("Convert.ToInt32(choice || number.HasValue)", Sorted, "")]
@@ -7259,6 +7302,23 @@ public sealed class ReadQueriesTests
             public HeroReadModel[] Read(PaginationParameters page) => ApplyPagination({{Sorted}}, page).ToArray();
             protected override partial IQueryable<T> ApplyPagination<T>(IQueryable<T> query, PaginationParameters page);
             protected override partial IQueryable<T> ApplyPagination<T>(IQueryable<T> query, PaginationParameters page) => {{body}};
+            """, expected);
+    }
+
+    [Theory(DisplayName = "A pagination delegate keeps the distinction between base and virtual dispatch")]
+    [InlineData("base.ApplyPagination<HeroReadModel>", "")]
+    [InlineData("ApplyPagination<HeroReadModel>", "PANEF143")]
+    [InlineData("this.ApplyPagination<HeroReadModel>", "PANEF143")]
+    public async Task PaginationMethodGroupDispatch(string method, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(PaginationParameters page)
+            {
+                Func<IQueryable<HeroReadModel>, PaginationParameters, IQueryable<HeroReadModel>> paginate = {{method}};
+                return paginate({{Sorted}}, page).ToArray();
+            }
+
+            protected override IQueryable<T> ApplyPagination<T>(IQueryable<T> query, PaginationParameters page) => query.Reverse();
             """, expected);
     }
 

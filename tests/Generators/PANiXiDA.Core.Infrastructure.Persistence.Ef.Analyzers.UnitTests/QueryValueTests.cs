@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
@@ -155,13 +156,20 @@ public sealed class QueryValueTests
         Assert.NotEmpty(variadic);
         Assert.Same(first, call.Argument(0));
         Assert.Same(invocation.TargetMethod.Parameters[0], call.Parameter(first));
-        Assert.Null(call.Argument(1));
+        var missing = call.Argument(1);
+        Assert.Null(missing);
+        Assert.Null(evaluator.KnownElementCount(missing));
+        Assert.False(evaluator.IsTaskExpression(missing));
+        var element = evaluator.ElementArgument(missing, state);
+        Assert.Equal(QueryEvidence.None, element.Evidence);
+        Assert.Empty(element.Origins);
         Assert.All(variadic, argument =>
         {
             Assert.Null(call.Parameter(argument));
             Assert.Empty(evaluator.CallbackArguments(call, argument, state));
             Assert.False(evaluator.IsCallbackParameter(call.Parameter(argument)));
             Assert.False(evaluator.IsEqualityComparer(call.Parameter(argument)));
+            Assert.Null(evaluator.StringSequenceElement(argument));
         });
     }
 
@@ -707,6 +715,18 @@ public sealed class QueryValueTests
 
         Assert.Equal(kind, Assert.Single(origins).Kind);
         Assert.Equal(vacuous ? QueryEvidence.Both : QueryEvidence.None, evidence);
+    }
+
+    [Fact(DisplayName = "Roslyn distinguishes a typeless null from a nullable value type or a delegate")]
+    public void TypelessNullDoesNotClassifyAsNullableOrDelegate()
+    {
+        var (_, expression) = BindExpression("(object?)null");
+        var literal = Assert.IsAssignableFrom<IConversionOperation>(expression).Operand;
+        Assert.Null(literal.Type);
+
+        Assert.True(PersistenceOperations.IsNullConstant(literal));
+        Assert.False(PersistenceSymbols.IsNullable(literal.Type));
+        Assert.False(PersistenceSymbols.IsDelegate(literal.Type));
     }
 
     [Theory(DisplayName = "Only an untyped catch or the CLR exception type covers every exception")]
