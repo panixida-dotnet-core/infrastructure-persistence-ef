@@ -50,6 +50,49 @@ public sealed class QueryValueTests
         Assert.Equal(preservesEvidence ? QueryEvidence.Both : QueryEvidence.None, evidence);
     }
 
+    [Theory(DisplayName = "A selector from a separate control-flow graph cannot establish returned query evidence")]
+    [InlineData("return value => value;", true)]
+    [InlineData("static object Identity(object value) => value; return Identity;", false)]
+    public void SelectorFromAnotherGraph(string factoryBody, bool lambda)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Selectors.cs", $$"""
+            using System;
+            using System.Linq;
+
+            internal static class Selectors
+            {
+                internal static Func<object, object> Create() { {{factoryBody}} }
+                internal static object[] Read(Func<object, object> selector, object[] sorted) => sorted.Select(selector).ToArray();
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var semantic = compilation.GetSemanticModel(tree);
+        var methods = tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        var factory = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(methods[0], cancellation));
+        var factoryGraph = ControlFlowGraph.Create(factory, cancellation);
+        var returned = Assert.Single(factoryGraph.Blocks.Select(block => block.BranchValue).OfType<IDelegateCreationOperation>());
+        if (lambda)
+        {
+            Assert.IsAssignableFrom<IFlowAnonymousFunctionOperation>(returned.Target);
+        }
+        else
+        {
+            Assert.IsAssignableFrom<IMethodReferenceOperation>(returned.Target);
+        }
+
+        var reader = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(methods[1], cancellation));
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(methods[1], cancellation));
+        var state = new QueryState();
+        state.Assign(method.Parameters[0], QueryEvidence.None, [returned.Target]);
+        state.Assign(method.Parameters[1], QueryEvidence.Both, []);
+
+        var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(reader, cancellation), method, CreateEvaluator(compilation), cancellation, state);
+
+        Assert.Equal(QueryEvidence.None, evidence);
+    }
+
     [Theory(DisplayName = "Known sequence sizes follow bound overloads and constant arguments")]
     [InlineData("new int[3]", 3)]
     [InlineData("new int[length]", null)]
@@ -656,6 +699,36 @@ public sealed class QueryValueTests
         var origins = evaluator.ElementCollectionOrigins([next], state);
 
         Assert.Same(collection, Assert.Single(origins));
+    }
+
+    [Fact(DisplayName = "Element origins ignore scalar arguments alongside a collection argument")]
+    public void BoundCollectionArgumentOrigins()
+    {
+        var (evaluator, operation) = BindExpression("Array.Copy(new[] { 1 }, new int[1], 1)", discardResult: false);
+        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var collection = call.Arguments[0];
+        var scalar = call.Arguments[2];
+        var state = new QueryState();
+
+        var origins = evaluator.ElementCollectionOrigins([collection, scalar], state);
+
+        Assert.Same(Assert.Single(evaluator.InputOrigins(collection, state)), Assert.Single(origins));
+    }
+
+    [Fact(DisplayName = "Only a bound collection receiver contributes a method group's element origins")]
+    public void BoundCollectionReceiverOrigins()
+    {
+        var (evaluator, operation) = BindExpression("(new Action(new List<int>().Reverse), new Action(GC.Collect))");
+        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
+        var bound = Assert.IsAssignableFrom<IMethodReferenceOperation>(Assert.IsAssignableFrom<IDelegateCreationOperation>(tuple.Elements[0]).Target);
+        var staticMethod = Assert.IsAssignableFrom<IMethodReferenceOperation>(Assert.IsAssignableFrom<IDelegateCreationOperation>(tuple.Elements[1]).Target);
+        var receiver = Assert.IsAssignableFrom<IObjectCreationOperation>(bound.Instance);
+        var state = new QueryState();
+        state.Assign(bound, QueryEvidence.Both, [receiver]);
+
+        var origins = evaluator.ElementCollectionOrigins([staticMethod, bound], state);
+
+        Assert.Same(receiver, Assert.Single(origins));
     }
 
     [Theory(DisplayName = "A nested tuple field uses its tracked value and independent mapping evidence")]

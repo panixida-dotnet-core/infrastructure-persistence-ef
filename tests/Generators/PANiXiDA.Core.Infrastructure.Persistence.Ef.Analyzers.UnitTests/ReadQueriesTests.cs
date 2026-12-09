@@ -1385,6 +1385,26 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Fact(DisplayName = "An incomplete comparer callback cannot prove that a returned collection kept its order")]
+    public async Task IncompleteComparerCallback()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = items.Contains(new HeroReadModel(), new PendingComparer());
+                return items;
+            }
+            """, "PANEF143", """
+            internal sealed partial class PendingComparer : IEqualityComparer<HeroReadModel>
+            {
+                public partial bool Equals(HeroReadModel? first, HeroReadModel? second);
+                public int GetHashCode(HeroReadModel value) => 0;
+            }
+            """, compile: false);
+    }
+
+
     [Theory(DisplayName = "Local enumeration follows source comparer implementations and captured receivers")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PANEF143")]
     [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
@@ -8268,6 +8288,51 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public async Task<HeroReadModel[]> Read() {{ var query = {Sorted}; {consume} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Async void writes matter when they can change the query used for the return value")]
+    [InlineData("Reset(); return query.ToArray();", "PANEF143")]
+    [InlineData("var result = query.ToArray(); Reset(); return result;", "")]
+    public async Task AsyncVoidQueryEffects(string body, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{Sorted}};
+                async void Reset()
+                {
+                    await Task.Yield();
+                    query = {{Project}};
+                }
+
+                {{body}}
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "A stored task that always faults retains the query writes seen by its await handler")]
+    [InlineData("query.ToArray()", "PANEF143")]
+    [InlineData("before", "")]
+    public async Task StoredAsyncFaultEffects(string returned, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var query = {{Sorted}};
+                var before = query.ToArray();
+                async Task Change()
+                {
+                    await Task.Yield();
+                    query = {{Project}};
+                    throw new InvalidOperationException();
+                }
+
+                var task = Change();
+                try { await task; }
+                catch (InvalidOperationException) { }
+                return {{returned}};
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Task continuations preserve mapped values from the delegate and antecedent")]
     [InlineData("await Task.CompletedTask.ContinueWith(_ => " + Project + ".First())", "")]
     [InlineData("await Task.FromResult(" + Project + ".First()).ContinueWith(task => task.Result)", "")]
@@ -8342,14 +8407,16 @@ public sealed class ReadQueriesTests
             """, "PANEF143,PANEF145");
     }
 
-    [Fact(DisplayName = "Parallel actions supplied by a caller do not affect an independent locally returned collection")]
-    public async Task ExternalParallelActions()
+    [Theory(DisplayName = "Parallel actions supplied by a caller do not affect an independent locally returned collection")]
+    [InlineData("callbacks")]
+    [InlineData("[.. callbacks]")]
+    public async Task ExternalParallelActions(string actions)
     {
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(Action[] callbacks)
             {
                 var result = {{Sorted}}.ToArray();
-                Parallel.Invoke(callbacks);
+                Parallel.Invoke({{actions}});
                 return result;
             }
             """, "");
@@ -9457,6 +9524,7 @@ public sealed class ReadQueriesTests
     [InlineData("try { _ = new Lazy<int>(() => { Factory(); throw new InvalidOperationException(); }).Value; } catch (InvalidOperationException) { }", "PANEF143")]
     [InlineData("_ = new Lazy<int>(() => Factory()).Value;", "PANEF143")]
     [InlineData("_ = unknown.Value;", "")]
+    [InlineData("_ = new Lazy<Guid>(Guid.NewGuid).Value;", "")]
     [InlineData("_ = (choice ? lazy : unknown).Value;", "PANEF143")]
     [InlineData("_ = (choice ? new Lazy<int>(factory) : lazy).Value;", "PANEF143")]
     [InlineData("try { _ = new Lazy<int>((Func<int>)null!).Value; } catch (ArgumentNullException) { }", "")]

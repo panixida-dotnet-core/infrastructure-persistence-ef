@@ -4209,7 +4209,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             if (deferredCompletion)
             {
                 var possible = state.Copy();
-                possible.Intersect(completion ?? new QueryState());
+                possible.Intersect(completion ?? possibleCompletion!);
                 if (!callback.PreservesTaskResult)
                 {
                     possible.RecordCompletion(call, state, completion, possibleCompletion, trackTaskFault ? result.EscapedException : null);
