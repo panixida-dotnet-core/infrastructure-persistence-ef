@@ -8,9 +8,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed partial class PersistenceModule
 {
-    private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _types = new(() =>
-        [.. PersistenceSymbols.Types(compilation.Assembly.GlobalNamespace).Where(type =>
-            type is { TypeKind: TypeKind.Class, IsAbstract: false })]);
+    private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _types;
 
     internal IEnumerable<INamedTypeSymbol> ReadDatabaseModels => _types.Value.Where(type =>
         BaseType(type, PersistenceSymbols.ReadDbModel) is not null);
@@ -23,6 +21,10 @@ internal sealed partial class PersistenceModule
             && Contracts(mapper, PersistenceSymbols.Mapper).Any(contract => PersistenceSymbols.Equal(contract.TypeArguments[2], model))
             && SourceDirectories(mapper).Any(folders.Contains));
     }
+
+    private ImmutableArray<INamedTypeSymbol> FindConcreteTypes() =>
+        [.. PersistenceSymbols.Types(Compilation.Assembly.GlobalNamespace).Where(type =>
+            type is { TypeKind: TypeKind.Class, IsAbstract: false })];
 
     private static IEnumerable<string> SourceDirectories(INamedTypeSymbol type) => type.DeclaringSyntaxReferences
         .Select(reference => reference.SyntaxTree.FilePath)

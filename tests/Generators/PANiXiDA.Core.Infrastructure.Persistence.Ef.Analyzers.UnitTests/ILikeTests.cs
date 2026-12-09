@@ -1,9 +1,35 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed class ILikeTests
 {
+    [Theory(DisplayName = "An in-memory source tree can apply ILIKE conventions without a physical file path")]
+    [InlineData("Sample.Game.Presentation")]
+    [InlineData(null)]
+    public async Task SourceWithoutFilePath(string? assembly)
+    {
+        var compilation = PersistenceWorkspace.Create(assembly, [("Search.cs", """
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string value) => EF.Functions.ILike(value, "literal");
+            }
+            """)]);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        compilation = compilation.ReplaceSyntaxTree(tree, tree.WithFilePath(string.Empty));
+        var cancellation = TestContext.Current.CancellationToken;
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["ilike"], includeProjectDirectory: false));
+
+        var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
+
+        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
     [Theory(DisplayName = "Generated and disabled source files do not run the ILIKE convention")]
     [InlineData("Generated/Search.cs", true)]
     [InlineData("Persistence/Core/Migrations/Search.cs", true)]
@@ -97,6 +123,30 @@ public sealed class ILikeTests
             """)], ["ilike"], assemblyName);
 
         Assert.Empty(diagnostics);
+    }
+
+    [Fact(DisplayName = "An extern alias still identifies the bound Npgsql provider method")]
+    public async Task AliasedProviderReference()
+    {
+        var compilation = PersistenceWorkspace.Create("Sample.Game.Presentation", [("Search.cs", """
+            extern alias Pg;
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string value) =>
+                    Pg::Microsoft.EntityFrameworkCore.NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value, "%");
+            }
+            """)]);
+        var provider = Assert.Single(compilation.References, reference =>
+            Path.GetFileName(reference.Display) == "Npgsql.EntityFrameworkCore.PostgreSQL.dll");
+        compilation = compilation.RemoveReferences(provider).AddReferences(provider.WithProperties(provider.Properties.WithAliases(["Pg"])));
+        var cancellation = TestContext.Current.CancellationToken;
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["ilike"]));
+
+        var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
+
+        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Incomplete ILIKE calls in the editor do not supply bound arguments")]

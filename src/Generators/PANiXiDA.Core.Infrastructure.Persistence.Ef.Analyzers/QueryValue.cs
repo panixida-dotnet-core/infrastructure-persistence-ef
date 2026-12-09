@@ -656,7 +656,6 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var argument = element switch
         {
             ISpreadOperation { ElementType: { } itemType } => DefaultValue(itemType),
-            { Syntax: ExpressionElementSyntax item } => item.Expression,
             { Syntax: ExpressionSyntax expression } => expression,
             _ => null
         };
@@ -725,14 +724,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal DeconstructionInfo Deconstruction(IDeconstructionAssignmentOperation operation)
     {
-        var semanticModel = module.Compilation.GetSemanticModel(operation.Syntax.SyntaxTree);
-        return operation.Syntax switch
-        {
-            AssignmentExpressionSyntax assignment => semanticModel.GetDeconstructionInfo(assignment),
-            ForEachVariableStatementSyntax loop => semanticModel.GetDeconstructionInfo(loop),
-            { Parent: ForEachVariableStatementSyntax loop } => semanticModel.GetDeconstructionInfo(loop),
-            _ => default
-        };
+        var syntax = operation.Syntax;
+        var semanticModel = module.Compilation.GetSemanticModel(syntax.SyntaxTree);
+        return syntax is AssignmentExpressionSyntax assignment
+            ? semanticModel.GetDeconstructionInfo(assignment)
+            : semanticModel.GetDeconstructionInfo((ForEachVariableStatementSyntax)syntax.Parent!);
     }
 
     private QueryEvidence ArrayCreation(IArrayCreationOperation array, QueryState state)
@@ -2240,22 +2236,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 return [new CallbackArgument(state.Get(keys) & QueryEvidence.Mapped, state.GetOrigins(keys)), inner];
             }
 
-            var outer = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
-                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
-            return [outer, inner];
+            return [ElementArgument(call.Source, state), inner];
         }
 
         if (IsCollectionCallbackApi(call.Method) || IsEfAsyncAction(call.Method))
         {
-            var element = new CallbackArgument(InputEvidence(call.Source, state) & QueryEvidence.Mapped,
-                call.Source is { } source ? ImmutableHashSet.Create(source) : []);
+            var element = ElementArgument(call.Source, state);
             return [.. signature.Parameters.Select(_ => element)];
         }
 
         if (call.Method.Name == "ForEach" && IsSynchronousParallel(call.Method)
             && callbackParameter.Name == "body" && call.Argument("source") is { } parallelSource)
         {
-            var element = new CallbackArgument(InputEvidence(parallelSource, state) & QueryEvidence.Mapped, ImmutableHashSet.Create<IOperation>(parallelSource));
+            var element = ElementArgument(parallelSource, state);
             return [.. signature.Parameters.Select(parameter => parameter.Ordinal == 0 ? element : new CallbackArgument(QueryEvidence.None, []))];
         }
 
@@ -2287,6 +2280,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return isAccumulator ? new CallbackArgument(QueryEvidence.None, origins, evidence) : new CallbackArgument(evidence, origins);
         }
     }
+
+    internal CallbackArgument ElementArgument(IOperation? source, QueryState state) =>
+        new(InputEvidence(source, state) & QueryEvidence.Mapped, source is null ? [] : ImmutableHashSet.Create(source));
 
     internal bool IsCallbackParameter(IParameterSymbol? parameter) => CallbackSignature(parameter?.Type) is not null;
 
@@ -2609,22 +2605,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
-        if (method.ContainingType.TypeArguments.FirstOrDefault() is { } elementType)
+        var declaredType = method.ContainingType.TypeArguments.FirstOrDefault() ?? method.TypeArguments.FirstOrDefault();
+        if (declaredType is not null)
         {
-            return elementType;
+            return declaredType;
         }
 
-        if (method.TypeArguments.FirstOrDefault() is { } typeArgument)
-        {
-            return typeArgument;
-        }
-
-        if (!IsNongenericArrayOrdering(method) || call.Source is not { } array)
-        {
-            return null;
-        }
-
-        var elementTypes = InputOrigins(array, state).Select(origin => origin.Type).OfType<IArrayTypeSymbol>()
+        var elementTypes = InputOrigins(call.Source, state).Select(origin => origin.Type).OfType<IArrayTypeSymbol>()
             .Where(type => type.Rank == 1).Select(type => type.ElementType).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
         return elementTypes.Length == 1 ? elementTypes[0] : null;
     }
@@ -2751,12 +2738,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return true;
         }
 
-        if (call.Source is not { } source)
-        {
-            return false;
-        }
-
-        var pending = new Queue<IOperation>(InputOrigins(source, state));
+        var pending = new Queue<IOperation>(InputOrigins(call.Source, state));
         var visited = new HashSet<IOperation>();
         var materialized = false;
         while (pending.Count > 0)

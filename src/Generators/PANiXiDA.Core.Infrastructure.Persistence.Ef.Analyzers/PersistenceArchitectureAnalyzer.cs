@@ -25,10 +25,9 @@ public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
         {
             var options = new PersistenceOptions(start.Options.AnalyzerConfigOptionsProvider);
             var module = new PersistenceModule(start.Compilation, options);
-            var ilike = start.Compilation.GetTypeByMetadataName(PersistenceSymbols.NpgsqlFunctions);
-            if (ilike is not null && PersistenceSymbols.IsNpgsqlFunctions(ilike))
+            if (start.Compilation.SourceModule.ReferencedAssemblySymbols.Any(PersistenceSymbols.IsNpgsqlAssembly))
             {
-                start.RegisterOperationAction(operation => ILikeConventions.Analyze(operation, options, ilike), OperationKind.Invocation);
+                start.RegisterOperationAction(operation => ILikeConventions.Analyze(operation, options), OperationKind.Invocation);
             }
 
             if (!module.IsInfrastructure)

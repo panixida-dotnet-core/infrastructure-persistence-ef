@@ -119,6 +119,8 @@ public sealed class QueryValueTests
     [InlineData("Task.Factory.StartNew(static state => state, values)", "function", "None")]
     [InlineData("Task.CompletedTask.ContinueWith(static (_, state) => state, values)", "continuationFunction", "Both,None")]
     [InlineData("values.AsQueryable().Where(static (value, index) => value > index)", "predicate", "Mapped,None")]
+    [InlineData("values.ToAsyncEnumerable().Where(static (value, cancellationToken) => new ValueTask<bool>(value > 0))", "predicate", "Mapped,None")]
+    [InlineData("values.ToAsyncEnumerable().Select(static (value, index) => value + index)", "selector", "Mapped,None")]
     [InlineData("values.AsQueryable().ForEachAsync(static _ => { })", "action", "Mapped")]
     [InlineData("new List<int>().ConvertAll(static value => value)", "converter", "Mapped")]
     public void CallbackInputs(string expression, string argumentName, string expected)
@@ -372,6 +374,25 @@ public sealed class QueryValueTests
         Assert.Equal(assigned ? [value.Elements[0]] : [], origins);
     }
 
+    [Fact(DisplayName = "Cyclic aliases retain an independently reachable linked-list origin")]
+    public void CyclicLinkedListAliases()
+    {
+        var (evaluator, operation) = BindExpression("(new LinkedList<int>(), node.Next, node.Previous, linked.First)");
+        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
+        var collection = tuple.Elements[0];
+        var next = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[1]);
+        var previous = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[2]);
+        var first = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[3]);
+        var state = new QueryState();
+        state.StoreEvaluation(next.Instance!, QueryEvidence.None, [previous, first]);
+        state.StoreEvaluation(previous.Instance!, QueryEvidence.None, [next, first]);
+        state.StoreEvaluation(first.Instance!, QueryEvidence.Both, [collection]);
+
+        var origins = evaluator.ElementCollectionOrigins([next], state);
+
+        Assert.Same(collection, Assert.Single(origins));
+    }
+
     [Theory(DisplayName = "A nested tuple field uses its tracked value and independent mapping evidence")]
     [InlineData(true)]
     [InlineData(false)]
@@ -393,6 +414,76 @@ public sealed class QueryValueTests
         Assert.Equal(tracked, found);
         Assert.Equal(tracked ? QueryEvidence.Mapped : QueryEvidence.None, evidence);
         Assert.True(origins.SetEquals(tracked ? [tuple.Elements[1]] : []));
+    }
+
+    [Theory(DisplayName = "Long tuple symbols distinguish flattened elements from their backing Rest field")]
+    [InlineData("(1, 2, 3, 4, 5, 6, 7, Eighth: 8).Eighth", 7)]
+    [InlineData("(1, 2, 3, 4, 5, 6, 7, Eighth: 8).Item8", 7)]
+    [InlineData("(1, 2, 3, 4, 5, 6, 7, 8).Rest", -1)]
+    public void LongTupleElementIndex(string expression, int expected)
+    {
+        var (_, operation) = BindExpression(expression);
+        var field = Assert.IsAssignableFrom<IFieldReferenceOperation>(operation);
+
+        Assert.Equal(expected, QueryValue.TupleElementIndex(field.Field));
+    }
+
+    [Fact(DisplayName = "An evaluated tuple parameter reads its captured component evidence")]
+    public void CapturedTupleParameter()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Values.cs", """
+            internal static class Values
+            {
+                internal static (int First, int Second) Read((int First, int Second) input) => input;
+            }
+            """)]);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var input = Assert.IsAssignableFrom<IParameterReferenceOperation>(compilation.GetSemanticModel(tree).GetOperation(method.ExpressionBody!.Expression, cancellation));
+        var state = new QueryState();
+        state.Assign(state.TupleStorage(input.Parameter, 1), QueryEvidence.Mapped, [input]);
+
+        var found = CreateEvaluator(compilation).TryTupleElement(input, 1, state, out var evidence, out var origins);
+
+        Assert.True(found);
+        Assert.Equal(QueryEvidence.Mapped, evidence);
+        Assert.Same(input, Assert.Single(origins));
+    }
+
+    [Theory(DisplayName = "Only a reduced extension method group has a separately evaluated receiver")]
+    [InlineData("Func<IEnumerable<int>>", "values.Reverse", true)]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>>", "Enumerable.Reverse", false)]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>>", "Reverse", false)]
+    public void ExtensionMethodGroupReceiver(string delegateType, string expression, bool reduced)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Values.cs", $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            internal static class Values
+            {
+                internal static IEnumerable<T> Reverse<T>(this IEnumerable<T> values) => values;
+                internal static {{delegateType}} Read(IEnumerable<int> values) => {{expression}};
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>(), declaration => declaration.Identifier.ValueText == "Read");
+        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation));
+        var reference = Assert.Single(body.Descendants().OfType<IMethodReferenceOperation>());
+
+        var receiver = CreateEvaluator(compilation).ReducedMethodReceiver(reference, cancellation);
+
+        if (reduced)
+        {
+            Assert.Equal("values", Assert.IsAssignableFrom<IParameterReferenceOperation>(receiver).Parameter.Name);
+        }
+        else
+        {
+            Assert.Null(receiver);
+        }
     }
 
     [Theory(DisplayName = "Dynamic member resolution follows public instance state and derived hiding")]
@@ -514,6 +605,10 @@ public sealed class QueryValueTests
     [InlineData("new Element[2].ToAsyncEnumerable().MinAsync()", "CompareTo")]
     [InlineData("Array.Sort((Array)new Element[2])", "CompareTo")]
     [InlineData("Array.Sort((Array)new Element[1])", "")]
+    [InlineData("Array.Sort((Array)new Element[2, 2])", "")]
+    [InlineData("new List<Element> { new(), new() }.Sort()", "CompareTo")]
+    [InlineData("new List<Element> { new(), new() }.Sort(static (_, _) => 0)", "")]
+    [InlineData("new Element[2].AsSpan().Sort()", "CompareTo")]
     [InlineData("Array.BinarySearch((Array)new Element[2], new Element())", "CompareTo")]
     [InlineData("Array.BinarySearch((Array)new Element[2], 0, 0, new Element())", "")]
     [InlineData("Array.BinarySearch(new Element[2], new Element())", "CompareTo")]
@@ -756,6 +851,7 @@ public sealed class QueryValueTests
     [InlineData("Numbers", "1.0", "double")]
     [InlineData("Numbers", ".. new[] { 1.0 }", "double")]
     [InlineData("Numbers", ".. missing", null, true)]
+    [InlineData("Numbers", "missing", null, true)]
     [InlineData("int[]", "1", null)]
     [InlineData("int[]", ".. new[] { 1 }", null)]
     public void CollectionAddBinding(string target, string element, string? expected, bool incomplete = false)

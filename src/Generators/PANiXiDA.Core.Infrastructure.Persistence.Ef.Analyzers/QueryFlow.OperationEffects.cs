@@ -198,6 +198,7 @@ internal sealed partial class QueryFlow
                 break;
             case OperationKind.Spread:
                 var spread = (ISpreadOperation)operation;
+                evaluator.CaptureEvaluation(spread.Operand, state);
                 ApplyDeferredEffects(spread.Operand, state, exceptional);
                 var sources = evaluator.InputOrigins(spread.Operand, state);
                 if (sources.Count == 1 && state.GetTaskGroup(sources.Single()) is { IsEmpty: false } tasks)
@@ -394,7 +395,7 @@ internal sealed partial class QueryFlow
         if (evaluator.SourceHelper(method, dispatchResolved: !invocation.IsVirtual) is { } helper)
         {
             state.Forget(invocation);
-            state.ReplaceWith(AnalyzeSourceHelper(helper, invocation, state, exceptional: exceptional) ?? UnknownCallEffects(invocation, state));
+            state.ReplaceWith(AnalyzeSourceHelper(helper, method, invocation, state, invocation.Instance, exceptional: exceptional) ?? UnknownCallEffects(invocation, state));
             return;
         }
 
@@ -416,7 +417,7 @@ internal sealed partial class QueryFlow
         var constructor = creation.Constructor!;
         if (evaluator.SourceHelper(constructor) is { } sourceConstructor)
         {
-            state.ReplaceWith(AnalyzeSourceHelper(sourceConstructor, creation, state, receiver: creation, exceptional: exceptional)
+            state.ReplaceWith(AnalyzeSourceHelper(sourceConstructor, constructor, creation, state, receiver: creation, exceptional: exceptional)
                 ?? UnknownCallEffects(creation, state));
         }
         else
@@ -464,13 +465,14 @@ internal sealed partial class QueryFlow
 
     private void ApplyTuple(ITupleOperation literal, QueryState state)
     {
+        var fields = (literal.Type as INamedTypeSymbol)?.TupleElements ?? [];
         for (var componentIndex = 0; componentIndex < literal.Elements.Length; componentIndex++)
         {
             var component = literal.Elements[componentIndex];
             Assign(state, ((IOperation)literal, componentIndex), component);
-            if (literal.Type is INamedTypeSymbol { IsTupleType: true } tupleType && componentIndex < tupleType.TupleElements.Length)
+            if (!fields.IsDefaultOrEmpty)
             {
-                var slot = new ObjectMember(literal, TupleMember(tupleType.TupleElements[componentIndex]));
+                var slot = new ObjectMember(literal, TupleMember(fields[componentIndex]));
                 Assign(state, slot, component);
                 if (UsesValueMemberStorage(component.Type))
                 {

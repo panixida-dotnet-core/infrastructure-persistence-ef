@@ -104,6 +104,25 @@ public sealed class PersistenceCodeFixTests
         Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
     }
 
+    [Fact(DisplayName = "An ILIKE fix preserves an extern alias and the selected provider overload")]
+    public async Task NamesArgumentsWithExternAlias()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = "extern alias Pg;\n" + ILike.Replace("EF.Functions.ILike(value,",
+            "Pg::Microsoft.EntityFrameworkCore.NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value,", StringComparison.Ordinal);
+        var original = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
+        var provider = Assert.Single(original.Project.MetadataReferences, reference =>
+            Path.GetFileName(reference.Display) == "Npgsql.EntityFrameworkCore.PostgreSQL.dll");
+        var document = original.Project.RemoveMetadataReference(provider)
+            .AddMetadataReference(provider.WithProperties(provider.Properties.WithAliases(["Pg"]))).GetDocument(original.Id)!;
+
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF146")));
+
+        var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("Pg::Microsoft.EntityFrameworkCore.NpgsqlDbFunctionsExtensions.ILike(EF.Functions, matchExpression: value, pattern:", updated.ToString());
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+    }
+
     [Theory(DisplayName = "Naming ILIKE arguments retains existing names, receiver and evaluation order")]
     [InlineData("""EF.Functions.ILike(matchExpression: value, $"%{value.Trim()}%")""")]
     [InlineData("""EF.Functions.ILike(value, pattern: $"%{value.Trim()}%")""")]
@@ -630,6 +649,39 @@ public sealed class PersistenceCodeFixTests
         }
 
         Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
+    [Fact(DisplayName = "Renaming a repository cannot collide with an existing child namespace")]
+    public async Task RenameChildNamespaceCollision()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository + "\n" + """
+            namespace HeroesRepository
+            {
+                internal sealed class Settings;
+            }
+            internal static class Use
+            {
+                internal static OldRepository Create() => new();
+                internal static HeroesRepository.Settings ReadSettings() => new();
+            }
+            """);
+
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
+    [Fact(DisplayName = "A semantic rename respects an unresolved conflict already marked by the workspace")]
+    public async Task RenameWithWorkspaceConflict()
+    {
+        using var workspace = new AdhocWorkspace();
+        var cancellation = TestContext.Current.CancellationToken;
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var root = (await document.GetSyntaxRootAsync(cancellation))!;
+        var marker = Assert.Single(root.DescendantNodes().OfType<ClassDeclarationSyntax>(), node => node.Identifier.ValueText == "Hero");
+        var conflicting = document.WithSyntaxRoot(root.ReplaceNode(marker,
+            marker.WithAdditionalAnnotations(ConflictAnnotation.Create("Unresolved workspace conflict"))));
+
+        Assert.Empty(await GetActionsAsync(conflicting, "PANEF073"));
     }
 
     [Fact(DisplayName = "File-local repositories are left for manual correction")]

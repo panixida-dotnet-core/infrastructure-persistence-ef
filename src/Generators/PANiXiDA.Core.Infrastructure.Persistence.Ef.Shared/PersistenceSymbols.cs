@@ -32,12 +32,13 @@ internal static class PersistenceSymbols
     internal const string Configuration = MicrosoftEf + "IEntityTypeConfiguration`1";
     internal const string Migration = MicrosoftEf + "Migrations.Migration";
     internal const string Snapshot = MicrosoftEf + "Infrastructure.ModelSnapshot";
-    internal const string NpgsqlFunctions = MicrosoftEf + "NpgsqlDbFunctionsExtensions";
-
+    private const string NpgsqlFunctions = MicrosoftEf + "NpgsqlDbFunctionsExtensions";
     private const string NpgsqlAssembly = "Npgsql.EntityFrameworkCore.PostgreSQL";
 
-    internal static bool IsNpgsqlFunctions(INamedTypeSymbol type) => type.ContainingAssembly.Identity is { Name: NpgsqlAssembly } identity
-        && identity.PublicKeyToken.AsSpan().SequenceEqual<byte>([0x5d, 0x8b, 0x90, 0xd5, 0x2f, 0x46, 0xfd, 0xa7])
+    internal static bool IsNpgsqlAssembly(IAssemblySymbol assembly) => assembly.Identity is { Name: NpgsqlAssembly } identity
+        && identity.PublicKeyToken.AsSpan().SequenceEqual<byte>([0x5d, 0x8b, 0x90, 0xd5, 0x2f, 0x46, 0xfd, 0xa7]);
+
+    internal static bool IsNpgsqlFunctions(INamedTypeSymbol type) => IsNpgsqlAssembly(type.ContainingAssembly)
         && type.ToDisplayString() == NpgsqlFunctions;
 
     internal static bool Equal(ISymbol? left, ISymbol? right)

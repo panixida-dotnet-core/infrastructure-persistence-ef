@@ -12,11 +12,11 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal static class ILikeConventions
 {
-    internal static void Analyze(OperationAnalysisContext context, PersistenceOptions options, INamedTypeSymbol extensions)
+    internal static void Analyze(OperationAnalysisContext context, PersistenceOptions options)
     {
         var call = (IInvocationOperation)context.Operation;
         var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
-        if (method.Name != "ILike" || !PersistenceSymbols.IsDefinition(method.ContainingType, extensions)
+        if (method.Name != "ILike" || !PersistenceSymbols.IsNpgsqlFunctions(method.ContainingType)
             || !options.Enabled(call.Syntax.SyntaxTree, PersistenceOptions.ILike) || !options.IsAuthorSource(call.Syntax.SyntaxTree))
         {
             return;
