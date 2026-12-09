@@ -2423,6 +2423,30 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "A derived record prints members stored on its base instance")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task SynthesizedRecordPrintingFromBaseStorage(string model, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var derived = new Display({{model}});
+                _ = $"{derived}";
+                return items;
+            }
+            """, expected, """
+            internal record BaseDisplay(HeroReadModel Entry);
+            internal sealed record Display(HeroReadModel Value) : BaseDisplay(Value);
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { SortKey++; return "hero"; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Generic string joining prints the actual stored members of record elements")]
     [InlineData("items[0]", "PANEF143")]
     [InlineData("new HeroReadModel()", "")]
@@ -2690,6 +2714,39 @@ public sealed class ReadQueriesTests
             internal sealed record Derived : BaseRecord
             {
                 {{derivedMembers}}
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Synthesized equality and hashing observe fields introduced by a base record")]
+    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.GetHashCode(value);", "items[0]", "PANEF143")]
+    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.GetHashCode(value);", "new HeroReadModel()", "")]
+    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.Equals(value, new DerivedEntry(new HeroReadModel()));", "items[0]", "PANEF143")]
+    public async Task SynthesizedBaseRecordFieldComparer(string operation, string model, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var value = new DerivedEntry({{model}});
+                {{operation}}
+                return items;
+            }
+            """, expected, """
+            internal record BaseEntry
+            {
+                private readonly HeroReadModel _entry;
+                protected BaseEntry(HeroReadModel entry) => _entry = entry;
+            }
+            internal sealed record DerivedEntry : BaseEntry
+            {
+                public DerivedEntry(HeroReadModel entry) : base(entry) { }
+            }
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override int GetHashCode() => ++SortKey;
+                public bool Equals(HeroReadModel? other) => ++SortKey == other?.SortKey;
             }
             """);
     }
@@ -3002,6 +3059,26 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, "", compile: false);
+    }
+
+    [Theory(DisplayName = "A captured list slice aliases its elements and keeps an independent list separate")]
+    [InlineData("items.ToList()", "PANEF143")]
+    [InlineData("new List<HeroReadModel> { new() }", "")]
+    public async Task BoundListSliceContents(string source, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var list = {{source}};
+                if (list is [.. var contents] && contents.Count > 0)
+                {
+                    contents[0].SortKey++;
+                }
+
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Dictionary indexers use the comparer stored by the actual dictionary")]
@@ -4100,6 +4177,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "A tuple value is captured before subsequent arguments while a ref follows storage")]
     [InlineData("ReadCopy(choice ? first : second, Replace())", "")]
     [InlineData("ReadRef(ref (choice ? ref first : ref second), Replace())", "PANEF143")]
+    [InlineData("ReadIn(in first, Replace())", "PANEF143")]
+    [InlineData("ReadIn(in first, 0)", "")]
+    [InlineData("ReadIn((first.Query, 0), Replace())", "")]
     public async Task ConditionalTupleArgument(string call, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4118,6 +4198,7 @@ public sealed class ReadQueriesTests
             }
             private static HeroReadModel[] ReadCopy((IQueryable<HeroReadModel> Query, int Marker) value, int ignored) => value.Query.ToArray();
             private static HeroReadModel[] ReadRef(ref (IQueryable<HeroReadModel> Query, int Marker) value, int ignored) => value.Query.ToArray();
+            private static HeroReadModel[] ReadIn(in (IQueryable<HeroReadModel> Query, int Marker) value, int ignored) => value.Query.ToArray();
             """, expected);
     }
 
@@ -5328,6 +5409,31 @@ public sealed class ReadQueriesTests
                 return find(candidate, out var matched) ? matched : null;
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "Collection expressions apply the available partial Add implementation")]
+    [InlineData("", "")]
+    [InlineData("partial void Add(HeroReadModel model) => model.SortKey++;", "PANEF143")]
+    public async Task CollectionExpressionPartialAdd(string implementation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Inbox.Store(items[0]);
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial class Inbox : IEnumerable<HeroReadModel>
+            {
+                internal static void Store(HeroReadModel model) { Inbox inbox = [model]; }
+                partial void Add(HeroReadModel model);
+                {{implementation}}
+                public IEnumerator<HeroReadModel> GetEnumerator() => Enumerable.Empty<HeroReadModel>().GetEnumerator();
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
     }
 
     [Theory(DisplayName = "A collection expression targeting a set retains mapping without inheriting ordering")]
@@ -9465,6 +9571,8 @@ public sealed class ReadQueriesTests
         "if (_counted()) { _model.SortKey++; throw new InvalidOperationException(); } _counted = static () => true;", "")]
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143",
         "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
+    [InlineData("_ = input.SequenceEqual(new TouchList(new HeroReadModel()));", "PANEF143",
+        "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
         "", "_model.SortKey++; throw new InvalidOperationException();")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
@@ -9525,6 +9633,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new Lazy<int>(() => Factory()).Value;", "PANEF143")]
     [InlineData("_ = unknown.Value;", "")]
     [InlineData("_ = new Lazy<Guid>(Guid.NewGuid).Value;", "")]
+    [InlineData("_ = new Lazy<int>(factory).Value;", "")]
     [InlineData("_ = (choice ? lazy : unknown).Value;", "PANEF143")]
     [InlineData("_ = (choice ? new Lazy<int>(factory) : lazy).Value;", "PANEF143")]
     [InlineData("try { _ = new Lazy<int>((Func<int>)null!).Value; } catch (ArgumentNullException) { }", "")]
@@ -9590,6 +9699,7 @@ public sealed class ReadQueriesTests
     [InlineData("Holder.Model = new HeroReadModel(); var deferred = new Lazy<Touch>(); _ = deferred.Value; Holder.Model = items[0]; _ = deferred.Value;", "public Touch() { Holder.Mutate(); }", "")]
     [InlineData("_ = new Lazy<Touch>(() => new Touch(0)).Value;", "public Touch() { Holder.Mutate(); } public Touch(int value) { }", "")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "public Touch() { Holder.Mutate(); throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "private readonly int _value = Holder.Throw();", "PANEF143")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (MissingMemberException) { }", "private Touch() { Holder.Mutate(); }", "")]
     [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143", "struct")]
     [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "", "struct")]
@@ -9609,6 +9719,7 @@ public sealed class ReadQueriesTests
             {
                 internal static HeroReadModel Model = null!;
                 internal static int Mutate() => Model.SortKey = int.MaxValue;
+                internal static int Throw() { Mutate(); throw new InvalidOperationException(); }
             }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);

@@ -16,18 +16,21 @@ public sealed class QueryValueTests
     [InlineData("choice = choice && other", true)]
     [InlineData("choice = choice || other", true)]
     [InlineData("index = index + 1", true)]
-    public void UnloweredCallbackEffects(string expression, bool preservesEvidence)
+    [InlineData("good = unrelated", false, "Parallel.Invoke(callback)")]
+    [InlineData("choice = choice || other", true, "Parallel.Invoke(callback)")]
+    public void UnloweredCallbackEffects(string expression, bool preservesEvidence, string invoke = "callback()")
     {
         var cancellation = TestContext.Current.CancellationToken;
         var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Callback.cs", $$"""
             using System;
+            using System.Threading.Tasks;
 
             internal static class Callback
             {
                 internal static object[] Read(Action callback, object[] good, object[] unrelated, bool choice, bool other, int index)
                 {
                     Action source = () => {{expression}};
-                    callback();
+                    {{invoke}};
                     return good;
                 }
             }
@@ -370,6 +373,7 @@ public sealed class QueryValueTests
     [InlineData("MemoryExtensions.BinarySearch<int, Comparer<int>>(values.AsSpan(), 0, Comparer<int>.Default)", true)]
     [InlineData("MemoryExtensions.BinarySearch<int, Comparer<int>>(Span<int>.Empty, 0, Comparer<int>.Default)", false)]
     [InlineData("MemoryExtensions.SequenceCompareTo((ReadOnlySpan<int>)values, values, Comparer<int>.Default)", true)]
+    [InlineData("Lookup.SequenceCompareTo(values, values, Comparer<int>.Default)", false)]
     [InlineData("Enumerable.SequenceEqual(values, values, EqualityComparer<int>.Default)", true)]
     [InlineData("Enumerable.Distinct(Array.Empty<int>(), EqualityComparer<int>.Default)", false)]
     public void ComparerParameterBinding(string expression, bool expected)
@@ -414,6 +418,9 @@ public sealed class QueryValueTests
     [InlineData("new HashCode().Add(new Element(), EqualityComparer<Element>.Default)", true)]
     [InlineData("new HashCode().ToHashCode()", false)]
     [InlineData("Lookup.Combine(new Element(), new Element())", false)]
+    [InlineData("new Lookup().Combine(new Element())", false)]
+    [InlineData("new Lookup().Add(new Element())", false)]
+    [InlineData("new Lookup().Add(1)", false)]
     public void ArgumentHashingMethods(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
@@ -1589,6 +1596,10 @@ public sealed class QueryValueTests
                 internal static Task ForEachAsync<T>(T[] source, Action<T> action) => Task.CompletedTask;
                 internal static int For(int fromInclusive, int toExclusive, Action<int> body) => 0;
                 internal static int Combine<T>(T first, T second) => 0;
+                internal int Combine<T>(T value) => 0;
+                internal void Add<T>(T value) { }
+                internal void Add(int value) { }
+                internal static int SequenceCompareTo(int[] source, int[] other, IComparer<int> comparer) => 0;
                 internal static void Vararg(int[] first, __arglist) { }
                 internal int[] ToArray() => [];
                 internal int[] FindAll(Predicate<int> predicate) => [];

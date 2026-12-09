@@ -300,10 +300,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private bool CanThrowTree(IOperation operation, Func<IFieldSymbol, bool> mayInitialize) => !IsOmittedPartialCall(operation)
         && (CanThrow(operation, mayInitialize) || operation.ChildOperations.Any(child => CanThrowTree(child, mayInitialize)));
 
-    private static bool IsOmittedPartialCall(IOperation operation) => operation is IInvocationOperation
-    {
-        TargetMethod.OriginalDefinition: { IsPartialDefinition: true, ReturnsVoid: true, PartialImplementationPart: null }
-    };
+    private static bool IsOmittedPartialCall(IOperation operation) => operation is IInvocationOperation call && IsOmittedPartialMethod(call.TargetMethod);
+
+    private static bool IsOmittedPartialMethod(IMethodSymbol method) => method.OriginalDefinition is
+    { IsPartialDefinition: true, ReturnsVoid: true, PartialImplementationPart: null };
 
     private bool CanThrow(IOperation operation, Func<IFieldSymbol, bool> mayInitialize) => operation.Kind switch
     {
@@ -1288,6 +1288,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     };
 
     private static bool WritesArgument(IArgumentOperation argument) => argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out;
+
+    private static bool CanBindArgumentStorage(IArgumentOperation argument) => argument.Parameter is { RefKind: not RefKind.None } parameter
+        && (WritesArgument(argument) || (PersistenceSymbols.Equal(parameter.Type, argument.Value.Type)
+            && argument.Value is not IConversionOperation { Conversion.IsIdentity: false }));
 
     private void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
     {
@@ -3592,7 +3596,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             functions.CollectionInsertions.Add(element, insertion);
         }
 
-        if (insertion is null || evaluator.SourceHelper(insertion, dispatchResolved: true) is null)
+        if (insertion is null || IsOmittedPartialMethod(insertion) || evaluator.SourceHelper(insertion, dispatchResolved: true) is null)
         {
             return;
         }
@@ -4116,7 +4120,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 {
                     entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
                 }
-                else if (parameter.RefKind is RefKind.Ref or RefKind.Out && StorageLocations(argument.Value, state) is var locations && !locations.IsEmpty)
+                else if (CanBindArgumentStorage(argument) && StorageLocations(argument.Value, state) is var locations && !locations.IsEmpty)
                 {
                     entry.BindStorageTargets(parameter, locations);
                 }
@@ -4130,7 +4134,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                     }
 
                     Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
-                    if (parameter.RefKind == RefKind.None && UsesValueMemberStorage(parameter.Type))
+                    if (parameter.RefKind != RefKind.Ref && UsesValueMemberStorage(parameter.Type))
                     {
                         entry.CopyMemberValues([argument], parameter, state);
                     }

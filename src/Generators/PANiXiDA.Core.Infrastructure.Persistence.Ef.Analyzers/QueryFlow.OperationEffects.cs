@@ -69,7 +69,7 @@ internal sealed partial class QueryFlow
             case OperationKind.Argument:
                 var argument = (IArgumentOperation)operation;
                 evaluator.CaptureEvaluation(argument, state);
-                if (argument.Parameter is { RefKind: RefKind.None } parameter && UsesValueMemberStorage(parameter.Type))
+                if (argument.Parameter is { RefKind: not (RefKind.Ref or RefKind.Out) } parameter && UsesValueMemberStorage(parameter.Type))
                 {
                     CopyValueMembers([argument], argument.Value, state, state, parameter.Type);
                 }

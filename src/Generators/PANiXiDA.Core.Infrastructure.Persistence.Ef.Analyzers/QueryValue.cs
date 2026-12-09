@@ -1618,15 +1618,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IEnumerable<IOperation> KeyOrigins(IEnumerable<IOperation> collections, QueryState state) =>
         collections.SelectMany(collection => state.GetOrigins(new KeyedCollectionKeys(collection)));
 
-    internal IArgumentOperation? PairKey(IOperation element) => element switch
+    internal IArgumentOperation? PairKey(IOperation element)
     {
-        IObjectCreationOperation creation when PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.KeyValuePair`2")) =>
-            creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "key"),
-        IInvocationOperation { TargetMethod: { Name: "Create", IsStatic: true } method } call
-            when PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.KeyValuePair")) =>
-            new InvocationTarget(call).Argument("key"),
-        _ => null
-    };
+        if (element is IObjectCreationOperation creation)
+        {
+            return PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.KeyValuePair`2"))
+                ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "key") : null;
+        }
+
+        return element is IInvocationOperation { TargetMethod: { Name: "Create", IsStatic: true } } call
+            && PersistenceSymbols.IsDefinition(call.TargetMethod.ContainingType, module.Type("System.Collections.Generic.KeyValuePair"))
+            ? new InvocationTarget(call).Argument("key") : null;
+    }
 
     internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } || IsStorageViewType(type)
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
