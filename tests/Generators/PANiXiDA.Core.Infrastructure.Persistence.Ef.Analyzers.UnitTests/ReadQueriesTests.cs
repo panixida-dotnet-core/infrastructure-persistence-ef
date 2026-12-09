@@ -1711,6 +1711,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PANEF143")]
     [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PANEF143")]
     [InlineData("_ = items.ToDictionary(item => item, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PANEF143")]
+    [InlineData("try { _ = items.ToDictionary(static item => Fail(item)); } catch (InvalidOperationException) { }", "", "", "PANEF143")]
     [InlineData("_ = items.ToDictionary(item => new HeroReadModel(), _ => 0);", "SortKey++;", "", "")]
     [InlineData("_ = items.ToDictionary(item => item.SortKey, item => item);", "SortKey++;", "", "")]
     [InlineData("_ = items.ToDictionary(item => item, ReferenceEqualityComparer.Instance);", "SortKey++;", "", "")]
@@ -1731,6 +1732,8 @@ public sealed class ReadQueriesTests
                 {{operation}}
                 return items;
             }
+
+            private static int Fail(HeroReadModel item) { item.SortKey++; throw new InvalidOperationException(); }
             """, expected, $$"""
             internal sealed partial record HeroReadModel
             {
@@ -2262,6 +2265,33 @@ public sealed class ReadQueriesTests
                 public override int GetHashCode() { SortKey++; return 0; }
             }
             """);
+    }
+
+    [Theory(DisplayName = "A comparer can mutate its captured model after a selector loses its source binding")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task ComparerWithReplacedSelector(string model, string expected)
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System;
+            namespace Sample.External;
+            public static class Selectors
+            {
+                public static void Replace<T>(ref Func<T, T> selector) => selector = static item => item;
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var target = {{model}};
+                Func<HeroReadModel, HeroReadModel> selector = static item => item;
+                Sample.External.Selectors.Replace(ref selector);
+                var comparer = EqualityComparer<HeroReadModel>.Create(static (_, _) => false, _ => ++target.SortKey);
+                _ = new[] { new HeroReadModel(), new HeroReadModel() }.DistinctBy(selector, comparer).ToArray();
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }", references: reference);
     }
 
     [Theory(DisplayName = "Formatting value tuples follows the actual component values")]
@@ -3083,14 +3113,16 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "A captured list slice aliases its elements and keeps an independent list separate")]
     [InlineData("items.ToList()", "PANEF143")]
     [InlineData("new List<HeroReadModel> { new() }", "")]
-    public async Task BoundListSliceContents(string source, string expected)
+    [InlineData("items.AsSpan()", "PANEF143", "Length")]
+    [InlineData("new[] { new HeroReadModel() }.AsSpan()", "", "Length")]
+    public async Task BoundListSliceContents(string source, string expected, string size = "Count")
     {
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read()
             {
                 var items = {{Sorted}}.ToArray();
                 var list = {{source}};
-                if (list is [.. var contents] && contents.Count > 0)
+                if (list is [.. var contents] && contents.{{size}} > 0)
                 {
                     contents[0].SortKey++;
                 }
@@ -3098,6 +3130,29 @@ public sealed class ReadQueriesTests
                 return items;
             }
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Fact(DisplayName = "A range indexer from metadata can supply a slice independently of the returned query")]
+    public async Task MetadataRangeIndexerSlice()
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System;
+            namespace Sample.External;
+            public sealed class SliceView
+            {
+                public int Length => 1;
+                public int this[int index] => 1;
+                public SliceView this[Range range] => this;
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(Sample.External.SliceView view)
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = view is [.. var slice] && slice.Length > 0;
+                return items;
+            }
+            """, "", references: reference);
     }
 
     [Theory(DisplayName = "Dictionary indexers use the comparer stored by the actual dictionary")]
@@ -3554,6 +3609,19 @@ public sealed class ReadQueriesTests
                 {{conversion}}
             }
             """, modelDeclaration: model);
+    }
+
+    [Fact(DisplayName = "Joining an open generic sequence preserves independent repository query evidence")]
+    public async Task OpenGenericStringJoining()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read<T>(IEnumerable<T> source)
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = string.Join<T>(',', source);
+                return items;
+            }
+            """, "");
     }
 
     [Theory(DisplayName = "Console and TextWriter observe the formatting of the actual written values")]
@@ -7577,6 +7645,8 @@ public sealed class ReadQueriesTests
     [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = (unsort + sort + unsort) - unsort; change!();", "")]
     [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var pair = unsort + sort; var change = (pair + unsort) - pair; change!();", "PANEF143")]
     [InlineData("void Unsort() { query = " + Project + "; } Action change = () => { }; change += Unsort; change -= Unsort; change!();", "")]
+    [InlineData("Action change = () => query = " + Project + "; for (var i = 0; i < 2; i++) change += static () => { }; change();", "PANEF143")]
+    [InlineData("Action change = static () => { }; for (var i = 0; i < 2; i++) change += change; change();", "")]
     public async Task CombinedDelegateEffects(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {body} return query.ToArray(); }}", expected);
@@ -8429,6 +8499,29 @@ public sealed class ReadQueriesTests
                 async ValueTask<int> ChangeResult() { await Change(); return 0; }
                 {{consume}}
                 return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Directly awaiting an always-faulting helper preserves its handler path")]
+    [InlineData("query.ToArray()", "PANEF143")]
+    [InlineData("snapshot", "")]
+    public async Task DirectAwaitOfAlwaysFaultingHelper(string returned, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var query = {{Sorted}};
+                var snapshot = query.ToArray();
+                async Task Reset()
+                {
+                    await Task.Yield();
+                    query = {{Project}};
+                    throw new InvalidOperationException();
+                }
+
+                try { await Reset(); } catch (InvalidOperationException) { }
+                return {{returned}};
             }
             """, expected);
     }
@@ -9648,6 +9741,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
     [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
     [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "")]
+    [InlineData("_ = array.SequenceEqual(input);", "PANEF143")]
     [InlineData("_ = input.SequenceEqual(Array.Empty<int>());", "", "", "_model.SortKey++;", 0)]
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "", "", "", 1, "_model.SortKey++;")]
     [InlineData("_ = input.SequenceEqual(input);", "PANEF143", "", "_model.SortKey++;", 2)]
@@ -9679,7 +9773,7 @@ public sealed class ReadQueriesTests
         int size = 1, string enumerate = "")
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(bool choice, int offset, Index position)
+            public HeroReadModel[] Read(bool choice, int offset, Index position, int[] array)
             {
                 var items = {{Sorted}}.ToArray();
                 IEnumerable<int> input = new TouchList(items[0]);

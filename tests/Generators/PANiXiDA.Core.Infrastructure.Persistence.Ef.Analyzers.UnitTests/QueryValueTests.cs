@@ -654,6 +654,7 @@ public sealed class QueryValueTests
     [InlineData("new Lookup()", null)]
     [InlineData("KeyValuePair.Create(value: string.Empty, key: 2)", 2)]
     [InlineData("Lookup.Create(key: 3, value: string.Empty)", null)]
+    [InlineData("new Lookup(3, string.Empty)", null)]
     public void BoundPairKey(string expression, int? expected)
     {
         var (evaluator, operation) = BindExpression(expression);
@@ -952,6 +953,8 @@ public sealed class QueryValueTests
     [InlineData("values.Min()", "source")]
     [InlineData("values.AsSpan().GetEnumerator().MoveNext()", "receiver")]
     [InlineData("((System.Collections.IEnumerator)values.GetEnumerator()).MoveNext()", "receiver")]
+    [InlineData("new Lookup().MoveNext()", "")]
+    [InlineData("new Lookup().MoveNextAsync()", "")]
     public void EnumerationInputs(string expression, string expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
@@ -1196,6 +1199,28 @@ public sealed class QueryValueTests
 
         Assert.Equal(ownSource, body is not null);
         Assert.Equal(ownSource ? 2 : 0, initializers.Length);
+    }
+
+    [Fact(DisplayName = "An unresolved field initializer retains its own control-flow graph")]
+    public void IncompleteMemberInitializers()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Helper.cs", """
+            internal static class Helper
+            {
+                internal static readonly int Count = Missing();
+                internal static int Limit { get; } = 4;
+            }
+            """)]);
+        Assert.Contains(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Id == "CS0103");
+        var evaluator = CreateEvaluator(compilation);
+        var helper = compilation.GetTypeByMetadataName("Helper")!;
+
+        var initializers = evaluator.MemberInitializers(helper, isStatic: true, cancellation).ToArray();
+
+        Assert.Collection(initializers,
+            field => Assert.IsAssignableFrom<IFieldInitializerOperation>(field.OriginalOperation),
+            property => Assert.IsAssignableFrom<IPropertyInitializerOperation>(property.OriginalOperation));
     }
 
     [Theory(DisplayName = "Virtual methods resolve to the matching override or interface implementation")]
@@ -1603,6 +1628,8 @@ public sealed class QueryValueTests
             }
             internal sealed class Lookup
             {
+                internal Lookup() { }
+                internal Lookup(int number, string text) { }
                 internal bool TryGetValue(int key, out string? value) { value = null; return false; }
                 internal bool TryPeek(out string? value) => TryGetValue(0, out value);
                 internal bool TryDequeue(out string? value) => TryGetValue(0, out value);
@@ -1628,6 +1655,8 @@ public sealed class QueryValueTests
                 internal static T[] ConvertAll<T>(T[] source, Converter<T, T> converter) => source;
                 internal static Task ForEachAsync<T>(T[] source, Action<T> action) => Task.CompletedTask;
                 internal static void ForEach<T>(T[] source, Action<T> action) { }
+                internal bool MoveNext() => false;
+                internal ValueTask<bool> MoveNextAsync() => ValueTask.FromResult(false);
                 internal static int For(int fromInclusive, int toExclusive, Action<int> body) => 0;
                 internal static int Combine<T>(T first, T second) => 0;
                 internal int Combine<T>(T value) => 0;

@@ -638,14 +638,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             });
             foreach (var candidate in candidates)
             {
-                switch (semantic.GetOperation(candidate, cancellationToken))
+                if (ControlFlowGraph.Create(candidate, semantic, cancellationToken) is { } initializer)
                 {
-                    case IFieldInitializerOperation field:
-                        yield return ControlFlowGraph.Create(field, cancellationToken);
-                        break;
-                    case IPropertyInitializerOperation property:
-                        yield return ControlFlowGraph.Create(property, cancellationToken);
-                        break;
+                    yield return initializer;
                 }
             }
         }
@@ -1355,16 +1350,16 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            var collection = ElementSource(origin) ?? (origin switch
-            {
-                IArgumentOperation argument when IsCollectionType(argument.Value.Type) => argument,
-                IMethodReferenceOperation reference when IsCollectionType(reference.Instance?.Type) => reference,
-                IOperation source when IsCollectionType(source.Type) => source,
-                _ => null
-            });
+            var collection = ElementSource(origin);
             if (collection is null)
             {
-                continue;
+                var type = origin is IMethodReferenceOperation reference ? reference.Instance?.Type : PersistenceOperations.ArgumentValue(origin).Type;
+                if (!IsCollectionType(type))
+                {
+                    continue;
+                }
+
+                collection = origin;
             }
 
             var inputs = InputOrigins(collection, state).SelectMany(input =>
@@ -1621,8 +1616,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (element is IObjectCreationOperation creation)
         {
-            return PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.KeyValuePair`2"))
-                ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "key") : null;
+            return creation.Constructor is { Parameters.Length: 2 } constructor
+                && PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Collections.Generic.KeyValuePair`2"))
+                ? creation.Arguments.FirstOrDefault(argument => PersistenceSymbols.Equal(argument.Parameter, constructor.Parameters[0])) : null;
         }
 
         return element is IInvocationOperation { TargetMethod: { Name: "Create", IsStatic: true } } call
@@ -2534,16 +2530,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method) => method.Name switch
+    private ITypeSymbol? CollectionEqualitySearchType(IMethodSymbol method)
     {
-        "Contains" or "IndexOf" or "LastIndexOf" or "Remove" when IsList(method.ContainingType) => method.ContainingType.TypeArguments[0],
-        _ when IsSequentialCollectionSearch(method) => method.ContainingType.TypeArguments[0],
-        "IndexOf" or "LastIndexOf" when method.ContainingType.SpecialType == SpecialType.System_Array && method.TypeArguments.Length == 1
-            => method.TypeArguments[0],
-        _ when IsSpanSearch(method) => method.TypeArguments[0],
-        _ when IsDictionaryValueSearch(method) => method.ContainingType.TypeArguments[1],
-        _ => null
-    };
+        var owner = method.ContainingType;
+        var indexedSearch = method.Name is "IndexOf" or "LastIndexOf";
+        if (IsSequentialCollectionSearch(method) || (IsList(owner) && (indexedSearch || method.Name is "Contains" or "Remove")))
+        {
+            return owner.TypeArguments[0];
+        }
+
+        if (IsSpanSearch(method) || (owner.SpecialType == SpecialType.System_Array && indexedSearch && method.TypeArguments.Length == 1))
+        {
+            return method.TypeArguments[0];
+        }
+
+        return IsDictionaryValueSearch(method) ? owner.TypeArguments[1] : null;
+    }
 
     internal bool IsSequentialCollectionSearch(IMethodSymbol method) => !method.IsStatic && method.Parameters.Length == 1
         && (method.Name == "Contains" && IsSequentialCollection(method.ContainingType)
@@ -2618,26 +2620,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var method = call.Method;
         var name = method.Name;
+        var binarySearch = name == "BinarySearch";
         var rangeLength = call.Argument("count") ?? call.Argument("length");
-        var canCompare = name switch
-        {
-            "BinarySearch" => BinarySearchCanCompare(call),
-            "SequenceCompareTo" => count is not 0,
-            _ => count is not < 2 && PersistenceOperations.IntConstant(rangeLength?.Value) is not < 2
-        };
+        var canCompare = binarySearch ? BinarySearchCanCompare(call)
+            : name == "SequenceCompareTo" ? count is not 0
+            : count is not < 2 && PersistenceOperations.IntConstant(rangeLength?.Value) is not < 2;
         if (!canCompare)
         {
             yield break;
         }
 
         IEnumerable<INamedTypeSymbol> genericTypes;
-        if (method.ContainingType.SpecialType == SpecialType.System_Array && !method.IsGenericMethod && name is "Sort" or "BinarySearch")
+        if (method.ContainingType.SpecialType == SpecialType.System_Array && !method.IsGenericMethod && (binarySearch || name == "Sort"))
         {
             var comparer = call.Argument("comparer");
             var origins = InputOrigins(comparer, state);
             if (comparer is null || origins.Any(origin => PersistenceOperations.IsNullConstant(origin) || IsLegacyDefaultComparer(origin)))
             {
-                var minimumCount = name == "Sort" ? 2 : 1;
+                var minimumCount = binarySearch ? 1 : 2;
                 var types = InputOrigins(call.Source, state).Where(origin => (KnownElementCount(origin) ?? minimumCount) >= minimumCount)
                     .SelectMany(origin => state.CopiedElementOrigins(origin).Prepend(origin))
                     .Select(origin => origin.Type).OfType<IArrayTypeSymbol>()

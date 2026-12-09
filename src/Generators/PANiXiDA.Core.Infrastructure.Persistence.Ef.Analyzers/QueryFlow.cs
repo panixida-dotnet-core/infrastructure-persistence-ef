@@ -2045,7 +2045,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (Merge(values.Select(value =>
             {
                 var path = state.Copy();
-                var originType = PersistenceOperations.ArgumentValue(value).Type ?? value.Type;
+                var originType = PersistenceOperations.ArgumentValue(value).Type;
                 if (printedType is not null && !evaluator.IsCollectionType(printedType) && evaluator.IsCollectionType(originType))
                 {
                     ApplyEnumeratedStringValue(call, value, printedType, path, exceptional);
@@ -2313,9 +2313,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        if (element is INamedTypeSymbol { IsTupleType: true } tuple)
+        if (element.IsTupleType)
         {
-            ApplyTuplePrinting(tuple, call, values, state, exceptional);
+            ApplyTuplePrinting((INamedTypeSymbol)element, call, values, state, exceptional);
         }
         else if (element is INamedTypeSymbol { IsSealed: true } type && evaluator.ObjectToString(type) is { } implementation)
         {
@@ -4084,10 +4084,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             if (state.HasValue(receiverSlot))
             {
                 entry.AssignReceiver(function, state.Get(receiverSlot), state.GetOrigins(receiverSlot));
-                if (method.MethodKind == MethodKind.UserDefinedOperator && receiver is { Type.IsValueType: true })
-                {
-                    entry.BindStorageTargets((function, InstanceReferenceKind.ContainingTypeInstance), StorageLocations(receiver, state));
-                }
+            }
+
+            if (method.MethodKind == MethodKind.UserDefinedOperator && receiver is { Type.IsValueType: true })
+            {
+                entry.BindStorageTargets((function, InstanceReferenceKind.ContainingTypeInstance), StorageLocations(receiver, state));
             }
 
             if (!bindArguments)
@@ -4556,8 +4557,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             else if (input.HasValue(factory))
             {
                 var creation = (IObjectCreationOperation)origin;
-                if (QueryValue.LazyFactory(creation) is null
-                    && evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
+                if (evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
                 {
                     evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);
                     evaluated?.Assign(property, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(property));
@@ -4666,18 +4666,19 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         void Visit(QueryValue.InvocationTarget call, IMethodSymbol? consumer)
         {
-            if (evaluator.IsBufferedEnumerable(call.Method) && call.Source is { } buffered)
+            var source = call.Source;
+            if (evaluator.IsBufferedEnumerable(call.Method) && source is not null)
             {
-                ApplyBufferedSource(call, buffered, consumer, state, exceptional);
+                ApplyBufferedSource(call, source, consumer, state, exceptional);
                 return;
             }
 
             var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
             var tupleSource = CapturesTupleInputs(call, state);
-            var chunk = evaluator.IsChunk(call.Method);
-            if ((localCallback || tupleSource || chunk) && call.Source is { } deferredSource)
+            var chunkSource = evaluator.IsChunk(call.Method) ? source : null;
+            if (localCallback || tupleSource || chunkSource is not null)
             {
-                foreach (var input in evaluator.InputOrigins(deferredSource, state).Where(IsDeferredOrigin))
+                foreach (var input in evaluator.InputOrigins(source, state).Where(IsDeferredOrigin))
                 {
                     VisitOperation(input);
                 }
@@ -4706,7 +4707,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 evaluator.CaptureTupleInputs(call, state);
             }
 
-            if (chunk && call.Source is { } chunkSource)
+            if (chunkSource is not null)
             {
                 state.Assign(call.Operation, evaluator.InputEvidence(chunkSource, state), ImmutableHashSet.Create<IOperation>(call.Operation));
                 if (evaluator.ExecutesCallbacksLocally(call, state))

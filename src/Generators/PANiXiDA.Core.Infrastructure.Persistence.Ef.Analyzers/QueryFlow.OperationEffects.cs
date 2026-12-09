@@ -462,7 +462,8 @@ internal sealed partial class QueryFlow
 
         if (evaluator.IsLazyType(creation.Type))
         {
-            var factories = QueryValue.LazyFactory(creation) is { } factory ? evaluator.CallableOrigins(factory, state) : [];
+            var factories = QueryValue.LazyFactory(creation) is { } factory
+                ? evaluator.CallableOrigins(factory, state).DefaultIfEmpty(factory).ToImmutableHashSet() : [];
             state.Assign(new LazyFactory(creation), QueryEvidence.Both, factories);
             state.Forget(new LazyValue(creation));
             state.Forget(new LazyInitialized(creation));
