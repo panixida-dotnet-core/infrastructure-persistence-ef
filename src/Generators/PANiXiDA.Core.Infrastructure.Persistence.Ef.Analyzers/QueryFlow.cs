@@ -2075,7 +2075,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             ApplyStringJoining(call, state, exceptional);
         }
         else if (name is "Append" or "Insert" && evaluator.IsStringBuilder(method.ContainingType) && call.Argument("value") is { } value
-            && PersistenceSymbols.IsSpecialType(call.Parameter(value)?.Type, SpecialType.System_Object))
+            && PersistenceSymbols.IsSpecialType(call.Parameter(value)!.Type, SpecialType.System_Object))
         {
             ApplyStringConversion(call.Operation, value, state, exceptional);
         }
@@ -2089,7 +2089,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             {
                 ApplyCompositeFormatting(call, state, exceptional);
             }
-            else if (call.Argument("value") is { } text && PersistenceSymbols.IsSpecialType(call.Parameter(text)?.Type, SpecialType.System_Object))
+            else if (call.Argument("value") is { } text && PersistenceSymbols.IsSpecialType(call.Parameter(text)!.Type, SpecialType.System_Object))
             {
                 ApplyStringConversion(call.Operation, text, state, exceptional, formatting: true, allowsSpan: false);
             }
@@ -2263,14 +2263,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        if (evaluator.StringSequenceElement(values) is { } element)
+        var packedType = call.Parameter(values)!.Type;
+        if (evaluator.StringSequenceElement(packedType) is { } element)
         {
             ApplyDeferredEffects(values, state, exceptional);
             ApplyEnumeratedStringValue(call.Operation, values, element, state, exceptional);
             return;
         }
 
-        var packedType = values.Parameter?.Type;
         if (packedType is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String }
             || (packedType is INamedTypeSymbol { TypeArguments.Length: 1 } span && span.TypeArguments[0].SpecialType == SpecialType.System_String))
         {

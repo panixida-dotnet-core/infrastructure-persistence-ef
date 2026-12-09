@@ -203,7 +203,7 @@ public sealed class QueryValueTests
             Assert.Empty(evaluator.CallbackArguments(call, argument, state));
             Assert.False(evaluator.IsCallbackParameter(call.Parameter(argument)));
             Assert.False(evaluator.IsEqualityComparer(call.Parameter(argument)));
-            Assert.Null(evaluator.StringSequenceElement(argument));
+            Assert.Null(evaluator.StringSequenceElement(call.Parameter(argument)?.Type));
         });
     }
 

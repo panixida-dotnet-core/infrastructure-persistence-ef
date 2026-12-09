@@ -463,8 +463,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return VirtualImplementation(type, target);
     }
 
-    internal ITypeSymbol? StringSequenceElement(IArgumentOperation values) =>
-        values.Parameter?.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence
+    internal ITypeSymbol? StringSequenceElement(ITypeSymbol? values) =>
+        values is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T } sequence
             ? ResolveTypeParameter(sequence.TypeArguments[0]) : null;
 
     internal bool IsStringBuilder(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Text.StringBuilder"));
@@ -2755,13 +2755,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IEnumerable<ComparerCallback> ComparerCallbacks(InvocationTarget call, IArgumentOperation comparer, QueryState state)
     {
-        var parameter = call.Parameter(comparer);
+        var parameter = call.Parameter(comparer)!;
         var equality = IsEqualityComparer(parameter);
         var comparesOnly = IsSpanComparison(call.Method) || IsSpanSearch(call.Method)
             || call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)
-            ? ConstructContract("System.Collections.Generic.IComparer`1", call.Method.TypeArguments[0]) : parameter?.Type;
+            ? ConstructContract("System.Collections.Generic.IComparer`1", call.Method.TypeArguments[0]) : parameter.Type;
         return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly, contract);
     }
 
@@ -2776,8 +2776,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             if (origin is IInvocationOperation { TargetMethod: { Name: "Create", IsStatic: true } method } factory
                 && PersistenceSymbols.IsDefinition(method.ContainingType, factoryType))
             {
-                foreach (var argument in factory.Arguments.Where(argument => (!comparesOnly || argument.Parameter?.Ordinal == 0)
-                    && (!hashesOnly || argument.Parameter?.Ordinal == 1)))
+                foreach (var argument in factory.Arguments.Where(argument => (!comparesOnly || argument.Parameter!.Ordinal == 0)
+                    && (!hashesOnly || argument.Parameter!.Ordinal == 1)))
                 {
                     foreach (var callback in CallableOrigins(argument, state))
                     {
@@ -3142,15 +3142,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool Matches(ITypeSymbol type, string metadataName, IMethodSymbol? method, Func<INamedTypeSymbol, bool> arguments)
     {
         type = ResolveTypeParameter(type);
-        var contracts = module.Contracts(type, metadataName);
-        if (type is INamedTypeSymbol named && PersistenceSymbols.IsDefinition(named, module.Type(metadataName)))
-        {
-            contracts = contracts.Prepend(named);
-        }
+        var definition = module.Type(metadataName);
+        var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
 
-        return contracts.Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
+        return Contracts(type).Any(contract => arguments(contract) && (method is null || PersistenceSymbols.Equal(contract, type)
             || contract.GetMembers(method.Name).Any(member => PersistenceSymbols.Equal(
                 type.FindImplementationForInterfaceMember(member), method))));
+
+        IEnumerable<INamedTypeSymbol> Contracts(ITypeSymbol candidate)
+        {
+            candidate = ResolveTypeParameter(candidate);
+            if (candidate is ITypeParameterSymbol parameter)
+            {
+                return visited.Add(parameter) ? parameter.ConstraintTypes.SelectMany(Contracts) : [];
+            }
+
+            var implemented = PersistenceSymbols.Contracts(candidate, definition);
+            return PersistenceSymbols.IsDefinition(candidate, definition)
+                ? implemented.Prepend((INamedTypeSymbol)candidate) : implemented;
+        }
     }
 
     internal ITypeSymbol ResolveTypeParameter(ITypeSymbol type) =>
@@ -3179,7 +3189,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var type = ResolveBoundNamedType(member.ContainingType);
         return PersistenceSymbols.Equal(type, member.ContainingType) ? member : type.GetMembers(member.Name)
-            .FirstOrDefault(candidate => PersistenceSymbols.Equal(candidate.OriginalDefinition, member.OriginalDefinition)) ?? member;
+            .First(candidate => PersistenceSymbols.Equal(candidate.OriginalDefinition, member.OriginalDefinition));
     }
 
     private ITypeSymbol ResolveBoundType(ITypeSymbol type)
@@ -3266,8 +3276,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 return null;
             }
 
-            var position = ordinal + (reducedExtension ? 1 : 0);
-            return position < Method.Parameters.Length ? Method.Parameters[position] : null;
+            return Method.Parameters[ordinal + (reducedExtension ? 1 : 0)];
         }
     }
 }
