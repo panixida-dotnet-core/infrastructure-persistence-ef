@@ -2246,6 +2246,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = items.DistinctBy(item => item.Other).ToArray();", "")]
     [InlineData("_ = items.DistinctBy(item => item.Self);", "")]
     [InlineData("_ = items.DistinctBy(item => item.SortKey).ToArray();", "")]
+    [InlineData("try { _ = items.DistinctBy<HeroReadModel, HeroReadModel>(item => throw new InvalidOperationException()).ToArray(); } catch (InvalidOperationException) { }",
+        "PANEF143")]
     public async Task KeyedSetComparerEffects(string operation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9353,6 +9355,9 @@ public sealed class ReadQueriesTests
     [InlineData("foreach (var value in input) { if (value > 0) break; }", "_model.SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true)]
     [InlineData("_ = input.Count();", "return Enumerable.Empty<int>().GetEnumerator();", "", true)]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "throw new InvalidOperationException();", "", true)]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }",
+        "_model.SortKey++; throw new InvalidOperationException();", "PANEF143", true)]
     [InlineData("_ = input.Count();", "return new[] { 1 }.Where(value => ++_model.SortKey >= value).GetEnumerator();", "PANEF143", true)]
     [InlineData("_ = input.Take(1);", "return new[] { 1 }.Where(value => ++_model.SortKey >= value).GetEnumerator();", "", true)]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true, "return false;", "_model.SortKey = int.MaxValue;")]
@@ -9377,6 +9382,7 @@ public sealed class ReadQueriesTests
     [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
         "return AdvanceOnce();", "_model.SortKey++;", "throw new InvalidOperationException();")]
     [InlineData("_ = input.Take(1);", "_model.SortKey = int.MaxValue;", "")]
+    [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("_ = input.Count();", "_ = _model.SortKey;", "")]
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PANEF143")]

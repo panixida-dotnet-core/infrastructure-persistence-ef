@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 [Flags]
-internal enum QueryEvidenceFlags
+internal enum QueryGuarantees
 {
     None = 0,
     Sorted = 1,
@@ -91,7 +91,7 @@ internal sealed class QueryState
 
     internal QueryState Copy() => new(this);
     internal void UseScope(ControlFlowGraph scope) => _scope = scope;
-    internal QueryEvidenceFlags Get(object storage) => ReadValue(storage).Evidence;
+    internal QueryGuarantees Get(object storage) => ReadValue(storage).Evidence;
 
     internal ImmutableHashSet<IOperation> GetOrigins(object storage) => ReadValue(storage).Origins;
 
@@ -99,7 +99,7 @@ internal sealed class QueryState
 
     internal (object Storage, int Index) TupleStorage(object storage, int index) => (Key(storage), index);
 
-    internal bool TryGetTupleElement(object storage, int index, out QueryEvidenceFlags evidence, out ImmutableHashSet<IOperation> origins)
+    internal bool TryGetTupleElement(object storage, int index, out QueryGuarantees evidence, out ImmutableHashSet<IOperation> origins)
     {
         var found = _values.TryGetValue(TupleStorage(storage, index), out var value);
         evidence = value.Evidence;
@@ -107,16 +107,16 @@ internal sealed class QueryState
         return found;
     }
 
-    internal void AssignReceiver(ControlFlowGraph scope, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins) =>
+    internal void AssignReceiver(ControlFlowGraph scope, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins) =>
         Assign((scope, InstanceReferenceKind.ContainingTypeInstance), evidence, origins);
 
-    internal void RecordYield(YieldedElements storage, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins)
+    internal void RecordYield(YieldedElements storage, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins)
     {
         var yielded = new QueryValueState(evidence, origins);
         _values[storage] = _values.TryGetValue(storage, out var prior) ? prior.Merge(yielded) : yielded;
     }
 
-    internal QueryEvidenceFlags ReceiverEvidence() => ReadReceiver()?.Evidence ?? QueryEvidenceFlags.None;
+    internal QueryGuarantees ReceiverEvidence() => ReadReceiver()?.Evidence ?? QueryGuarantees.None;
 
     internal ImmutableHashSet<IOperation> ReceiverOrigins(IOperation instance) =>
         ReadReceiver()?.Origins ?? [instance];
@@ -134,16 +134,16 @@ internal sealed class QueryState
         return null;
     }
 
-    internal QueryEvidenceFlags? GetEvaluation(IOperation operation) =>
+    internal QueryGuarantees? GetEvaluation(IOperation operation) =>
         _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Evidence : null;
 
     internal ImmutableHashSet<IOperation>? GetEvaluationOrigins(IOperation operation) =>
         _values.TryGetValue(ValueTuple.Create(operation), out var evaluated) ? evaluated.Origins : null;
 
-    internal void StoreEvaluation(IOperation operation, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins) =>
+    internal void StoreEvaluation(IOperation operation, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins) =>
         Assign(ValueTuple.Create(operation), evidence, origins);
 
-    internal (QueryEvidenceFlags Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
+    internal (QueryGuarantees Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
         operation is IAwaitOperation or IInvocationOperation or IPropertyReferenceOperation or IEventReferenceOperation or IDynamicMemberReferenceOperation
             or IFieldReferenceOperation
             or ICollectionExpressionOperation { ConstructMethod.IsStatic: true }
@@ -153,7 +153,7 @@ internal sealed class QueryState
             or ICompoundAssignmentOperation { OperatorMethod: not null } or IIncrementOrDecrementOperation { OperatorMethod: not null }
         && _values.TryGetValue(new SourceResult(operation), out var result) ? (result.Evidence, result.Origins) : null;
 
-    internal void StoreSourceResult(IOperation operation, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins)
+    internal void StoreSourceResult(IOperation operation, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins)
     {
         _values.Remove(ValueTuple.Create(operation));
         Assign(new SourceResult(operation), evidence, origins);
@@ -186,9 +186,9 @@ internal sealed class QueryState
             .GroupBy(member => member.Target.GetValueOrDefault(), member => member.Source);
         var values = members.Select(group =>
         {
-            var evidence = group.Aggregate(QueryEvidenceFlags.Both, (known, member) => known & input.Get(member));
+            var evidence = group.Aggregate(QueryGuarantees.Both, (known, member) => known & input.Get(member));
             var origins = group.SelectMany(member => input.GetOrigins(member)).ToImmutableHashSet();
-            return (Target: group.Key, Evidence: group.Count() == owners.Count ? evidence : QueryEvidenceFlags.None, Origins: origins);
+            return (Target: group.Key, Evidence: group.Count() == owners.Count ? evidence : QueryGuarantees.None, Origins: origins);
         }).ToArray();
 
         if (replaces)
@@ -214,7 +214,7 @@ internal sealed class QueryState
             ? new ObjectMember(copied, member.Symbol) : null;
     }
 
-    internal void Assign(object target, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins)
+    internal void Assign(object target, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins)
     {
         if (target is ISymbol)
         {
@@ -244,21 +244,21 @@ internal sealed class QueryState
 
     internal bool HasStorageTargets(object target) => _references.TryGetValue(Key(target), out var locations) && !locations.IsEmpty;
 
-    internal void StoreElement(IOperation element, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> collections)
+    internal void StoreElement(IOperation element, QueryGuarantees evidence, ImmutableHashSet<IOperation> collections)
     {
         BindStorageTargets(element, [element]);
         _values[element] = new QueryValueState(evidence, collections.Union(Read(element).Origins));
     }
 
-    internal void StoreDictionaryReference(IInvocationOperation lookup, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> dictionaries,
+    internal void StoreDictionaryReference(IInvocationOperation lookup, QueryGuarantees evidence, ImmutableHashSet<IOperation> dictionaries,
         ImmutableHashSet<IOperation> values)
     {
         BindStorageTargets(lookup, [lookup]);
         _values[lookup] = new QueryValueState(evidence, values);
-        _values[new DictionaryReference(lookup)] = new QueryValueState(QueryEvidenceFlags.None, dictionaries);
+        _values[new DictionaryReference(lookup)] = new QueryValueState(QueryGuarantees.None, dictionaries);
     }
 
-    internal void AssignStorage(object target, QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins)
+    internal void AssignStorage(object target, QueryGuarantees evidence, ImmutableHashSet<IOperation> origins)
     {
         var key = Key(target);
         var value = new QueryValueState(evidence, origins);
@@ -281,17 +281,17 @@ internal sealed class QueryState
         var assigned = exact ? value : before.Merge(value);
         if (location is IInvocationOperation lookup && _values.TryGetValue(new DictionaryReference(lookup), out var reference))
         {
-            InvalidateContents(reference.Origins, QueryEvidenceFlags.Both);
+            InvalidateContents(reference.Origins, QueryGuarantees.Both);
             foreach (var dictionary in reference.Origins)
             {
                 var values = new DictionaryValues(dictionary);
-                Assign(values, QueryEvidenceFlags.None, GetOrigins(values).Union(assigned.Origins));
+                Assign(values, QueryGuarantees.None, GetOrigins(values).Union(assigned.Origins));
             }
         }
         else if (location is IArrayElementReferenceOperation or IPropertyReferenceOperation or IImplicitIndexerReferenceOperation or IInvocationOperation)
         {
-            InvalidateContents(before.Origins, QueryEvidenceFlags.Both);
-            assigned = new QueryValueState(assigned.Evidence & QueryEvidenceFlags.Mapped, before.Origins);
+            InvalidateContents(before.Origins, QueryGuarantees.Both);
+            assigned = new QueryValueState(assigned.Evidence & QueryGuarantees.Mapped, before.Origins);
         }
 
         _values[location] = assigned;
@@ -366,7 +366,7 @@ internal sealed class QueryState
         }
     }
 
-    internal void ForgetStorage(object storage) => AssignStorage(storage, QueryEvidenceFlags.None, []);
+    internal void ForgetStorage(object storage) => AssignStorage(storage, QueryGuarantees.None, []);
 
     internal void RecordCompletion(IOperation task, QueryState started, QueryState? completed, QueryState? observed, QueryState? faulted)
     {
@@ -452,7 +452,7 @@ internal sealed class QueryState
         {
             var sharedElements = collections.SelectMany(ElementSources).ToImmutableHashSet();
             var affected = _copiedElements.Where(pair => pair.Value.Overlaps(sharedElements)).Select(pair => pair.Key);
-            InvalidateContents(sharedElements.Union(affected), QueryEvidenceFlags.Sorted, includeYieldedElements: true);
+            InvalidateContents(sharedElements.Union(affected), QueryGuarantees.Sorted, includeYieldedElements: true);
         }
     }
 
@@ -529,9 +529,9 @@ internal sealed class QueryState
         }
     }
 
-    internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryEvidenceFlags invalidated, bool includeYieldedElements = false)
+    internal void InvalidateContents(ImmutableHashSet<IOperation> origins, QueryGuarantees invalidated, bool includeYieldedElements = false)
     {
-        if (invalidated.HasFlag(QueryEvidenceFlags.Mapped))
+        if (invalidated.HasFlag(QueryGuarantees.Mapped))
         {
             foreach (var origin in origins.Where(origin => origin is IArrayCreationOperation or ICollectionExpressionOperation))
             {
@@ -674,10 +674,10 @@ internal sealed class QueryState
         internal IOperation Operation { get; } = operation;
     }
 
-    private readonly struct QueryValueState(QueryEvidenceFlags evidence, ImmutableHashSet<IOperation> origins)
+    private readonly struct QueryValueState(QueryGuarantees evidence, ImmutableHashSet<IOperation> origins)
     {
-        internal static QueryValueState Unknown { get; } = new(QueryEvidenceFlags.None, []);
-        internal QueryEvidenceFlags Evidence { get; } = evidence;
+        internal static QueryValueState Unknown { get; } = new(QueryGuarantees.None, []);
+        internal QueryGuarantees Evidence { get; } = evidence;
         internal ImmutableHashSet<IOperation> Origins { get; } = origins;
 
         internal QueryValueState Merge(QueryValueState other) => new(Evidence & other.Evidence, Origins.Union(other.Origins));

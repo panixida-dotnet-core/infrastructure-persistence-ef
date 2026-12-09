@@ -13,15 +13,15 @@ public sealed class QueryStateTests
         var (first, second) = TaskExpressions();
         var storage = new object();
         var before = new QueryState();
-        before.Assign(storage, QueryEvidenceFlags.Both, []);
+        before.Assign(storage, QueryGuarantees.Both, []);
         var firstCompletion = before.Copy();
-        firstCompletion.Assign(storage, QueryEvidenceFlags.Sorted, [first]);
+        firstCompletion.Assign(storage, QueryGuarantees.Sorted, [first]);
         var secondCompletion = before.Copy();
-        secondCompletion.Assign(storage, QueryEvidenceFlags.Mapped, [second]);
+        secondCompletion.Assign(storage, QueryGuarantees.Mapped, [second]);
 
         before.ApplyConcurrentCompletions([firstCompletion, secondCompletion]);
 
-        Assert.Equal(QueryEvidenceFlags.None, before.Get(storage));
+        Assert.Equal(QueryGuarantees.None, before.Get(storage));
         Assert.True(before.GetOrigins(storage).SetEquals([first, second]));
     }
 
@@ -31,12 +31,12 @@ public sealed class QueryStateTests
         var (first, _) = TaskExpressions();
         var reference = new object();
         var state = new QueryState();
-        state.Assign(reference, QueryEvidenceFlags.Both, [first]);
+        state.Assign(reference, QueryGuarantees.Both, [first]);
 
         state.BindStorageTargets(reference, []);
 
         Assert.False(state.HasStorageTargets(reference));
-        Assert.Equal(QueryEvidenceFlags.None, state.Get(reference));
+        Assert.Equal(QueryGuarantees.None, state.Get(reference));
         Assert.Empty(state.GetOrigins(reference));
     }
 
@@ -66,18 +66,18 @@ public sealed class QueryStateTests
         state.UseScope(nested);
         if (scope is not null)
         {
-            state.AssignReceiver(outer, QueryEvidenceFlags.Mapped, [outer.OriginalOperation]);
+            state.AssignReceiver(outer, QueryGuarantees.Mapped, [outer.OriginalOperation]);
             if (scope == "local")
             {
-                state.AssignReceiver(nested, QueryEvidenceFlags.Sorted, [nested.OriginalOperation]);
+                state.AssignReceiver(nested, QueryGuarantees.Sorted, [nested.OriginalOperation]);
             }
         }
 
         var expected = scope switch
         {
-            "outer" => (QueryEvidenceFlags.Mapped, outer.OriginalOperation),
-            "local" => (QueryEvidenceFlags.Sorted, nested.OriginalOperation),
-            _ => (QueryEvidenceFlags.None, instance)
+            "outer" => (QueryGuarantees.Mapped, outer.OriginalOperation),
+            "local" => (QueryGuarantees.Sorted, nested.OriginalOperation),
+            _ => (QueryGuarantees.None, instance)
         };
         Assert.Equal(expected.Item1, state.ReceiverEvidence());
         Assert.Same(expected.Item2, Assert.Single(state.ReceiverOrigins(instance)));
@@ -92,13 +92,13 @@ public sealed class QueryStateTests
         var (first, second) = TaskExpressions();
         var storage = new object();
         var started = new QueryState();
-        started.Assign(storage, QueryEvidenceFlags.None, []);
+        started.Assign(storage, QueryGuarantees.None, []);
         var one = started.Copy();
         var two = started.Copy();
         var completedOne = started.Copy();
         var completedTwo = started.Copy();
-        completedOne.Assign(storage, QueryEvidenceFlags.Both, [first]);
-        completedTwo.Assign(storage, differentCompletion ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.Both, [first]);
+        completedOne.Assign(storage, QueryGuarantees.Both, [first]);
+        completedTwo.Assign(storage, differentCompletion ? QueryGuarantees.Mapped : QueryGuarantees.Both, [first]);
         one.RecordCompletion(first, started, completedOne, observed: null, faulted: null);
         two.RecordCompletion(first, started, completedTwo, observed: null, faulted: null);
         one.RecordTaskGroup(second, [[first], [second]]);
@@ -116,17 +116,17 @@ public sealed class QueryStateTests
         var (task, value) = TaskExpressions();
         var storage = new object();
         var started = new QueryState();
-        started.Assign(storage, QueryEvidenceFlags.None, []);
+        started.Assign(storage, QueryGuarantees.None, []);
         var mapped = started.Copy();
-        mapped.Assign(storage, QueryEvidenceFlags.Mapped, [value]);
+        mapped.Assign(storage, QueryGuarantees.Mapped, [value]);
         var sorted = started.Copy();
-        sorted.Assign(storage, QueryEvidenceFlags.Sorted, [value]);
+        sorted.Assign(storage, QueryGuarantees.Sorted, [value]);
         var first = started.Copy();
         var second = phase == "pending" ? mapped.Copy() : started.Copy();
         first.RecordCompletion(task, started, mapped, observed: mapped, faulted: mapped);
         second.RecordCompletion(task, started, mapped, observed: phase == "suppressed" ? sorted : mapped,
             faulted: phase == "fault" ? sorted : mapped);
-        second.Assign(storage, QueryEvidenceFlags.None, []);
+        second.Assign(storage, QueryGuarantees.None, []);
 
         Assert.False(first.SameAs(second));
     }
@@ -152,16 +152,16 @@ public sealed class QueryStateTests
         var member = Assert.Single(first.Type!.GetMembers("Result"));
         var destination = new object();
         var state = new QueryState();
-        state.Assign(new ObjectMember(first, member), QueryEvidenceFlags.Both, [first]);
+        state.Assign(new ObjectMember(first, member), QueryGuarantees.Both, [first]);
         if (bothTracked)
         {
-            state.Assign(new ObjectMember(second, member), QueryEvidenceFlags.Mapped, [second]);
+            state.Assign(new ObjectMember(second, member), QueryGuarantees.Mapped, [second]);
         }
 
         state.CopyMemberValues([first, second], destination);
 
         var copied = new ObjectMember(destination, member);
-        Assert.Equal(bothTracked ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None, state.Get(copied));
+        Assert.Equal(bothTracked ? QueryGuarantees.Mapped : QueryGuarantees.None, state.Get(copied));
         Assert.True(state.GetOrigins(copied).SetEquals(bothTracked ? [first, second] : [first]));
     }
 

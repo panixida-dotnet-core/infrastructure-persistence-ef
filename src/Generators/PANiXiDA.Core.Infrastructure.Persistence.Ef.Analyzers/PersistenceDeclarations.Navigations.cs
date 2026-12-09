@@ -17,21 +17,21 @@ internal sealed partial class PersistenceDeclarations
         var aggregateNames = new HashSet<string>(module.Aggregates.Select(type => type.Name), StringComparer.Ordinal);
         var models = module.ReadDatabaseModels.ToLookup(type => type.Name, StringComparer.Ordinal);
         var properties = PublicProperties(_type).ToArray();
-        foreach (var foreignKey in properties)
+        foreach (var name in properties.Select(property => property.Name))
         {
-            if (foreignKey.Name.Length <= 2 || !foreignKey.Name.EndsWith("Id", StringComparison.Ordinal))
+            if (name.Length <= 2 || !name.EndsWith("Id", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var aggregate = foreignKey.Name.Substring(0, foreignKey.Name.Length - 2);
+            var aggregate = name.Substring(0, name.Length - 2);
             if (!aggregateNames.Contains(aggregate))
             {
                 continue;
             }
 
             var principals = models[aggregate + PersistenceSymbols.ReadDbModelSuffix].Take(2).ToArray();
-            var relationship = $"'{_type.Name}.{foreignKey.Name}'";
+            var relationship = $"'{_type.Name}.{name}'";
             if (principals.Length != 1)
             {
                 Report(PersistenceRules.Navigations, declaration,

@@ -33,7 +33,7 @@ internal sealed partial class QueryFlow
     private static IOperation? CapturedReceiver(ICompoundAssignmentOperation assignment) =>
         assignment.OperatorMethod is not null || HasDynamicOperand(assignment.Target, assignment.Value) ? assignment.Target : null;
 
-    private (INamedTypeSymbol? Type, bool FieldAccess) InitializationTarget(IOperation operation) => operation.Kind switch
+    private static (INamedTypeSymbol? Type, bool FieldAccess) InitializationTarget(IOperation operation) => operation.Kind switch
     {
         OperationKind.ObjectCreation => (((IObjectCreationOperation)operation).Constructor!.ContainingType, false),
         OperationKind.Invocation => MethodInitialization(((IInvocationOperation)operation).TargetMethod),
@@ -378,7 +378,7 @@ internal sealed partial class QueryFlow
             && PersistenceSymbols.IsDelegate(compound.Type) && Storage(compound.Target) is { } destination)
         {
             RecordDelegateCombination(compound, compound.Target, compound.Value, compound.OperatorKind, state);
-            state.AssignStorage(destination, QueryEvidenceFlags.None, [compound]);
+            state.AssignStorage(destination, QueryGuarantees.None, [compound]);
             return;
         }
         else if (HasDynamicOperand(compound.Target, compound.Value))
@@ -457,7 +457,9 @@ internal sealed partial class QueryFlow
         if (evaluator.SourceHelper(method, dispatchResolved: !invocation.IsVirtual) is { } helper)
         {
             state.Forget(invocation);
-            state.ReplaceWith(AnalyzeSourceHelper(helper, method, invocation, state, invocation.Instance, exceptional: exceptional) ?? UnknownCallEffects(invocation, state));
+            state.ReplaceWith(AnalyzeSourceHelper(helper, invocation, state,
+                inputs: new FunctionInputs(receiver: invocation.Instance, constructedMethod: method),
+                exceptional: exceptional) ?? UnknownCallEffects(invocation, state));
             return;
         }
 
@@ -479,7 +481,9 @@ internal sealed partial class QueryFlow
         var constructor = creation.Constructor!;
         if (evaluator.SourceHelper(constructor) is { } sourceConstructor)
         {
-            state.ReplaceWith(AnalyzeSourceHelper(sourceConstructor, constructor, creation, state, receiver: creation, exceptional: exceptional)
+            state.ReplaceWith(AnalyzeSourceHelper(sourceConstructor, creation, state,
+                inputs: new FunctionInputs(receiver: creation, constructedMethod: constructor),
+                exceptional: exceptional)
                 ?? UnknownCallEffects(creation, state));
         }
         else
@@ -508,7 +512,7 @@ internal sealed partial class QueryFlow
         {
             var factories = QueryValue.LazyFactory(creation) is { } factory
                 ? evaluator.CallableOrigins(factory, state).DefaultIfEmpty(factory).ToImmutableHashSet() : [];
-            state.Assign(new LazyFactory(creation), QueryEvidenceFlags.Both, factories);
+            state.Assign(new LazyFactory(creation), QueryGuarantees.Both, factories);
             state.Forget(new LazyValue(creation));
             state.Forget(new LazyInitialized(creation));
         }
@@ -516,12 +520,12 @@ internal sealed partial class QueryFlow
         if (evaluator.IsDictionary(creation.Type))
         {
             var sources = evaluator.InputOrigins(collectionSource, state);
-            var evidence = collectionSource is null ? QueryEvidenceFlags.Mapped : QueryValue.KeyEvidence(sources, state);
+            var evidence = collectionSource is null ? QueryGuarantees.Mapped : QueryValue.KeyEvidence(sources, state);
             state.Assign(new KeyedCollectionKeys(creation), evidence, DictionaryKeyOrigins(sources, state));
             var values = new DictionaryValues(creation);
             if (!sources.IsEmpty)
             {
-                state.Assign(values, QueryEvidenceFlags.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
+                state.Assign(values, QueryGuarantees.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
             }
         }
     }
@@ -561,7 +565,7 @@ internal sealed partial class QueryFlow
         state.RecordDelegateCombination(assignment, previous, handler, removes: !assignment.Adds);
         foreach (var slot in slots)
         {
-            state.Assign(slot, QueryEvidenceFlags.None, slots.Length == 1 ? [assignment]
+            state.Assign(slot, QueryGuarantees.None, slots.Length == 1 ? [assignment]
                 : state.GetOrigins(slot).Add(assignment));
         }
     }

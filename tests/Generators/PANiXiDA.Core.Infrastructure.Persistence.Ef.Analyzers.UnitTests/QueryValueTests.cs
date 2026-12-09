@@ -44,12 +44,12 @@ public sealed class QueryValueTests
         var lambda = Assert.Single(root.DescendantNodes().OfType<LambdaExpressionSyntax>());
         var original = Assert.IsType<IAnonymousFunctionOperation>(semantic.GetOperation(lambda, cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(method.Parameters[0], QueryEvidenceFlags.None, [original]);
-        state.Assign(method.Parameters[1], QueryEvidenceFlags.Both, []);
+        state.Assign(method.Parameters[0], QueryGuarantees.None, [original]);
+        state.Assign(method.Parameters[1], QueryGuarantees.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(preservesEvidence ? QueryEvidenceFlags.Both : QueryEvidenceFlags.None, evidence);
+        Assert.Equal(preservesEvidence ? QueryGuarantees.Both : QueryGuarantees.None, evidence);
     }
 
     [Theory(DisplayName = "A selector from a separate control-flow graph cannot establish returned query evidence")]
@@ -87,12 +87,12 @@ public sealed class QueryValueTests
         var reader = Assert.IsType<IMethodBodyOperation>(semantic.GetOperation(methods[1], cancellation), exactMatch: false);
         var method = Assert.IsType<IMethodSymbol>(semantic.GetDeclaredSymbol(methods[1], cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(method.Parameters[0], QueryEvidenceFlags.None, [returned.Target]);
-        state.Assign(method.Parameters[1], QueryEvidenceFlags.Both, []);
+        state.Assign(method.Parameters[0], QueryGuarantees.None, [returned.Target]);
+        state.Assign(method.Parameters[1], QueryGuarantees.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(reader, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidenceFlags.None, evidence);
+        Assert.Equal(QueryGuarantees.None, evidence);
     }
 
     [Theory(DisplayName = "Known sequence sizes follow bound overloads and constant arguments")]
@@ -233,7 +233,7 @@ public sealed class QueryValueTests
         var state = new QueryState();
         if (call.Source is { } source)
         {
-            state.StoreEvaluation(source, QueryEvidenceFlags.Both, [source]);
+            state.StoreEvaluation(source, QueryGuarantees.Both, [source]);
         }
 
         var bindings = evaluator.CallbackArguments(call, argument, state);
@@ -253,7 +253,7 @@ public sealed class QueryValueTests
         var target = Assert.Single(evaluator.CallableOrigins(Assert.Single(call.Arguments).Value, state));
         if (hasResult)
         {
-            state.Assign(call, QueryEvidenceFlags.None, hasOpaqueAlternative ? [target, call] : [target]);
+            state.Assign(call, QueryGuarantees.None, hasOpaqueAlternative ? [target, call] : [target]);
         }
 
         var origins = evaluator.CallableOrigins(call, state);
@@ -280,7 +280,7 @@ public sealed class QueryValueTests
         Assert.Null(evaluator.KnownElementCount(missing));
         Assert.False(evaluator.IsTaskExpression(missing));
         var element = evaluator.ElementArgument(missing, state);
-        Assert.Equal(QueryEvidenceFlags.None, element.Evidence);
+        Assert.Equal(QueryGuarantees.None, element.Evidence);
         Assert.Empty(element.Origins);
         Assert.All(variadic, argument =>
         {
@@ -444,11 +444,11 @@ public sealed class QueryValueTests
         Assert.True(constructor.IsImplicitlyDeclared);
         Assert.Null(constructor.ContainingType.BaseType);
         var state = new QueryState();
-        state.Assign(Assert.Single(method.Parameters), QueryEvidenceFlags.Both, []);
+        state.Assign(Assert.Single(method.Parameters), QueryGuarantees.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidenceFlags.Both, evidence);
+        Assert.Equal(QueryGuarantees.Both, evidence);
     }
 
     [Fact(DisplayName = "An extra storage field on a source tuple does not replace its declared components")]
@@ -486,11 +486,11 @@ public sealed class QueryValueTests
         var field = Assert.Single(body.Descendants().OfType<IFieldReferenceOperation>(), reference => reference.Field.Name == "Extra");
         Assert.True(field.Field.ContainingType.IsTupleType);
         var state = new QueryState();
-        state.Assign(Assert.Single(method.Parameters), QueryEvidenceFlags.Both, []);
+        state.Assign(Assert.Single(method.Parameters), QueryGuarantees.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidenceFlags.Both, evidence);
+        Assert.Equal(QueryGuarantees.Both, evidence);
     }
 
     [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
@@ -763,7 +763,7 @@ public sealed class QueryValueTests
         for (var index = 0; index < tuples.Length; index++)
         {
             var tuple = tuples[index];
-            var evidence = fullyMapped || index == 0 ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None;
+            var evidence = fullyMapped || index == 0 ? QueryGuarantees.Mapped : QueryGuarantees.None;
             state.Assign(((IOperation)tuple, 1), evidence, [tuple.Elements[1]]);
         }
 
@@ -775,7 +775,7 @@ public sealed class QueryValueTests
         var found = evaluator.TryTupleElement(operation, 1, state, out var result, out var origins);
 
         Assert.Equal(expected, found);
-        Assert.Equal(fullyMapped ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None, result);
+        Assert.Equal(fullyMapped ? QueryGuarantees.Mapped : QueryGuarantees.None, result);
         Assert.True(origins.SetEquals(tuples.Select(tuple => tuple.Elements[1])));
     }
 
@@ -792,12 +792,12 @@ public sealed class QueryValueTests
         var state = new QueryState();
         state.RecordCopiedElements(array, [copy]);
         state.RecordCopiedElements(copy, assigned ? [array, value] : [array]);
-        state.Assign(((IOperation)value, 0), QueryEvidenceFlags.Mapped, [value.Elements[0]]);
+        state.Assign(((IOperation)value, 0), QueryGuarantees.Mapped, [value.Elements[0]]);
 
         var found = evaluator.TryTupleElement(copy, 0, state, out var evidence, out var origins);
 
         Assert.Equal(assigned, found);
-        Assert.Equal(assigned ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.Both, evidence);
+        Assert.Equal(assigned ? QueryGuarantees.Mapped : QueryGuarantees.Both, evidence);
         Assert.Equal(assigned ? [value.Elements[0]] : [], origins);
     }
 
@@ -811,9 +811,9 @@ public sealed class QueryValueTests
         var previous = Assert.IsType<IPropertyReferenceOperation>(tuple.Elements[2], exactMatch: false);
         var first = Assert.IsType<IPropertyReferenceOperation>(tuple.Elements[3], exactMatch: false);
         var state = new QueryState();
-        state.StoreEvaluation(next.Instance!, QueryEvidenceFlags.None, [previous, first]);
-        state.StoreEvaluation(previous.Instance!, QueryEvidenceFlags.None, [next, first]);
-        state.StoreEvaluation(first.Instance!, QueryEvidenceFlags.Both, [collection]);
+        state.StoreEvaluation(next.Instance!, QueryGuarantees.None, [previous, first]);
+        state.StoreEvaluation(previous.Instance!, QueryGuarantees.None, [next, first]);
+        state.StoreEvaluation(first.Instance!, QueryGuarantees.Both, [collection]);
 
         var origins = evaluator.ElementCollectionOrigins([next], state);
 
@@ -843,7 +843,7 @@ public sealed class QueryValueTests
         var staticMethod = Assert.IsType<IMethodReferenceOperation>(Assert.IsType<IDelegateCreationOperation>(tuple.Elements[1], exactMatch: false).Target, exactMatch: false);
         var receiver = Assert.IsType<IObjectCreationOperation>(bound.Instance, exactMatch: false);
         var state = new QueryState();
-        state.Assign(bound, QueryEvidenceFlags.Both, [receiver]);
+        state.Assign(bound, QueryGuarantees.Both, [receiver]);
 
         var origins = evaluator.ElementCollectionOrigins([staticMethod, bound], state);
 
@@ -860,16 +860,16 @@ public sealed class QueryValueTests
         var outer = Assert.IsType<ITupleOperation>(field.Instance, exactMatch: false);
         var tuple = Assert.IsType<ITupleOperation>(outer.Elements[0], exactMatch: false);
         var state = new QueryState();
-        state.Assign(((IOperation)tuple, 1), QueryEvidenceFlags.Mapped, [tuple.Elements[1]]);
+        state.Assign(((IOperation)tuple, 1), QueryGuarantees.Mapped, [tuple.Elements[1]]);
         if (tracked)
         {
-            state.Assign(field, QueryEvidenceFlags.None, [tuple]);
+            state.Assign(field, QueryGuarantees.None, [tuple]);
         }
 
         var found = evaluator.TryTupleElement(field, 1, state, out var evidence, out var origins);
 
         Assert.Equal(tracked, found);
-        Assert.Equal(tracked ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None, evidence);
+        Assert.Equal(tracked ? QueryGuarantees.Mapped : QueryGuarantees.None, evidence);
         Assert.True(origins.SetEquals(tracked ? [tuple.Elements[1]] : []));
     }
 
@@ -899,12 +899,12 @@ public sealed class QueryValueTests
         var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
         var input = Assert.IsType<IParameterReferenceOperation>(compilation.GetSemanticModel(tree).GetOperation(method.ExpressionBody!.Expression, cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(state.TupleStorage(input.Parameter, 1), QueryEvidenceFlags.Mapped, [input]);
+        state.Assign(state.TupleStorage(input.Parameter, 1), QueryGuarantees.Mapped, [input]);
 
         var found = CreateEvaluator(compilation).TryTupleElement(input, 1, state, out var evidence, out var origins);
 
         Assert.True(found);
-        Assert.Equal(QueryEvidenceFlags.Mapped, evidence);
+        Assert.Equal(QueryGuarantees.Mapped, evidence);
         Assert.Same(input, Assert.Single(origins));
     }
 
@@ -1139,7 +1139,7 @@ public sealed class QueryValueTests
         var evidence = evaluator.Evaluate(argument, state);
 
         Assert.Equal(kind, Assert.Single(origins).Kind);
-        Assert.Equal(vacuous ? QueryEvidenceFlags.Both : QueryEvidenceFlags.None, evidence);
+        Assert.Equal(vacuous ? QueryGuarantees.Both : QueryGuarantees.None, evidence);
     }
 
     [Fact(DisplayName = "Roslyn distinguishes a typeless null from a nullable value type or a delegate")]
@@ -1807,6 +1807,6 @@ public sealed class QueryValueTests
     {
         var module = new PersistenceModule(compilation, new PersistenceOptions(new PersistenceWorkspace.Configuration([])));
         return new QueryValue(module, compilation.GetSpecialType(SpecialType.System_Object), sortModel: null, repository: null,
-            QueryEvidenceFlags.None, QueryEvidenceFlags.None);
+            QueryGuarantees.None, QueryGuarantees.None);
     }
 }

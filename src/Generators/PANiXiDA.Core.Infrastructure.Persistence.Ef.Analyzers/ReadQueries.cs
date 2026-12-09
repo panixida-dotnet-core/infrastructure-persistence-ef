@@ -35,7 +35,8 @@ internal static class ReadQueries
         var (pagination, basePagination) = PaginationEvidence(method.ContainingType, repository, module, context.CancellationToken);
         var location = ((MethodDeclarationSyntax)body.Syntax).Identifier.GetLocation();
         var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination, basePagination);
-        AnalyzeBody(body, method, evaluator, result, repository, $"'{method.Name}'", location, context.ReportDiagnostic, context.CancellationToken);
+        var target = new QueryDiagnosticTarget($"'{method.Name}'", location, context.ReportDiagnostic);
+        AnalyzeBody(body, method, evaluator, result, repository, target, context.CancellationToken);
     }
 
     internal static void AnalyzeInherited(SymbolAnalysisContext context, PersistenceModule module)
@@ -50,7 +51,7 @@ internal static class ReadQueries
 
         var token = context.CancellationToken;
         var repository = module.BaseType(owner, PersistenceSymbols.EfReadRepository);
-        var (Current, Base) = PaginationEvidence(owner, repository, module, token);
+        var (current, _) = PaginationEvidence(owner, repository, module, token);
         for (var type = owner.BaseType; type is not null; type = type.BaseType)
         {
             if (type.DeclaringSyntaxReferences.IsEmpty)
@@ -60,39 +61,49 @@ internal static class ReadQueries
 
             foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(IsQueryMethod))
             {
-                var definition = method.OriginalDefinition;
-                var implementation = definition.PartialImplementationPart ?? definition;
-                if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null)
-                    || implementation.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
-                    || !module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
-                    || !IsExposed(owner, type, method, module.Compilation))
-                {
-                    continue;
-                }
-
-                var declaringRepository = module.BaseType(definition.ContainingType, PersistenceSymbols.EfReadRepository);
-                if (module.Contracts(definition.ContainingType, PersistenceSymbols.ReadRepository).Any()
-                    && module.Options.Enabled(reference.SyntaxTree, PersistenceOptions.Query)
-                    && PersistenceSymbols.Equal(repository, declaringRepository)
-                    && ResultModel(definition.ReturnType, module) is { } original
-                    && PersistenceSymbols.Equal(original.Model, result.Model) && PersistenceSymbols.Equal(original.SortModel, result.SortModel)
-                    && PaginationEvidence(definition.ContainingType, declaringRepository, module, token).Current == Current)
-                {
-                    continue;
-                }
-
-                var declaration = reference.GetSyntax(token);
-                if (module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, token) is IMethodBodyOperation body)
-                {
-                    var inheritedPagination = PaginationEvidence(method.ContainingType, repository, module, token).Base;
-                    var receiver = new QueryValue.RepositoryReceiver(body, owner);
-                    var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, Current, inheritedPagination, receiver)
-                        .WithMethodBinding(method);
-                    AnalyzeBody(body, implementation, evaluator, result, repository, $"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
-                        context.ReportDiagnostic, token, declaration.GetLocation());
-                }
+                AnalyzeInheritedMethod(context, module, method, owner, ownerLocation, repository, current);
             }
         }
+    }
+
+    private static void AnalyzeInheritedMethod(SymbolAnalysisContext context, PersistenceModule module, IMethodSymbol method, INamedTypeSymbol owner,
+        Location ownerLocation, INamedTypeSymbol? repository, QueryGuarantees current)
+    {
+        var definition = method.OriginalDefinition;
+        var implementation = definition.PartialImplementationPart ?? definition;
+        if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null)
+            || implementation.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
+            || !module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
+            || !IsExposed(owner, method.ContainingType, method, module.Compilation))
+        {
+            return;
+        }
+
+        var token = context.CancellationToken;
+        var declaringRepository = module.BaseType(definition.ContainingType, PersistenceSymbols.EfReadRepository);
+        if (module.Contracts(definition.ContainingType, PersistenceSymbols.ReadRepository).Any()
+            && module.Options.Enabled(reference.SyntaxTree, PersistenceOptions.Query)
+            && PersistenceSymbols.Equal(repository, declaringRepository)
+            && ResultModel(definition.ReturnType, module) is { } original
+            && PersistenceSymbols.Equal(original.Model, result.Model) && PersistenceSymbols.Equal(original.SortModel, result.SortModel)
+            && PaginationEvidence(definition.ContainingType, declaringRepository, module, token).Current == current)
+        {
+            return;
+        }
+
+        var declaration = reference.GetSyntax(token);
+        if (module.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(declaration, token) is not IMethodBodyOperation body)
+        {
+            return;
+        }
+
+        var inheritedPagination = PaginationEvidence(method.ContainingType, repository, module, token).Base;
+        var receiver = new QueryValue.RepositoryReceiver(body, owner);
+        var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, current, inheritedPagination, receiver)
+            .WithMethodBinding(method);
+        var target = new QueryDiagnosticTarget($"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
+            context.ReportDiagnostic, declaration.GetLocation());
+        AnalyzeBody(body, implementation, evaluator, result, repository, target, token);
     }
 
     private static bool IsExposed(INamedTypeSymbol owner, INamedTypeSymbol declaringBase, IMethodSymbol method, Compilation compilation)
@@ -132,25 +143,32 @@ internal static class ReadQueries
         && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
 
     private static void AnalyzeBody(IMethodBodyOperation body, IMethodSymbol method, QueryValue evaluator, (ITypeSymbol Model, ITypeSymbol? SortModel) result,
-        INamedTypeSymbol? repository, string description, Location location, Action<Diagnostic> report, CancellationToken token,
-        Location? declaration = null)
+        INamedTypeSymbol? repository, QueryDiagnosticTarget target, CancellationToken token)
     {
         var graph = ControlFlowGraph.Create(body, token);
         var evidence = QueryFlow.Analyze(graph, method, evaluator, token);
-        if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidenceFlags.Sorted) || !PreservesIteratorOrder(body, token)))
+        if (result.SortModel is not null && (!evidence.HasFlag(QueryGuarantees.Sorted) || !PreservesIteratorOrder(body, token)))
         {
-            report(Diagnostic.Create(PersistenceRules.QuerySorting, location, declaration is null ? [] : [declaration], properties: null,
-                $"{description} must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
+            target.Report(PersistenceRules.QuerySorting,
+                $"{target.Description} must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path.");
         }
 
-        if (repository is not null && !evidence.HasFlag(QueryEvidenceFlags.Mapped))
+        if (repository is not null && !evidence.HasFlag(QueryGuarantees.Mapped))
         {
-            report(Diagnostic.Create(PersistenceRules.QueryMapping, location, declaration is null ? [] : [declaration], properties: null,
-                $"{description} must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
+            target.Report(PersistenceRules.QueryMapping,
+                $"{target.Description} must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path.");
         }
     }
 
-    private static (QueryEvidenceFlags Current, QueryEvidenceFlags Base) PaginationEvidence(INamedTypeSymbol owner, INamedTypeSymbol? repository,
+    private readonly struct QueryDiagnosticTarget(string description, Location location, Action<Diagnostic> report, Location? declaration = null)
+    {
+        internal string Description { get; } = description;
+
+        internal void Report(DiagnosticDescriptor rule, string message) =>
+            report(Diagnostic.Create(rule, location, declaration is null ? [] : [declaration], properties: null, message));
+    }
+
+    private static (QueryGuarantees Current, QueryGuarantees Base) PaginationEvidence(INamedTypeSymbol owner, INamedTypeSymbol? repository,
         PersistenceModule module, CancellationToken cancellationToken)
     {
         for (INamedTypeSymbol? type = owner; repository is not null && type is not null && !PersistenceSymbols.Equal(type, repository); type = type.BaseType)
@@ -164,15 +182,15 @@ internal static class ReadQueries
             }
         }
 
-        return (QueryEvidenceFlags.Both, QueryEvidenceFlags.Both);
+        return (QueryGuarantees.Both, QueryGuarantees.Both);
     }
 
-    private static (QueryEvidenceFlags Current, QueryEvidenceFlags Base) AnalyzePagination(IMethodSymbol method, INamedTypeSymbol repository,
+    private static (QueryGuarantees Current, QueryGuarantees Base) AnalyzePagination(IMethodSymbol method, INamedTypeSymbol repository,
         PersistenceModule module, CancellationToken cancellationToken)
     {
         if (method.OverriddenMethod is not { } parent)
         {
-            return (QueryEvidenceFlags.Both, QueryEvidenceFlags.Both);
+            return (QueryGuarantees.Both, QueryGuarantees.Both);
         }
 
         var (inherited, _) = AnalyzePagination(parent, repository, module, cancellationToken);
@@ -181,20 +199,20 @@ internal static class ReadQueries
         var syntax = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
         if (syntax is not MethodDeclarationSyntax declaration || !module.Compilation.ContainsSyntaxTree(declaration.SyntaxTree))
         {
-            return (QueryEvidenceFlags.None, inherited);
+            return (QueryGuarantees.None, inherited);
         }
 
         var semantic = module.Compilation.GetSemanticModel(declaration.SyntaxTree);
         if (semantic.GetOperation(declaration, cancellationToken) is not IMethodBodyOperation body)
         {
-            return (QueryEvidenceFlags.None, inherited);
+            return (QueryGuarantees.None, inherited);
         }
 
         var graph = ControlFlowGraph.Create(body, cancellationToken);
         var model = symbol.TypeParameters[0];
-        var evaluator = new QueryValue(module, model, model, repository, QueryEvidenceFlags.None, inherited);
+        var evaluator = new QueryValue(module, model, model, repository, QueryGuarantees.None, inherited);
         var initial = new QueryState();
-        initial.Assign(symbol.Parameters[0], QueryEvidenceFlags.Both, []);
+        initial.Assign(symbol.Parameters[0], QueryGuarantees.Both, []);
         return (QueryFlow.Analyze(graph, symbol, evaluator, cancellationToken, initial), inherited);
     }
 
@@ -234,57 +252,61 @@ internal static class ReadQueries
                 return (type, collection ? type : null);
             }
 
-            if (type is IArrayTypeSymbol array)
-            {
-                type = array.ElementType;
-                collection = true;
-                continue;
-            }
-
-            if (type is not INamedTypeSymbol named || type.SpecialType == SpecialType.System_String)
+            var (content, isCollection, isNullable) = ResultContent(type, module);
+            if (content is null)
             {
                 break;
             }
 
-            if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            if (collection && isNullable && IsReadModel(content, module))
             {
-                type = named.TypeArguments[0];
-                if (collection && IsReadModel(type, module))
-                {
-                    return (type, named);
-                }
-
-                continue;
+                return (content, type);
             }
 
-            if (IsWrapper(named, module))
-            {
-                type = named.TypeArguments[0];
-                continue;
-            }
-
-            if (IsPage(named, module))
-            {
-                type = named.TypeArguments[0];
-                collection = true;
-                continue;
-            }
-
-            var elements = named.AllInterfaces.Prepend(named).Where(contract =>
-                contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
-                || PersistenceSymbols.IsDefinition(contract, module.Type("System.Collections.Generic.IAsyncEnumerable`1")))
-                .Select(contract => contract.TypeArguments[0]).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default).ToArray();
-
-            if (elements.Length != 1)
-            {
-                break;
-            }
-
-            type = elements[0];
-            collection = true;
+            type = content;
+            collection |= isCollection;
         }
 
         return null;
+    }
+
+    private static (ITypeSymbol? Type, bool Collection, bool Nullable) ResultContent(ITypeSymbol type, PersistenceModule module)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            return (array.ElementType, true, false);
+        }
+
+        if (type is not INamedTypeSymbol named || type.SpecialType == SpecialType.System_String)
+        {
+            return default;
+        }
+
+        if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return (named.TypeArguments[0], false, true);
+        }
+
+        if (IsWrapper(named, module))
+        {
+            return (named.TypeArguments[0], false, false);
+        }
+
+        return (CollectionElement(named, module), true, false);
+    }
+
+    private static ITypeSymbol? CollectionElement(INamedTypeSymbol type, PersistenceModule module)
+    {
+        if (IsPage(type, module))
+        {
+            return type.TypeArguments[0];
+        }
+
+        var elements = type.AllInterfaces.Prepend(type).Where(contract =>
+            contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+            || PersistenceSymbols.IsDefinition(contract, module.Type("System.Collections.Generic.IAsyncEnumerable`1")))
+            .Select(contract => contract.TypeArguments[0]).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default).ToArray();
+        return elements.Length == 1 ? elements[0] : null;
     }
 
     private static bool IsReadModel(ITypeSymbol type, PersistenceModule module) =>
