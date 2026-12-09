@@ -2288,7 +2288,8 @@ public sealed class ReadQueriesTests
                 Func<HeroReadModel, HeroReadModel> selector = static item => item;
                 Sample.External.Selectors.Replace(ref selector);
                 var comparer = EqualityComparer<HeroReadModel>.Create(static (_, _) => false, _ => ++target.SortKey);
-                _ = new[] { new HeroReadModel(), new HeroReadModel() }.DistinctBy(selector, comparer).ToArray();
+                var source = new[] { new HeroReadModel(), new HeroReadModel() };
+                _ = source.Join(source, selector, static item => item, static (outer, _) => outer, comparer).ToArray();
                 return items;
             }
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }", references: reference);
@@ -7695,6 +7696,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Removing a delegate preserves effects of remaining known callbacks alongside an opaque target")]
     [InlineData("", "")]
     [InlineData("handler += () => query = " + Project + ";", "PANEF143")]
+    [InlineData("handler = Sample.External.Delegates.Handler;", "")]
+    [InlineData("handler = Sample.External.Delegates.Handler; handler += () => query = " + Project + ";", "PANEF143")]
     public async Task RemoveFromOpaqueDelegate(string addition, string expected)
     {
         var reference = PersistenceWorkspace.CompileReference("Sample.External", """
@@ -7703,6 +7706,7 @@ public sealed class ReadQueriesTests
             public static class Delegates
             {
                 public static void Replace(ref Action? handler) => handler = static () => { };
+                public static Action Handler => static () => { };
             }
             """);
         await AnalyzeAsync($$"""
@@ -9805,6 +9809,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.First();", "", "", "", 1, "_model.SortKey++;")]
     [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
+        "_model.SortKey++; throw new InvalidOperationException();")]
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
     [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
     [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "")]
@@ -9962,6 +9968,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new Lazy<Touch>(() => new Touch(0)).Value;", "public Touch() { Holder.Mutate(); } public Touch(int value) { }", "")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "public Touch() { Holder.Mutate(); throw new InvalidOperationException(); }", "PANEF143")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "private readonly int _value = Holder.Throw();", "PANEF143")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }",
+        "private readonly string _value = (string?)null ?? throw new InvalidOperationException();", "")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (MissingMemberException) { }", "private Touch() { Holder.Mutate(); }", "")]
     [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143", "struct")]
     [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "", "struct")]

@@ -609,7 +609,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                     return ControlFlowGraph.Create(methodBody, cancellationToken);
                 case IConstructorBodyOperation constructorBody:
                     return ControlFlowGraph.Create(constructorBody, cancellationToken);
-                case IBlockOperation { Parent: null } accessorBody:
+                case IBlockOperation accessorBody:
                     return ControlFlowGraph.Create(accessorBody, cancellationToken);
             }
         }
@@ -1971,20 +1971,34 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             yield break;
         }
 
-        var source = name switch
+        IOperation? source = null;
+        if (name is "MoveNext" or "MoveNextAsync" && IsEnumerator(owner))
         {
-            "MoveNext" or "MoveNextAsync" when IsEnumerator(owner) => call.Receiver,
-            _ when IsListRangeInsertion(call.Method) => call.Argument("collection"),
-            "ForEach" when IsSynchronousParallel(call.Method) => call.Argument("source"),
-            "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
-                && call.Method.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
-                => call.Argument(0),
-            _ when IsBulkSetOperation(call.Method) => call.Argument("other"),
-            _ when IsAsyncSequenceTerminal(call.Method) || IsImmutableArrayMaterializer(call.Method)
-                || ((s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
-                    && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))) => call.Source,
-            _ => null
-        };
+            source = call.Receiver;
+        }
+        else if (IsListRangeInsertion(call.Method))
+        {
+            source = call.Argument("collection");
+        }
+        else if (name == "ForEach" && IsSynchronousParallel(call.Method))
+        {
+            source = call.Argument("source");
+        }
+        else if (name is "WhenAll" or "WhenAny" or "WaitAll" && PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
+            && call.Method.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+        {
+            source = call.Argument(0);
+        }
+        else if (IsBulkSetOperation(call.Method))
+        {
+            source = call.Argument("other");
+        }
+        else if (IsAsyncSequenceTerminal(call.Method) || IsImmutableArrayMaterializer(call.Method)
+            || ((s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+                && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))))
+        {
+            source = call.Source;
+        }
 
         if (source is not null)
         {
@@ -2330,8 +2344,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [];
         }
 
-        var inputs = method.Parameters.Where(parameter => IsLinqSequence(parameter.Type))
-            .Select(parameter => (Type: (INamedTypeSymbol)parameter.Type, Source: parameter.Ordinal == 0 ? call.Source : call.Argument(parameter.Name)))
+        var inputs = call.Operation.Arguments.Select(argument => (Type: call.Parameter(argument)!.OriginalDefinition.Type, Source: (IOperation)argument));
+        if (call.Receiver is { } receiver)
+        {
+            inputs = inputs.Prepend((method.Parameters[0].Type, receiver));
+        }
+
+        var sequences = inputs.Where(input => IsLinqSequence(input.Type))
+            .Select(input => (Type: (INamedTypeSymbol)input.Type, input.Source))
             .ToArray();
         return [.. signature.Parameters.Select(Bind)];
 
@@ -2343,12 +2363,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 return new CallbackArgument(QueryEvidence.None, Origins(seed, state), Evaluate(seed, state));
             }
 
-            var matches = inputs.Where(input => input.Source is not null && (PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
-                || PersistenceSymbols.Equal(input.Type, parameter.Type))).ToArray();
+            var matches = sequences.Where(input => PersistenceSymbols.Equal(input.Type.TypeArguments[0], parameter.Type)
+                || PersistenceSymbols.Equal(input.Type, parameter.Type)).ToArray();
             var evidence = matches.Select(input => InputEvidence(input.Source, state) & QueryEvidence.Mapped)
                 .DefaultIfEmpty(QueryEvidence.None).Aggregate((left, right) => left & right);
             var origins = matches.SelectMany(input => PersistenceSymbols.Equal(input.Type, parameter.Type)
-                ? InputOrigins(input.Source!, state) : ImmutableHashSet.Create(input.Source!)).ToImmutableHashSet();
+                ? InputOrigins(input.Source, state) : ImmutableHashSet.Create(input.Source)).ToImmutableHashSet();
             return isAccumulator ? new CallbackArgument(QueryEvidence.None, origins, evidence) : new CallbackArgument(evidence, origins);
         }
     }
