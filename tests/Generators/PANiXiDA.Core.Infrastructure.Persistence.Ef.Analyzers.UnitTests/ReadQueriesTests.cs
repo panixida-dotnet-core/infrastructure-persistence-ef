@@ -1334,6 +1334,8 @@ public sealed class ReadQueriesTests
     [InlineData("MemoryExtensions.Contains((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
     [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "right", "PANEF143")]
     [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "left", "")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable().SequenceEqual(items.AsQueryable(), comparer)", "right", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable().SequenceEqual(items.AsQueryable(), comparer)", "left", "")]
     [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "left", "PANEF143")]
     [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "right", "")]
     [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "right", "PANEF143")]
@@ -3127,6 +3129,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = string.Format(items[0], \"literal\", 0);", "return this;", "SortKey++;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "_ = SortKey;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return null;", "SortKey++;", "")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "return new object();", "SortKey++;", "")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", items[0]);", "return new object();", "SortKey++;", "")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "SortKey++; return new object();", "", "PANEF143")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "if (arg is HeroReadModel model) model.SortKey++;", "PANEF143")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "_ = arg;", "")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return null;", "", "")]
@@ -3164,6 +3169,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Fallback formatting callbacks receive the explicit format provider")]
     [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", new Formatter()); } catch (InvalidCastException) { }", "return new object();",
+        "if (provider is HeroReadModel model) model.SortKey++;", "")]
     [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", new Formatter());", "return null;",
         "if (provider is HeroReadModel model) model.SortKey++;", "PANEF143")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", new Formatter());", "return null;",
@@ -3944,9 +3951,14 @@ public sealed class ReadQueriesTests
     [InlineData(Sorted, "", true)]
     [InlineData(Project, "PANEF143", true)]
     [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145", true)]
-    public async Task ConditionalStructMemberCopies(string replacement, string expected, bool memberOnly = false)
+    [InlineData(Sorted, "", false, true)]
+    [InlineData(Project, "PANEF143", false, true)]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145", false, true)]
+    public async Task ConditionalStructMemberCopies(string replacement, string expected, bool memberOnly = false, bool deconstruct = false)
     {
-        var assignment = memberOnly ? $"destination.Query = {replacement};" : $"destination = new Holder {{ Query = {replacement} }};";
+        var value = $"new Holder {{ Query = {replacement} }}";
+        var assignment = memberOnly ? $"destination.Query = {replacement};"
+            : deconstruct ? $"(destination, choice) = ({value}, false);" : $"destination = {value};";
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool choice)
             {
@@ -5393,6 +5405,8 @@ public sealed class ReadQueriesTests
     [InlineData("TouchCollection values = [1.0];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
     [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "PANEF143", "double")]
     [InlineData("TouchCollection values = [.. new[] { 1.0 }];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
+    [InlineData("InheritedCollection values = [1];", "Holder.Model.SortKey++;", "", "")]
+    [InlineData("InheritedCollection values = [.. items.Select(item => { item.SortKey++; return 1; })];", "", "", "PANEF143")]
     [InlineData("TouchCollection values = [1, Switch()];", "Holder.Model.SortKey++;", "", "PANEF143")]
     [InlineData("Holder.Model = new HeroReadModel(); TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "")]
     [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }", "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "", "PANEF143")]
@@ -5415,6 +5429,7 @@ public sealed class ReadQueriesTests
                 public IEnumerator<{{element}}> GetEnumerator() => Enumerable.Empty<{{element}}>().GetEnumerator();
                 System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
             }
+            internal sealed class InheritedCollection : List<int>;
             internal static class Holder { internal static HeroReadModel Model = null!; }
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             """);
@@ -6629,6 +6644,50 @@ public sealed class ReadQueriesTests
 
             private (IQueryable<HeroReadModel>, bool) Change() => ({{Project}}, false);
             """, expected);
+    }
+
+    [Theory(DisplayName = "Nested deconstruction follows the tuple returned by the bound source method")]
+    [InlineData(Sorted, "")]
+    [InlineData(Project, "PANEF143")]
+    [InlineData(Sorted, "", false)]
+    [InlineData(Project, "PANEF143", false)]
+    public async Task NestedSourceDeconstruction(string source, string expected, bool nested = true)
+    {
+        var assignment = nested ? $"var ((query, _), _) = new Selection({source}); return query.ToArray();"
+            : $"var (parts, _) = new Selection({source}); return parts.Item1.ToArray();";
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                {{assignment}}
+            }
+
+            private sealed class Selection
+            {
+                private readonly IQueryable<HeroReadModel> _source;
+
+                internal Selection(IQueryable<HeroReadModel> source) => _source = source;
+
+                public void Deconstruct(out (IQueryable<HeroReadModel>, int) selection, out bool found)
+                {
+                    selection = (_source, 1);
+                    found = true;
+                }
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "An incomplete tuple member access does not fail query analysis")]
+    [InlineData("_ = ValueTuple<int, int, int, int, int, int, int, ValueTuple<HeroReadModel>>.Rest.Item1;")]
+    [InlineData("ValueTuple<int, int, int, int, int, int, int, ValueTuple<HeroReadModel>>.Rest.Item1 = new();")]
+    public async Task IncompleteTupleMember(string access)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                {{access}}
+                return {{Sorted}}.ToArray();
+            }
+            """, "", compile: false);
     }
 
     [Theory(DisplayName = "Invoked delegates transfer captured writes and collection argument origins")]
@@ -8220,6 +8279,19 @@ public sealed class ReadQueriesTests
             {
                 var result = {{Sorted}}.ToArray();
                 Parallel.Invoke(callbacks);
+                return result;
+            }
+            """, "");
+    }
+
+    [Fact(DisplayName = "An unknown delegate conversion leaves an independent returned collection intact")]
+    public async Task UnknownConvertedDelegate()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(object callback)
+            {
+                var result = {{Sorted}}.ToArray();
+                ((Action)callback)();
                 return result;
             }
             """, "");

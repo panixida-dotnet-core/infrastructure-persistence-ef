@@ -2001,7 +2001,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         ImmutableHashSet<IOperation> ReadProperty(IMethodSymbol getter)
         {
-            var implementation = QueryValue.VirtualImplementation(actualType, getter) ?? getter;
+            var implementation = QueryValue.VirtualImplementation(actualType, getter)!;
             return implementation.AssociatedSymbol is IPropertySymbol property && evaluator.IsAutoProperty(property)
                 ? StoredValues(property) : ApplyPrinter(implementation, captureValue: true);
         }
@@ -2189,13 +2189,20 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             var path = input.Copy();
             if (!PersistenceOperations.IsNullConstant(formatter))
             {
-                if (evaluator.ExactReceiverType(formatter, path) is not { } type
-                    || evaluator.CustomFormatterMethod(type) is not { } implementation
-                    || !TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
+                if (evaluator.ExactReceiverType(formatter, path) is not { } type)
                 {
-                    InvalidateDynamicInput(formatter, path);
-                    InvalidateDynamicInput(argument, path);
+                    return Invalidate();
+                }
+
+                if (evaluator.CustomFormatterMethod(type) is not { } implementation)
+                {
+                    exceptional?.Intersect(path);
                     return path;
+                }
+
+                if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
+                {
+                    return Invalidate();
                 }
 
                 var callback = new Callback([], enumeratesResult: false, returnsResult: true);
@@ -2220,6 +2227,13 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
             ApplyStringConversion(call.Operation, argument, path, exceptional, formatting: true, allowsSpan: allowsSpan, provider: provider);
             return path;
+
+            QueryState Invalidate()
+            {
+                InvalidateDynamicInput(formatter, path);
+                InvalidateDynamicInput(argument, path);
+                return path;
+            }
         }
     }
 
@@ -2505,9 +2519,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool ReadsMember(IOperation target)
     {
-        while (target.Parent is ITupleOperation tuple)
+        while (target.Parent is ITupleOperation or IDeclarationExpressionOperation)
         {
-            target = tuple;
+            target = target.Parent;
         }
 
         return target.Parent is not IAssignmentOperation assignment
@@ -3125,7 +3139,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         var leftValue = PersistenceOperations.UnwrapBuiltInConversions(left.Value);
         var rightValue = PersistenceOperations.UnwrapBuiltInConversions(right.Value);
-        if (leftValue is { Type.IsReferenceType: true } && rightValue is { Type.IsReferenceType: true })
+        if (leftValue!.Type is { IsReferenceType: true } && rightValue!.Type is { IsReferenceType: true })
         {
             var storage = QueryValue.TupleVariable(leftValue);
             if ((storage is not null && Equals(storage, QueryValue.TupleVariable(rightValue)))

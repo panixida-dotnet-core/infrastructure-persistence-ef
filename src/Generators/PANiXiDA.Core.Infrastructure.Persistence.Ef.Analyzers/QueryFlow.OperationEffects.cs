@@ -52,6 +52,12 @@ internal sealed partial class QueryFlow
 
     private void ApplyOperation(IOperation operation, QueryState state, QueryState? exceptional, QueryState? observed)
     {
+        if (operation is IIncrementOrDecrementOperation update)
+        {
+            ApplyIncrement(update, state, exceptional);
+            return;
+        }
+
         switch (operation.Kind)
         {
             case OperationKind.FlowCapture:
@@ -193,10 +199,6 @@ internal sealed partial class QueryFlow
                 }
 
                 break;
-            case OperationKind.Increment:
-            case OperationKind.Decrement:
-                ApplyIncrement((IIncrementOrDecrementOperation)operation, state, exceptional);
-                break;
             case OperationKind.Spread:
                 var spread = (ISpreadOperation)operation;
                 evaluator.CaptureEvaluation(spread.Operand, state);
@@ -209,7 +211,11 @@ internal sealed partial class QueryFlow
 
                 break;
             case OperationKind.Tuple:
-                ApplyTuple((ITupleOperation)operation, state);
+                if (ReadsMember(operation))
+                {
+                    ApplyTuple((ITupleOperation)operation, state);
+                }
+
                 break;
             case OperationKind.ArrayCreation:
                 var array = (IArrayCreationOperation)operation;

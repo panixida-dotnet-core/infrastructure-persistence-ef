@@ -2798,8 +2798,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 : PersistenceSymbols.Equal(contract, comparerContract));
             foreach (var member in contracts.SelectMany(contract => contract.GetMembers().OfType<IMethodSymbol>()))
             {
-                var applicable = member.Name is "Compare" or "CompareTo" or "Equals" ? !hashesOnly
-                    : member.Name == "GetHashCode" && !comparesOnly;
+                var applicable = member.Name == "GetHashCode" ? !comparesOnly : !hashesOnly;
                 if (applicable && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
                     && SourceHelper(implementation, dispatchResolved: true) is not null)
                 {
