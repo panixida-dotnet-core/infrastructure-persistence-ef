@@ -9,6 +9,8 @@ public sealed class ILikeTests
     [InlineData("Persistence/Core/Migrations/Search.cs", true)]
     [InlineData("Search.g.cs", true)]
     [InlineData("Search.cs", false)]
+    [InlineData("bin/Search.cs", true)]
+    [InlineData("obj/Search.cs", true)]
     public async Task GeneratedOrDisabled(string file, bool enabled)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(file, """
@@ -40,6 +42,27 @@ public sealed class ILikeTests
         Assert.All(diagnostics, diagnostic => Assert.Equal("PANEF146", diagnostic.Id));
     }
 
+    [Theory(DisplayName = "An explicit generated-source setting overrides the directory fallback")]
+    [InlineData("false", 1)]
+    [InlineData("true", 0)]
+    [InlineData("invalid", 0)]
+    public async Task ExplicitGeneratedSetting(string value, int expected)
+    {
+        var configuration = new PersistenceWorkspace.Configuration(["ilike"], forSource:
+            new Dictionary<string, string> { ["generated_code"] = value });
+
+        var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync([("Generated/Search.cs", """
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Match(string value) => EF.Functions.ILike(value, "literal");
+            }
+            """)], configuration, "Sample.Game.Presentation");
+
+        Assert.Equal(expected, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PANEF146", diagnostic.Id));
+    }
+
     [Theory(DisplayName = "Argument labels are validated independently of alternate PostgreSQL overloads")]
     [InlineData("""EF.Functions.ILike(matchExpression: a, $"%{a.Trim()}%")""")]
     [InlineData("""EF.Functions.ILike(matchExpression: a, pattern: $"%{a.Trim()}%", escapeCharacter: "!")""")]
@@ -54,6 +77,24 @@ public sealed class ILikeTests
             }
             """)], ["ilike"], "Sample.Game.Presentation");
         Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+    }
+
+    [Fact(DisplayName = "An extension with the Npgsql metadata name in a different assembly is ignored")]
+    public async Task RejectsProviderLookalike()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Search.cs", """
+            namespace Microsoft.EntityFrameworkCore;
+            internal static class NpgsqlDbFunctionsExtensions
+            {
+                public static bool ILike(DbFunctions functions, string matchExpression, string pattern) => true;
+            }
+            internal static class Search
+            {
+                internal static bool Match(string value) => NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value, "literal");
+            }
+            """)], ["ilike"], "Sample.Game.Presentation");
+
+        Assert.Empty(diagnostics);
     }
 
     [Fact(DisplayName = "An implicit receiver matches the same explicit instance member")]
@@ -96,6 +137,24 @@ public sealed class ILikeTests
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim():s}%\")", "PANEF146")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim('x')}%\")", "PANEF146")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{a.Trim()}%\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.ToLower()}%\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text}%\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}{text.Trim()}%\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}%{text.Trim()}\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}{text.Trim()}\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\", \"!\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\") && a.Name != null", "")]
+    [InlineData("((a.Name != null) && text.Length > 0) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("a.Alternative != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("a.OtherField != null && EF.Functions.ILike(matchExpression: a.Field, pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("a[0] != null && EF.Functions.ILike(matchExpression: a[0], pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("a[0] != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("a.GetName() != null && EF.Functions.ILike(matchExpression: a.GetName(), pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("b.Name is not null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("(a.Name is not null) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("(object?)a.Name != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("a.Label != null && EF.Functions.ILike(matchExpression: a.Label, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("Fake.ILike(a.Name, text)", "")]
     public async Task AnalyzesProviderCall(string expression, string expected)
     {
@@ -105,8 +164,17 @@ public sealed class ILikeTests
             internal sealed record Item(string? Name)
             {
                 public string? Field;
+                public string? OtherField;
+                public string? Alternative { get; }
+                public Label? Label { get; }
                 public static string? StaticName { get; }
+                public string? this[int index] => Name;
+                public string? GetName() => Name;
                 public string Trim() => "";
+            }
+            internal sealed class Label
+            {
+                public static implicit operator string?(Label? input) => null;
             }
             internal static class Fake
             {

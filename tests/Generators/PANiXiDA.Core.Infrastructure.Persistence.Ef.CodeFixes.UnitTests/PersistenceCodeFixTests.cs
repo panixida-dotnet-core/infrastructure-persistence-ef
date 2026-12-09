@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
@@ -63,6 +64,20 @@ public sealed class PersistenceCodeFixTests
         Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
     }
 
+    [Fact(DisplayName = "An untitled source document supports sealing without a physical file")]
+    public async Task SealsUntitledRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var document = original.Project.Solution.WithDocumentFilePath(original.Id, null).GetDocument(original.Id)!;
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+
+        var solution = await ApplyAsync(action);
+
+        Assert.Contains("internal sealed class Adapter",
+            (await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+    }
+
     [Theory(DisplayName = "Sealing and renaming decline public, derived, conflicting and misplaced declarations")]
     [InlineData("PANEF091", "public ", "", "Adapter.cs")]
     [InlineData("PANEF091", "internal ", "internal sealed class Derived : Adapter;", "Adapter.cs")]
@@ -89,6 +104,54 @@ public sealed class PersistenceCodeFixTests
         Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
     }
 
+    [Theory(DisplayName = "Naming ILIKE arguments retains existing names, receiver and evaluation order")]
+    [InlineData("""EF.Functions.ILike(matchExpression: value, $"%{value.Trim()}%")""")]
+    [InlineData("""EF.Functions.ILike(value, pattern: $"%{value.Trim()}%")""")]
+    [InlineData("""NpgsqlDbFunctionsExtensions.ILike(GetFunctions(), value, pattern: $"%{value.Trim()}%")""")]
+    public async Task NamesOnlyPositionalArguments(string expression)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ILike.Replace("""EF.Functions.ILike(value, $"%{value.Trim()}%")""", expression, StringComparison.Ordinal);
+        source = source.Replace("    internal static bool Matches", """
+                private static DbFunctions GetFunctions() => EF.Functions;
+                internal static bool Matches
+            """, StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF146"));
+
+        var solution = await ApplyAsync(action);
+        var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
+
+        var prefix = expression.Contains("NpgsqlDbFunctionsExtensions", StringComparison.Ordinal) ? "GetFunctions(), " : "";
+        Assert.Contains($"ILike({prefix}matchExpression: value, pattern:", updated.ToString());
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+    }
+
+    [Fact(DisplayName = "Named ILIKE arguments are declined when they would select a nearer extension")]
+    public async Task NamingArgumentsDoesNotRebindExtension()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ILike.Replace("ILike(value,", "ILike(matchExpression: value,", StringComparison.Ordinal) + """
+
+            internal static class LocalExtensions
+            {
+                internal static bool ILike(this DbFunctions functions, string pattern, string matchExpression) => false;
+            }
+            """;
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
+        var named = document.WithText(SourceText.From(source.Replace("$\"%{value.Trim()}%\"", "pattern: $\"%{value.Trim()}%\"",
+            StringComparison.Ordinal)));
+        var token = TestContext.Current.CancellationToken;
+        var model = (await named.GetSemanticModelAsync(token))!;
+        var root = (await named.GetSyntaxRootAsync(token))!;
+        var invocation = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
+            .First(node => node.Expression.ToString() == "EF.Functions.ILike");
+        var target = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation, token).Symbol);
+
+        Assert.Equal("LocalExtensions", target.ContainingType.Name);
+        Assert.Empty(await GetActionsAsync(document, "PANEF146"));
+    }
+
     [Fact(DisplayName = "A partial repository is sealed without moving its partial modifier")]
     public async Task SealsAPartialRepository()
     {
@@ -101,9 +164,73 @@ public sealed class PersistenceCodeFixTests
         Assert.Contains("internal sealed partial class Adapter", updated.ToString());
     }
 
+    [Fact(DisplayName = "Sealing considers declarations in every partial source document")]
+    public async Task PartialRepositoryWithExtensionPoint()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("internal class", "internal partial class", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var otherId = DocumentId.CreateNewId(document.Project.Id);
+        var solution = document.Project.Solution.AddDocument(otherId, "Adapter.Extensions.cs", SourceText.From("""
+            namespace Sample.Game.Infrastructure;
+            internal partial class Adapter
+            {
+                protected internal virtual int Value => 0;
+            }
+            """), filePath: PersistenceWorkspace.Root + "Adapter.Extensions.cs");
+
+        var diagnostics = await DiagnosticsAsync(solution.GetProject(document.Project.Id)!);
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF091");
+        var actionProvider = new PersistenceConventionCodeFixProvider();
+        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == "PANEF091"))
+        {
+            var part = solution.GetDocument(diagnostic.Location.SourceTree!)!;
+            var actions = new List<CodeAction>();
+            await actionProvider.RegisterCodeFixesAsync(new CodeFixContext(part, diagnostic, (action, _) => actions.Add(action),
+                TestContext.Current.CancellationToken));
+            Assert.Empty(actions);
+        }
+    }
+
+    [Fact(DisplayName = "Sealing declines a repository when another partial declaration is linked")]
+    public async Task LinkedPartialRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs",
+            ReadRepository.Replace("internal class Adapter", "internal partial class Adapter", StringComparison.Ordinal));
+        const string partial = "namespace Sample.Game.Infrastructure; internal partial class Adapter;";
+        const string fileName = "Adapter.Part.cs";
+        var part = DocumentId.CreateNewId(document.Project.Id);
+        var solution = document.Project.Solution.AddDocument(part, fileName, SourceText.From(partial),
+            filePath: PersistenceWorkspace.Root + fileName);
+        var other = AddProject(solution, "Sample.Other.Infrastructure", fileName, partial);
+
+        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
+    }
+
+    [Fact(DisplayName = "Sealing preserves inherited overrides and existing unrelated compiler errors")]
+    public async Task SealsOverrideWithExistingError()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("internal class Adapter : IReadRepository<int>", "internal class Adapter : Base, IReadRepository<int>",
+            StringComparison.Ordinal).Replace("{\n    public Task<bool>", "{\n    protected override int Value => 1;\n    public Task<bool>", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source + """
+
+            internal abstract class Base { protected abstract int Value { get; } }
+            internal class Incomplete { private MissingType? _value; }
+            """);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+
+        var solution = await ApplyAsync(action);
+
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+    }
+
     [Theory(DisplayName = "Sealing declines external friends and protected extension points")]
     [InlineData("friend")]
     [InlineData("protected")]
+    [InlineData("protected internal")]
+    [InlineData("private protected")]
     [InlineData("virtual")]
     public async Task DeclinesUnverifiedSealing(string scenario)
     {
@@ -114,7 +241,8 @@ public sealed class PersistenceCodeFixTests
                 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("External.Consumer")]
                 namespace Sample
                 """, StringComparison.Ordinal),
-            "protected" => ReadRepository.Replace("    public Task<bool> AnyAsync", "    protected int Value => 0;\n    public Task<bool> AnyAsync", StringComparison.Ordinal),
+            "protected" or "protected internal" or "private protected" => ReadRepository.Replace("    public Task<bool> AnyAsync",
+                $"    {scenario} int Value => 0;\n    public Task<bool> AnyAsync", StringComparison.Ordinal),
             _ => ReadRepository.Replace("    public Task<bool> AnyAsync", "    public virtual Task<bool> AnyAsync", StringComparison.Ordinal)
         };
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
@@ -142,6 +270,67 @@ public sealed class PersistenceCodeFixTests
         var solution = await ApplyAsync(action);
         Assert.Contains("typeof(HeroesRepository)", (await solution.GetDocument(dependent.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
         Assert.Contains("class HeroesRepository", (await solution.GetDocument(repository.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
+    }
+
+    [Theory(DisplayName = "Renaming preserves the values of bound nameof expressions")]
+    [InlineData("nameof(OldRepository)", false)]
+    [InlineData("nameof(global::Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository)", false)]
+    [InlineData("nameof(OldRepository.Update)", true)]
+    [InlineData("nameof(RepositoryAlias)", true)]
+    public async Task RenamePreservesNameExpressions(string expression, bool safe)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var usage = DocumentId.CreateNewId(document.Project.Id);
+        var solution = document.Project.Solution.AddDocument(usage, "Contract.cs", SourceText.From($$"""
+            using Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            using RepositoryAlias = Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository;
+            public static class Contract
+            {
+                public const string Adapter = {{expression}};
+            }
+            """));
+
+        var actions = await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073");
+
+        if (safe)
+        {
+            var changed = await ApplyAsync(Assert.Single(actions));
+            var final = await changed.GetProject(document.Project.Id)!.GetCompilationAsync(TestContext.Current.CancellationToken);
+            var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(final!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")));
+            Assert.Equal(expression == "nameof(RepositoryAlias)" ? "RepositoryAlias" : "Update", field.ConstantValue);
+        }
+        else
+        {
+            Assert.Empty(actions);
+        }
+    }
+
+    [Fact(DisplayName = "A rename declines references in source linked into multiple projects")]
+    public async Task DeclinesLinkedReferences()
+    {
+        const string usage = """
+            using Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal static class Registration
+            {
+                internal static System.Type Adapter => typeof(OldRepository);
+            }
+            """;
+        const string firstAssembly = "Sample.Dependent.Infrastructure";
+        const string secondAssembly = "Sample.Other.Infrastructure";
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("namespace Sample", $$"""
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{{firstAssembly}}")]
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{{secondAssembly}}")]
+            namespace Sample
+            """, StringComparison.Ordinal);
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var first = AddProject(repository.Project.Solution, firstAssembly, "Registration.cs", usage);
+        var second = AddProject(first.Project.Solution, secondAssembly, "Registration.cs", usage);
+        var reference = new ProjectReference(repository.Project.Id);
+        var linked = second.Project.Solution.AddProjectReference(first.Project.Id, reference).AddProjectReference(second.Project.Id, reference);
+
+        Assert.Empty(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PANEF073"));
     }
 
     [Fact(DisplayName = "Solution Fix All applies safe edits across projects and leaves SQL and layout diagnostics")]
@@ -214,6 +403,20 @@ public sealed class PersistenceCodeFixTests
         Assert.Null(await provider.GetFixAllProvider().GetFixAsync(context));
     }
 
+    [Fact(DisplayName = "Solution Fix All is unavailable when all reported changes are unsafe")]
+    public async Task FixAllDeclinesUnsafeChanges()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("internal class", "public class", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var provider = new PersistenceConventionCodeFixProvider();
+        var context = new FixAllContext(document, provider, FixAllScope.Solution, null,
+            provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
+
+        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+        Assert.Null(await provider.GetFixAllProvider().GetFixAsync(context));
+    }
+
     [Fact(DisplayName = "A linked source declaration is left for manual correction")]
     public async Task LinkedRepository()
     {
@@ -221,6 +424,35 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
         var other = AddProject(document.Project.Solution, "Sample.Another.Infrastructure", "Adapter.cs", ReadRepository);
         Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
+    }
+
+    [Fact(DisplayName = "A partial repository cannot be renamed when its declarations have different file names")]
+    public async Task RenamePartialAcrossDifferentFiles()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs",
+            WriteRepository.Replace("internal class OldRepository", "internal partial class OldRepository", StringComparison.Ordinal));
+        var part = DocumentId.CreateNewId(document.Project.Id);
+        var solution = document.Project.Solution.AddDocument(part, "RepositoryPart.cs", SourceText.From("""
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal partial class OldRepository;
+            """), filePath: PersistenceWorkspace.Root + "RepositoryPart.cs");
+
+        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073"));
+    }
+
+    [Fact(DisplayName = "Renaming leaves a partial declaration in generated source for manual correction")]
+    public async Task RenameWithGeneratedPartialDeclaration()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("internal class OldRepository", "internal partial class OldRepository", StringComparison.Ordinal);
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var project = original.Project.AddAnalyzerReference(new GeneratedPartialReference());
+        var document = project.GetDocument(original.Id)!;
+
+        Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
     }
 
     [Fact(DisplayName = "A rename cannot introduce a type that collides with an existing namespace")]
@@ -234,6 +466,97 @@ public sealed class PersistenceCodeFixTests
             internal sealed class Extension;
             """), filePath: PersistenceWorkspace.Root + "Extension.cs");
         Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073"));
+    }
+
+    [Theory(DisplayName = "Renaming cannot take over an existing reference in the declaring or a dependent project")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RenameReferencedTypeCollision(bool dependentProject)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var workspace = new AdhocWorkspace();
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            public sealed class HeroesRepository { public int Marker => 1; }
+            """);
+        const string use = """
+            internal static class Use
+            {
+                internal static int Marker => new HeroesRepository().Marker;
+            }
+            """;
+        var source = WriteRepository.Replace("    public void Update", "    public int Marker => 2;\n    public void Update", StringComparison.Ordinal);
+        source = dependentProject
+            ? source.Replace("namespace Sample.Game", "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Sample.Dependent\")]\nnamespace Sample.Game",
+                StringComparison.Ordinal)
+            : source + "\n" + use;
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var usage = original.Project.AddMetadataReference(reference).GetDocument(original.Id)!;
+        if (dependentProject)
+        {
+            var consumer = AddProject(original.Project.Solution, "Sample.Dependent", "Use.cs",
+                "namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;\n" + use);
+            usage = consumer.Project.AddMetadataReference(reference).AddProjectReference(new ProjectReference(original.Project.Id))
+                .GetDocument(consumer.Id)!;
+        }
+
+        var model = await usage.GetSemanticModelAsync(cancellation);
+        var root = await usage.GetSyntaxRootAsync(cancellation);
+        var constructor = Assert.Single(root!.DescendantNodes().OfType<ObjectCreationExpressionSyntax>());
+        Assert.Equal("Sample.External", model!.GetSymbolInfo(constructor, cancellation).Symbol?.ContainingAssembly.Name);
+
+        var document = usage.Project.Solution.GetDocument(original.Id)!;
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
+    [Theory(DisplayName = "Safe renaming matches metadata names for global and generic repository types")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenameNonConflictingMetadataName(bool globalNamespace)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        using var workspace = new AdhocWorkspace();
+        var source = globalNamespace
+            ? WriteRepository.Replace("namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;", "", StringComparison.Ordinal)
+                + "\ninternal static class Use { internal static OldRepository Create() => new(); }"
+            : WriteRepository.Replace("class OldRepository", "class OldRepository<T>", StringComparison.Ordinal) + "\n" + """
+                internal sealed class HeroesRepository;
+                internal static class Use { internal static OldRepository<int> Create() => new(); }
+                """;
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var action = Assert.Single(await GetActionsAsync(document, "PANEF073"));
+
+        var updated = (await ApplyAsync(action)).GetDocument(document.Id)!;
+        var updatedText = (await updated.GetTextAsync(cancellation)).ToString();
+
+        Assert.DoesNotContain("OldRepository", updatedText);
+        Assert.Contains(globalNamespace ? "HeroesRepository Create()" : "HeroesRepository<int> Create()", updatedText);
+        Assert.DoesNotContain(await DiagnosticsAsync(updated.Project), diagnostic => diagnostic.Id == "PANEF073");
+    }
+
+    [Theory(DisplayName = "A rename cannot introduce another member with its enclosing type's name")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RenameMemberCollision(bool existingError)
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("    public void Update", "    public void HeroesRepository() { }\n    public void Update",
+            StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        if (existingError)
+        {
+            var id = DocumentId.CreateNewId(document.Project.Id);
+            var solution = document.Project.Solution.AddDocument(id, "ExistingError.cs", SourceText.From("""
+                namespace Sample.Other;
+                internal sealed class HeroesRepository
+                {
+                    public void HeroesRepository() { }
+                }
+                """), filePath: PersistenceWorkspace.Root + "ExistingError.cs");
+            document = solution.GetDocument(document.Id)!;
+        }
+
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
     }
 
     [Fact(DisplayName = "File-local repositories are left for manual correction")]
@@ -266,7 +589,7 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
         var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
         var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().First();
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target, "PANEF146", "NameArguments", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PANEF146", "NameArguments", "true"));
     }
 
     [Theory(DisplayName = "A stale type diagnostic is checked against the current declaration")]
@@ -280,14 +603,65 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
         var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
         var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>().Single();
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target, id, key, value));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), id, key, value));
     }
 
-    private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, SyntaxNode node, string id,
+    [Fact(DisplayName = "A stale ILIKE diagnostic cannot rename a type in place of a missing invocation")]
+    public async Task StaleInvocationAfterReplacement()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", """
+            internal sealed class Search
+            {
+                public bool Matches => true;
+            }
+            """);
+        var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
+        var condition = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax>().Single();
+
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, condition.GetLocation(), "PANEF146", "NameArguments", "true"));
+    }
+
+    [Theory(DisplayName = "A stale declaration diagnostic ignores locations outside the declaration")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleDiagnosticOutsideDeclaration(bool pastEnd)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var root = (await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken))!;
+        var directive = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.UsingDirectiveSyntax>().First();
+        var location = pastEnd ? Location.Create(root.SyntaxTree, new TextSpan(root.FullSpan.End + 1, 1)) : directive.GetLocation();
+
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PANEF091", "SealType", "true"));
+    }
+
+    [Fact(DisplayName = "Solution Fix All skips diagnostics from removed trees and stale locations alongside a valid edit")]
+    public async Task FixAllSkipsStaleDiagnostics()
+    {
+        using var workspace = new AdhocWorkspace();
+        var token = TestContext.Current.CancellationToken;
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
+        var current = Assert.Single(await DiagnosticsAsync(document.Project), diagnostic => diagnostic.Id == "PANEF091");
+        var root = (await document.GetSyntaxRootAsync(token))!;
+        var unrelated = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("internal class Other;",
+            path: PersistenceWorkspace.Root + "Deleted.cs", cancellationToken: token);
+        var staleTree = Diagnostic.Create(current.Descriptor, unrelated.GetRoot(token).GetLocation(), current.Properties, "Other");
+        var staleSpan = Diagnostic.Create(current.Descriptor, root.ChildNodes().First().GetLocation(), current.Properties, "Adapter");
+        var provider = new PersistenceConventionCodeFixProvider();
+        var context = new FixAllContext(document.Project, provider, FixAllScope.Solution, null, provider.FixableDiagnosticIds,
+            new DiagnosticProvider([staleTree, staleSpan, current]), token);
+
+        var solution = await ApplyAsync(Assert.IsAssignableFrom<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context)));
+
+        Assert.Contains("internal sealed class Adapter", (await solution.GetDocument(document.Id)!.GetTextAsync(token)).ToString());
+    }
+
+    private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, Location location, string id,
         string property, string value)
     {
         var descriptor = new PersistenceArchitectureAnalyzer().SupportedDiagnostics.Single(rule => rule.Id == id);
-        var diagnostic = Diagnostic.Create(descriptor, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(property, value),
+        var diagnostic = Diagnostic.Create(descriptor, location, ImmutableDictionary<string, string?>.Empty.Add(property, value),
             "Stale diagnostic");
         var actions = new List<CodeAction>();
         var provider = new PersistenceConventionCodeFixProvider();
@@ -336,7 +710,28 @@ public sealed class PersistenceCodeFixTests
             new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["layout", "ilike"]))).GetAnalyzerDiagnosticsAsync();
     }
 
-    private sealed class DiagnosticProvider : FixAllContext.DiagnosticProvider
+    private sealed class GeneratedPartialReference : AnalyzerReference
+    {
+        public override string? FullPath => null;
+        public override object Id { get; } = new();
+
+        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [];
+
+        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => [];
+
+        public override ImmutableArray<ISourceGenerator> GetGenerators(string language) => [new GeneratedPartial().AsSourceGenerator()];
+    }
+
+    private sealed class GeneratedPartial : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context) =>
+            context.RegisterPostInitializationOutput(static output => output.AddSource("RepositoryPart.g.cs", """
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+                internal partial class OldRepository;
+                """));
+    }
+
+    private sealed class DiagnosticProvider(ImmutableArray<Diagnostic> snapshot = default) : FixAllContext.DiagnosticProvider
     {
         public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(Document document, CancellationToken cancellationToken) =>
             (await DiagnosticsAsync(document.Project)).Where(diagnostic => diagnostic.Location.SourceTree?.FilePath == document.FilePath);
@@ -345,6 +740,6 @@ public sealed class PersistenceCodeFixTests
             Task.FromResult(Enumerable.Empty<Diagnostic>());
 
         public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(Project project, CancellationToken cancellationToken) =>
-            await DiagnosticsAsync(project);
+            snapshot.IsDefault ? await DiagnosticsAsync(project) : snapshot;
     }
 }

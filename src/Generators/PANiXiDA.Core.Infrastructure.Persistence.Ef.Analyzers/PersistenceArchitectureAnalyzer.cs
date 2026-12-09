@@ -39,7 +39,7 @@ public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
             start.RegisterSymbolAction(symbol => PersistenceDeclarations.Analyze(symbol, module), SymbolKind.NamedType);
             start.RegisterSymbolAction(symbol => ReadQueries.AnalyzeInherited(symbol, module), SymbolKind.NamedType);
             start.RegisterOperationAction(operation => ConfigurationConventions.Analyze(operation, module), OperationKind.Invocation);
-            start.RegisterOperationBlockAction(operation => ReadQueries.Analyze(operation, module));
+            start.RegisterOperationAction(operation => ReadQueries.Analyze(operation, module), OperationKind.MethodBody);
         });
     }
 }

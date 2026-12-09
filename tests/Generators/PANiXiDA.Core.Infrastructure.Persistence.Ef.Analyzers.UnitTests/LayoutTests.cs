@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
@@ -13,7 +16,32 @@ public sealed class LayoutTests
             public sealed class Hero() : AggregateRoot<HeroId>(default);
             public sealed class Child() : AggregateRoot<HeroId>(default);
             public static class HeroName { public const int MaxLength = 40; }
+            public static class Historical
+            {
+                public abstract class Hero() : AggregateRoot<HeroId>(default);
+            }
             """));
+
+    [Theory(DisplayName = "Opt-in rules can analyze compilations without the optional persistence assemblies")]
+    [InlineData("Sample.Game.Infrastructure")]
+    [InlineData("Sample.Infrastructure")]
+    [InlineData(null)]
+    public async Task MissingOptionalAssemblies(string? assembly)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var initial = PersistenceWorkspace.Create(assembly, [("Other.cs", "internal class Other { public int Value => 1; }")]);
+        var references = initial.References.Where(reference => reference.Display is { } path && IsOptionalPersistenceAssembly(Path.GetFileName(path)));
+        var compilation = initial.RemoveReferences(references);
+        var configuration = new PersistenceWorkspace.Configuration(["layout", "ef_mapping", "query", "ilike"]);
+        var analyzers = compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer(), new PersistenceMigrationAnalyzer()],
+            new AnalyzerOptions([], configuration));
+
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await analyzers.GetAnalyzerDiagnosticsAsync(cancellation));
+
+        static bool IsOptionalPersistenceAssembly(string name) => name.StartsWith("PANiXiDA.", StringComparison.Ordinal)
+            || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || name.StartsWith("Npgsql", StringComparison.Ordinal);
+    }
 
     [Fact(DisplayName = "Navigation checking leaves cross-module lookalikes outside the sibling domain")]
     public async Task MissingSiblingDomain()
@@ -52,6 +80,60 @@ public sealed class LayoutTests
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
             [($"Persistence/Features/{folder}/Write/{name}.cs", source)], ["layout"], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Fact(DisplayName = "A type implementing both repository contracts receives a write-name diagnostic without a rename")]
+    public async Task CombinedRepositoryName()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Write/HybridRepository.cs", """
+                using System.Threading;
+                using System.Threading.Tasks;
+                using PANiXiDA.Core.Application.Persistence;
+                using PANiXiDA.Core.Domain.Abstractions;
+                using Sample.Game.Domain;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+                internal sealed class HybridRepository : IRepository<HeroId, Hero>, IReadRepository<HeroId>
+                {
+                    public void Add(Hero entity) { }
+                    public void Update(Hero entity) { }
+                    public void Delete(Hero entity) { }
+                    public Task<Hero?> GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Hero?>(null);
+                    public Task<bool> ExistsByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult(false);
+                    public Task<bool> AnyAsync(CancellationToken ct) => Task.FromResult(false);
+                }
+                """)], ["layout"], references: s_domain.Value);
+        var name = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF073");
+
+        Assert.Empty(name.Properties);
+    }
+
+    [Fact(DisplayName = "Different write contracts on one implementation produce semantically ambiguous rename diagnostics")]
+    public async Task MultipleWriteContracts()
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
+            [("Persistence/Features/Heroes/Write/CompositeRepository.cs", """
+                using System.Threading;
+                using System.Threading.Tasks;
+                using PANiXiDA.Core.Domain.Abstractions;
+                using Sample.Game.Domain;
+                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+                internal sealed class CompositeRepository : IRepository<HeroId, Hero>, IRepository<HeroId, Child>
+                {
+                    public void Add(Hero entity) { }
+                    public void Update(Hero entity) { }
+                    public void Delete(Hero entity) { }
+                    public void Add(Child entity) { }
+                    public void Update(Child entity) { }
+                    public void Delete(Child entity) { }
+                    Task<Hero?> IRepository<HeroId, Hero>.GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Hero?>(null);
+                    Task<Child?> IRepository<HeroId, Child>.GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Child?>(null);
+                }
+                """)], ["layout"], references: s_domain.Value);
+        var names = diagnostics.Where(diagnostic => diagnostic.Id == "PANEF073").ToArray();
+
+        Assert.Equal(2, names.Length);
+        Assert.All(names, diagnostic => Assert.Empty(diagnostic.Properties));
     }
 
     [Theory(DisplayName = "Read adapter names follow the sibling domain and closed repository contract")]
@@ -234,6 +316,8 @@ public sealed class LayoutTests
     [InlineData("Persistence/Core/Migrations", true, "")]
     [InlineData("Obsolete/Migrations", true, "PANEF090,PANEF090")]
     [InlineData("Obsolete/Migrations", false, "")]
+    [InlineData("obj/Persistence/Migrations", true, "")]
+    [InlineData("bin/Persistence/Migrations", true, "")]
     public async Task Migrations(string directory, bool enabled, string expected)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
@@ -302,6 +386,44 @@ public sealed class LayoutTests
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PANEF082");
     }
 
+    [Theory(DisplayName = "Colocation uses the directories available in compiler input paths")]
+    [InlineData("HeroReadModelMapper.cs", "HeroReadModelSorting.cs", true)]
+    [InlineData("Different/HeroReadModelMapper.cs", "HeroReadModelSorting.cs", false)]
+    [InlineData("Read\\Details\\HeroReadModelMapper.cs", "Read/Details/HeroReadModelSorting.cs", true)]
+    public void ComponentsWithCompilerPaths(string mapperPath, string sortingPath, bool colocated)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Mapper.cs", """
+            using System.Linq;
+            using PANiXiDA.Core.Application.Querying;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            internal sealed record HeroReadModel : IReadModel;
+            internal sealed class HeroReadDbModel : ReadDbModel<int>;
+            internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+            {
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+            }
+            """), ("Sorting.cs", """
+            using System.Linq;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+            internal sealed class HeroReadModelSorting;
+            internal abstract class AbstractMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+            {
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+            }
+            """)]);
+        var trees = compilation.SyntaxTrees.ToArray();
+        compilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(trees[0].WithFilePath(mapperPath), trees[1].WithFilePath(sortingPath));
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var options = new PersistenceOptions(new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false));
+        var module = new PersistenceModule(compilation, options);
+        var sorter = compilation.GetTypeByMetadataName("HeroReadModelSorting")!;
+        var model = compilation.GetTypeByMetadataName("HeroReadModel")!;
+
+        Assert.Equal(colocated, module.HasMapperAt(sorter, model, sortingPath));
+    }
+
     [Fact(DisplayName = "Nullable struct sorters use the underlying mapper and Application slice")]
     public async Task NullableSorterLayout()
     {
@@ -365,7 +487,13 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "Mapper placement checks the Application model and mapped database aggregate")]
     [InlineData("Sample.Game.Application.Heroes.Read.Details", "HeroReadDbModel", "")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Browse.Details", "HeroReadDbModel", "")]
+    [InlineData("Sample.Game.Application", "HeroReadDbModel", "PANEF079")]
     [InlineData("Sample.Game.Application.Heroes", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Read", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Write.Details", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Application.Heroes.Common.Views", "HeroReadDbModel", "PANEF079")]
+    [InlineData("Sample.Game.Features.Heroes.Read.Details", "HeroReadDbModel", "PANEF079")]
     [InlineData("Sample.Game.Application.Heroes.Read.Details", "OrphanReadDbModel", "PANEF079")]
     [InlineData("Sample.Game.Application.Heroes.Read.Details", "ChildReadDbModel", "PANEF079")]
     public async Task MapperSliceAndAggregate(string modelNamespace, string databaseType, string expected)
@@ -491,6 +619,8 @@ public sealed class LayoutTests
                 public void Configure(EntityTypeBuilder<Hero> builder)
                 {
                     builder.ToTable(table => { });
+                    builder.ToTable(name: null, schema: "mapped_schema");
+                    builder.ToView(name: null, schema: "mapped_schema");
                     builder.Property<string>("Name").HasColumnName(null);
                     builder.Property<string>("Name").HasMaxLength((int)HeroName.MaxLength);
                 }
@@ -520,6 +650,51 @@ public sealed class LayoutTests
             }
             internal sealed class OtherReadDbModel : ReadDbModel<int>;
             """)], ["ef_mapping"], references: s_domain.Value);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Fact(DisplayName = "A module with a domain assembly and no aggregates has no valid database model feature")]
+    public async Task EmptyDomainHasNoFeatures()
+    {
+        var domain = PersistenceWorkspace.CompileReference("Sample.Game.Domain", """
+            namespace Sample.Game.Domain;
+            public sealed class Marker;
+            """);
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Read/DbModels/HeroReadDbModel.cs", """
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
+            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            {
+                public Sample.Game.Domain.Marker? Marker { get; init; }
+            }
+            """)], ["layout"], references: domain);
+
+        Assert.Equal("PANEF082", Assert.Single(diagnostics).Id);
+    }
+
+    [Theory(DisplayName = "Navigation checks resolve one accessible reference and one matching collection")]
+    [InlineData("public HeroReadDbModel? Hero { get; }", "")]
+    [InlineData("public HeroReadDbModel? Hero { get; } public HeroReadDbModel? OtherHero { get; }", "PANEF130")]
+    [InlineData("public static HeroReadDbModel? Hero { get; }", "PANEF130")]
+    [InlineData("internal HeroReadDbModel? Hero { get; }", "PANEF130")]
+    [InlineData("public HeroReadDbModel? this[int index] => null;", "PANEF130")]
+    public async Task AccessibleNavigations(string properties, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""
+            using System.Collections.Generic;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            {
+                public List<ChildReadDbModel> Children { get; } = [];
+            }
+            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            {
+                public int HeroId { get; }
+                {{properties}}
+            }
+            """)], ["ef_mapping"], references: s_domain.Value);
+
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 }

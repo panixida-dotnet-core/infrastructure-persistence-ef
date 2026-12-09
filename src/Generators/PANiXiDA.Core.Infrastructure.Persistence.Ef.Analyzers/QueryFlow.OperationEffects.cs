@@ -1,0 +1,561 @@
+using System.Collections.Immutable;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
+
+internal sealed partial class QueryFlow
+{
+    private static IOperation? CapturedReceiver(IOperation operation) => operation.Kind switch
+    {
+        OperationKind.Invocation => operation is IInvocationOperation { Arguments.Length: > 0 } call ? call.Instance : null,
+        OperationKind.PropertyReference => ((IPropertyReferenceOperation)operation).Instance,
+        OperationKind.EventReference => ((IEventReferenceOperation)operation).Instance,
+        OperationKind.DynamicMemberReference => ((IDynamicMemberReferenceOperation)operation).Instance,
+        OperationKind.DynamicIndexerAccess => ((IDynamicIndexerAccessOperation)operation).Operation,
+        OperationKind.FieldReference => operation is IFieldReferenceOperation { Type.IsReferenceType: true } field ? field.Instance : null,
+        OperationKind.Binary => CapturedReceiver((IBinaryOperation)operation),
+        OperationKind.CompoundAssignment => CapturedReceiver((ICompoundAssignmentOperation)operation),
+        OperationKind.ImplicitIndexerReference => ((IImplicitIndexerReferenceOperation)operation).Instance,
+        OperationKind.ArrayElementReference => ((IArrayElementReferenceOperation)operation).ArrayReference,
+        _ => null
+    };
+
+    private static IOperation? CapturedReceiver(IBinaryOperation binary) =>
+        binary.OperatorMethod is not null || HasDynamicOperand(binary.LeftOperand, binary.RightOperand) || IsConcatenation(binary.OperatorKind, binary.Type)
+            ? binary.LeftOperand : null;
+
+    private static IOperation? CapturedReceiver(ICompoundAssignmentOperation assignment) =>
+        assignment.OperatorMethod is not null || HasDynamicOperand(assignment.Target, assignment.Value) ? assignment.Target : null;
+
+    private (INamedTypeSymbol? Type, bool FieldAccess) InitializationTarget(IOperation operation) => operation.Kind switch
+    {
+        OperationKind.ObjectCreation => (((IObjectCreationOperation)operation).Constructor?.ContainingType, false),
+        OperationKind.Invocation => MethodInitialization(((IInvocationOperation)operation).TargetMethod),
+        OperationKind.FieldReference => ((IFieldReferenceOperation)operation).Field is { IsStatic: true, IsConst: false } field
+            && ReadsMember(operation) ? (field.ContainingType, true) : default,
+        OperationKind.PropertyReference => ((IPropertyReferenceOperation)operation).Property is { IsStatic: true } property
+            && ReadsMember(operation) ? (property.ContainingType, evaluator.IsAutoProperty(property)) : default,
+        OperationKind.EventAssignment => ((IEventAssignmentOperation)operation).EventReference is IEventReferenceOperation { Event: { IsStatic: true } item }
+            ? (item.ContainingType, false) : default,
+        _ => default
+    };
+
+    private static (INamedTypeSymbol? Type, bool FieldAccess) MethodInitialization(IMethodSymbol method) =>
+        method is { MethodKind: MethodKind.Constructor } or { IsStatic: true, MethodKind: not MethodKind.LocalFunction }
+            ? (method.ContainingType, false) : default;
+
+    private void ApplyOperation(IOperation operation, QueryState state, QueryState? exceptional, QueryState? observed)
+    {
+        switch (operation.Kind)
+        {
+            case OperationKind.FlowCapture:
+                var capture = (IFlowCaptureOperation)operation;
+                CopyTupleValues(capture.Id, capture.Value.Type, capture.Value, state, state);
+                Assign(state, capture.Id, capture.Value);
+                BindStorage(state, capture.Id, capture.Value);
+                break;
+            case OperationKind.Argument:
+                var argument = (IArgumentOperation)operation;
+                evaluator.CaptureEvaluation(argument, state);
+                if (argument.Parameter is { RefKind: RefKind.None } parameter && UsesValueMemberStorage(parameter.Type))
+                {
+                    CopyValueMembers([argument], argument.Value, state, state, parameter.Type);
+                }
+
+                break;
+            case OperationKind.ArrayElementReference:
+                var element = (IArrayElementReferenceOperation)operation;
+                if (evaluator.IsArraySlice(element))
+                {
+                    RecordCopiedElements(element, [element.ArrayReference], state);
+                }
+                else
+                {
+                    StoreElement(element, element.ArrayReference, state);
+                }
+
+                break;
+            case OperationKind.PropertyReference:
+                ApplyPropertyRead((IPropertyReferenceOperation)operation, state, exceptional);
+                break;
+            case OperationKind.FieldReference:
+                ApplyFieldRead((IFieldReferenceOperation)operation, state);
+                break;
+            case OperationKind.EventReference:
+                var reference = (IEventReferenceOperation)operation;
+                if (ReadsMember(reference) && evaluator.IsFieldLikeEvent(reference.Event))
+                {
+                    ReadMember(reference, reference.Event, reference.Instance, state);
+                }
+
+                break;
+            case OperationKind.ImplicitIndexerReference:
+                var indexer = (IImplicitIndexerReferenceOperation)operation;
+                if (indexer.IndexerSymbol is IPropertySymbol property && IsRefCollectionElement(property))
+                {
+                    StoreElement(indexer, indexer.Instance, state);
+                }
+                else if (indexer.IndexerSymbol is IMethodSymbol method && evaluator.IsListSlice(method))
+                {
+                    RecordCopiedElements(indexer, [indexer.Instance], state);
+                }
+
+                break;
+            case OperationKind.SimpleAssignment:
+                ApplySimpleAssignment((ISimpleAssignmentOperation)operation, state, exceptional);
+                break;
+            case OperationKind.DeconstructionAssignment:
+                ApplyDeconstruction((IDeconstructionAssignmentOperation)operation, state, exceptional);
+                break;
+            case OperationKind.IsPattern:
+                var match = (IIsPatternOperation)operation;
+                BindPattern(match.Pattern, match.Value, state, exceptional, observed);
+                break;
+            case OperationKind.CompoundAssignment:
+                ApplyCompoundAssignment((ICompoundAssignmentOperation)operation, state, exceptional);
+                break;
+            case OperationKind.Binary:
+                ApplyBinaryOperation((IBinaryOperation)operation, state, exceptional);
+                break;
+            case OperationKind.MethodReference:
+                CaptureMethodReceiver((IMethodReferenceOperation)operation, state, exceptional, observed);
+                break;
+            case OperationKind.Invocation:
+                ApplyCall((IInvocationOperation)operation, state, exceptional);
+                break;
+            case OperationKind.DynamicInvocation:
+                ApplyDynamicInvocation((IDynamicInvocationOperation)operation, state);
+                break;
+            case OperationKind.TypeParameterObjectCreation:
+                var creation = (ITypeParameterObjectCreationOperation)operation;
+                if (creation.Type is { } type && evaluator.ResolveTypeParameter(type) is INamedTypeSymbol constructedType)
+                {
+                    state.ReplaceWith(AnalyzeDefaultConstruction(constructedType, creation, state.Copy(), exceptional) ?? UnknownCallEffects(creation, state));
+                }
+
+                break;
+            case OperationKind.ObjectCreation:
+                ApplyObjectCreation((IObjectCreationOperation)operation, state, exceptional);
+                break;
+            case OperationKind.Await:
+                ApplyAwait((IAwaitOperation)operation, state, exceptional);
+                break;
+            case OperationKind.DynamicMemberReference:
+                var member = (IDynamicMemberReferenceOperation)operation;
+                if (member.Instance is { } owner && ReadsMember(member)
+                    && (member.Parent is not IDynamicInvocationOperation invoke || invoke.Operation != member))
+                {
+                    ApplyDynamicMemberRead(member, owner, state, exceptional);
+                }
+
+                break;
+            case OperationKind.EventAssignment:
+                ApplyEventAssignment((IEventAssignmentOperation)operation, state, exceptional);
+                break;
+            case OperationKind.Conversion:
+                var conversion = (IConversionOperation)operation;
+                if (conversion.OperatorMethod is { } conversionOperator && !evaluator.IsStorageViewConversion(conversion))
+                {
+                    var lifted = conversion.Operand.Type?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                        && conversionOperator.Parameters[0].Type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T };
+                    ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], lifted, exceptional);
+                }
+                else if (UsesDynamicConversion(conversion) && !evaluator.IsStandardDynamicConversion(conversion, state))
+                {
+                    InvalidateDynamicInput(conversion.Operand, state);
+                }
+
+                break;
+            case OperationKind.Unary:
+                var unary = (IUnaryOperation)operation;
+                if (unary.OperatorMethod is { } unaryOperator)
+                {
+                    ApplyOperator(unary, unaryOperator, state, [unary.Operand], unary.IsLifted, exceptional);
+                }
+                else if (IsDynamic(unary.Operand))
+                {
+                    InvalidateDynamicInput(unary.Operand, state);
+                }
+
+                break;
+            case OperationKind.Interpolation:
+                var interpolation = (IInterpolationOperation)operation;
+                if (evaluator.FormatsInterpolation(interpolation))
+                {
+                    ApplyStringConversion(interpolation, interpolation.Expression, state, exceptional, formatting: true);
+                }
+
+                break;
+            case OperationKind.Increment:
+            case OperationKind.Decrement:
+                ApplyIncrement((IIncrementOrDecrementOperation)operation, state, exceptional);
+                break;
+            case OperationKind.Spread:
+                var spread = (ISpreadOperation)operation;
+                ApplyDeferredEffects(spread.Operand, state, exceptional);
+                var sources = evaluator.InputOrigins(spread.Operand, state);
+                if (sources.Count == 1 && state.GetTaskGroup(sources.Single()) is { IsEmpty: false } tasks)
+                {
+                    state.RecordTaskGroup(spread, tasks);
+                }
+
+                break;
+            case OperationKind.Tuple:
+                ApplyTuple((ITupleOperation)operation, state);
+                break;
+            case OperationKind.ArrayCreation:
+                var array = (IArrayCreationOperation)operation;
+                if (array.Initializer is { } initializer)
+                {
+                    RecordCopiedElements(array, [], state, ArrayElements(initializer));
+                }
+
+                RecordTaskGroup(array, state);
+                break;
+            case OperationKind.CollectionExpression:
+                var expression = (ICollectionExpressionOperation)operation;
+                RecordCopiedElements(expression, expression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand),
+                    state, expression.Elements.Where(element => element is not ISpreadOperation));
+                ApplyCollectionBuilder(expression, state, exceptional);
+                RecordTaskGroup(expression, state);
+                break;
+        }
+    }
+
+    private void ApplyPropertyRead(IPropertyReferenceOperation property, QueryState state, QueryState? exceptional)
+    {
+        if (property.Instance is { } instance)
+        {
+            if (IsRefCollectionElement(property.Property))
+            {
+                StoreElement(property, instance, state);
+                return;
+            }
+
+            if (evaluator.IsKeyProjection(property.Property))
+            {
+                evaluator.CaptureKeyProjection(property, instance, state);
+                return;
+            }
+
+            if (evaluator.IsTaskResult(property.Property))
+            {
+                CompleteTasks(instance, state, exceptional);
+                return;
+            }
+
+            if (evaluator.IsLazyValue(property.Property))
+            {
+                ApplyLazyValue(property, instance, state, exceptional);
+                return;
+            }
+        }
+
+        if (property.Property.ReturnsByRef || ReadsMember(property))
+        {
+            ApplyDictionaryIndexerComparers(property, state, exceptional);
+            if (property.Property.ContainingType.IsAnonymousType
+                || (!ApplyAccessor(property, property.Property.GetMethod, property.Instance, state, exceptional: exceptional)
+                    && property.Property.Type.IsReferenceType))
+            {
+                ReadMember(property, property.Property, property.Instance, state);
+            }
+        }
+    }
+
+    private void ApplyFieldRead(IFieldReferenceOperation field, QueryState state)
+    {
+        if (field.Instance is { } tuple && field.Field.ContainingType.IsTupleType)
+        {
+            var index = QueryValue.TupleElementIndex(field.Field);
+            if (index >= 0 && TryTupleElement(tuple, index, state, out var tupleEvidence, out var tupleOrigins))
+            {
+                state.Assign(field, tupleEvidence, tupleOrigins);
+            }
+        }
+        else if (field.Field.Type.IsReferenceType)
+        {
+            ReadMember(field, field.Field, field.Instance, state);
+        }
+    }
+
+    private void ApplySimpleAssignment(ISimpleAssignmentOperation assignment, QueryState state, QueryState? exceptional)
+    {
+        if (assignment.IsRef && Storage(assignment.Target) is { } storage)
+        {
+            BindStorage(state, storage, assignment.Value, capturesReference: true);
+        }
+        else if (assignment.Parent is IAnonymousObjectCreationOperation instance && assignment.Target is IPropertyReferenceOperation property)
+        {
+            Assign(state, new ObjectMember(instance, property.Property.OriginalDefinition), assignment.Value);
+        }
+        else
+        {
+            AssignTarget(assignment.Target, assignment.Value, state, state, exceptional);
+        }
+    }
+
+    private void ApplyCompoundAssignment(ICompoundAssignmentOperation compound, QueryState state, QueryState? exceptional)
+    {
+        if (compound.OperatorMethod is { } method)
+        {
+            ApplyOperator(compound, method, state, [compound.Target, compound.Value], compound.IsLifted, exceptional);
+            if (!method.IsStatic)
+            {
+                return;
+            }
+        }
+        else if (compound.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract
+            && compound.Type?.TypeKind == TypeKind.Delegate && Storage(compound.Target) is { } destination)
+        {
+            RecordDelegateCombination(compound, compound.Target, compound.Value, compound.OperatorKind, state);
+            state.AssignStorage(destination, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(compound));
+            return;
+        }
+        else if (HasDynamicOperand(compound.Target, compound.Value))
+        {
+            InvalidateDynamicInput(compound.Target, state);
+            InvalidateDynamicInput(compound.Value, state);
+        }
+        else if (IsConcatenation(compound.OperatorKind, compound.Type))
+        {
+            ApplyStringConversion(compound, compound.Value, state, exceptional);
+        }
+        else
+        {
+            ForgetChangedValue(compound, compound.Target, state, exceptional);
+            return;
+        }
+
+        AssignTarget(compound.Target, compound, state, state, exceptional);
+    }
+
+    private void ApplyBinaryOperation(IBinaryOperation binary, QueryState state, QueryState? exceptional)
+    {
+        if (binary.OperatorMethod is { } method)
+        {
+            ApplyOperator(binary, method, state, [binary.LeftOperand, binary.RightOperand], binary.IsLifted, exceptional);
+        }
+        else if (binary.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract && binary.Type?.TypeKind == TypeKind.Delegate)
+        {
+            RecordDelegateCombination(binary, binary.LeftOperand, binary.RightOperand, binary.OperatorKind, state);
+        }
+        else if (HasDynamicOperand(binary.LeftOperand, binary.RightOperand))
+        {
+            InvalidateDynamicInput(binary.LeftOperand, state);
+            InvalidateDynamicInput(binary.RightOperand, state);
+        }
+        else if (IsConcatenation(binary.OperatorKind, binary.Type))
+        {
+            ApplyStringConversion(binary, binary.LeftOperand, state, exceptional);
+            ApplyStringConversion(binary, binary.RightOperand, state, exceptional);
+        }
+    }
+
+    private void ApplyCall(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
+    {
+        state.Forget(new ReturnedBoolean(invocation));
+        var method = invocation.TargetMethod;
+        if (method.MethodKind == MethodKind.LocalFunction)
+        {
+            state.Forget(invocation);
+            QueryState? escaped = null;
+            var completed = AnalyzeLocalFunction(method, invocation, state, exceptional: exceptional, onEscape: exit => escaped = exit);
+            state.ReplaceWith(completed ?? escaped);
+            return;
+        }
+
+        if (method.MethodKind == MethodKind.DelegateInvoke)
+        {
+            state.Forget(invocation);
+            ApplyDelegate(invocation, state, exceptional);
+            return;
+        }
+
+        if (invocation is { IsImplicit: true, Syntax: WithExpressionSyntax, Instance: { } source }
+            && method is { Name: "<Clone>$", ContainingType.IsRecord: true })
+        {
+            ApplyRecordCopy(invocation, method, source, state, exceptional);
+            return;
+        }
+
+        if (invocation.Instance is { } resource && evaluator.IsDisposal(method))
+        {
+            ApplyDisposal(invocation, resource, state, exceptional);
+            return;
+        }
+
+        if (evaluator.SourceHelper(method, dispatchResolved: !invocation.IsVirtual) is { } helper)
+        {
+            state.Forget(invocation);
+            state.ReplaceWith(AnalyzeSourceHelper(helper, invocation, state, exceptional: exceptional) ?? UnknownCallEffects(invocation, state));
+            return;
+        }
+
+        if (invocation is { IsVirtual: true, Instance: { } instanceReceiver }
+            && ApplyVirtualCall(invocation, instanceReceiver, state, exceptional))
+        {
+            return;
+        }
+
+        var target = new QueryValue.InvocationTarget(invocation);
+        ApplyCollectionMutation(target, state);
+        ForgetReferenceArguments(invocation.Arguments, state);
+        ApplyInvocationEffects(target, state, exceptional);
+        BindCollectionReference(target, state);
+    }
+
+    private void ApplyObjectCreation(IObjectCreationOperation creation, QueryState state, QueryState? exceptional)
+    {
+        if (evaluator.SourceHelper(creation.Constructor) is { } constructor)
+        {
+            state.ReplaceWith(AnalyzeSourceHelper(constructor, creation, state, receiver: creation, exceptional: exceptional)
+                ?? UnknownCallEffects(creation, state));
+        }
+        else
+        {
+            ForgetReferenceArguments(creation.Arguments, state);
+        }
+
+        var collectionSource = evaluator.CollectionConstructorSource(creation);
+        RecordCollectionState(creation, collectionSource, state);
+        if (collectionSource is not null)
+        {
+            if (creation.Constructor is { } materializer && evaluator.UsesCollectionConstructorFastPath(creation))
+            {
+                ApplyCollectionFastPath(materializer, collectionSource, state, exceptional, readsElements: true, atMostOne: false);
+            }
+            else
+            {
+                ApplyDeferredEffects(collectionSource, state, exceptional);
+            }
+
+            ApplyConstructorComparers(creation, collectionSource, state, exceptional);
+            RecordCopiedElements(creation, [collectionSource], state);
+        }
+
+        if (evaluator.IsLazyType(creation.Type))
+        {
+            var factories = evaluator.LazyFactory(creation) is { } factory ? evaluator.CallableOrigins(factory, state) : [];
+            state.Assign(new LazyFactory(creation), QueryEvidence.Both, factories);
+            state.Forget(new LazyValue(creation));
+            state.Forget(new LazyInitialized(creation));
+        }
+
+        if (evaluator.IsDictionary(creation.Type))
+        {
+            var sources = evaluator.InputOrigins(collectionSource, state);
+            var evidence = collectionSource is null ? QueryEvidence.Mapped : evaluator.KeyEvidence(sources, state);
+            state.Assign(new KeyedCollectionKeys(creation), evidence, evaluator.KeyOrigins(sources, state).ToImmutableHashSet());
+            var values = new DictionaryValues(creation);
+            if (!sources.IsEmpty)
+            {
+                state.Assign(values, QueryEvidence.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
+            }
+        }
+    }
+
+    private void ApplyTuple(ITupleOperation literal, QueryState state)
+    {
+        for (var componentIndex = 0; componentIndex < literal.Elements.Length; componentIndex++)
+        {
+            var component = literal.Elements[componentIndex];
+            Assign(state, ((IOperation)literal, componentIndex), component);
+            if (literal.Type is INamedTypeSymbol { IsTupleType: true } tupleType && componentIndex < tupleType.TupleElements.Length)
+            {
+                var slot = new ObjectMember(literal, TupleMember(tupleType.TupleElements[componentIndex]));
+                Assign(state, slot, component);
+                if (UsesValueMemberStorage(component.Type))
+                {
+                    CopyValueMembers([slot], component, state, state, component.Type);
+                }
+            }
+        }
+    }
+
+    private void ApplyEventAssignment(IEventAssignmentOperation assignment, QueryState state, QueryState? exceptional)
+    {
+        if (assignment.EventReference is not IEventReferenceOperation reference)
+        {
+            return;
+        }
+
+        var accessor = assignment.Adds ? reference.Event.AddMethod : reference.Event.RemoveMethod;
+        if (ApplyAccessor(assignment, accessor, reference.Instance, state, assignment.HandlerValue, exceptional)
+            || FieldLikeEventForSubscription(reference, accessor, state) is not { } field)
+        {
+            return;
+        }
+
+        var slots = MemberSlots(field, reference.Instance, state);
+        var previous = slots.SelectMany(slot => state.GetOrigins(slot)).ToImmutableHashSet();
+        var handler = evaluator.CallableOrigins(assignment.HandlerValue, state);
+        state.RecordDelegateCombination(assignment, previous, handler, removes: !assignment.Adds);
+        foreach (var slot in slots)
+        {
+            state.Assign(slot, QueryEvidence.None, slots.Length == 1 ? ImmutableHashSet.Create<IOperation>(assignment)
+                : state.GetOrigins(slot).Add(assignment));
+        }
+    }
+
+    private void ApplyIncrement(IIncrementOrDecrementOperation increment, QueryState state, QueryState? exceptional)
+    {
+        if (increment.OperatorMethod is { } method)
+        {
+            ApplyOperator(increment, method, state, [increment.Target], increment.IsLifted, exceptional);
+            if (!method.IsStatic)
+            {
+                return;
+            }
+            var previousEvidence = evaluator.InputEvidence(increment.Target, state);
+            var previousOrigins = evaluator.InputOrigins(increment.Target, state);
+            AssignTarget(increment.Target, increment, state, state, exceptional);
+            if (increment.IsPostfix)
+            {
+                state.StoreSourceResult(increment, previousEvidence, previousOrigins);
+            }
+
+            return;
+        }
+
+        if (IsDynamic(increment.Target))
+        {
+            InvalidateDynamicInput(increment.Target, state);
+            AssignTarget(increment.Target, increment, state, state, exceptional);
+            return;
+        }
+
+        ForgetChangedValue(increment, increment.Target, state, exceptional);
+    }
+
+    private void ForgetChangedValue(IOperation operation, IOperation target, QueryState state, QueryState? exceptional)
+    {
+        if (target is IPropertyReferenceOperation property
+            && ApplyAccessor(property, property.Property.SetMethod, property.Instance, state, operation, exceptional))
+        {
+            return;
+        }
+
+        if (Storage(target) is { } storage)
+        {
+            state.ForgetStorage(storage);
+        }
+        else
+        {
+            InvalidateUntrackedWrite(target, state);
+        }
+    }
+
+    private void RecordTaskGroup(IOperation operation, QueryState state)
+    {
+        var members = TaskMembers(operation, state).ToImmutableArray();
+        if (!members.IsEmpty)
+        {
+            state.RecordTaskGroup(operation, members);
+        }
+    }
+}

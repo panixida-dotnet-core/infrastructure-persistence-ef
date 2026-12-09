@@ -13,6 +13,8 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes;
 
 public sealed partial class PersistenceConventionCodeFixProvider
 {
+    private static readonly SymbolDisplayFormat s_namespaceName = new(typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
+
     private static async Task<Solution?> ApplyAsync(Document document, SyntaxNode node, ConventionEdit edit, CancellationToken cancellation)
     {
         var model = await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false);
@@ -67,14 +69,14 @@ public sealed partial class PersistenceConventionCodeFixProvider
             return null;
         }
 
-        var root = await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
+        var root = declaration.SyntaxTree.GetRoot(cancellation);
         var modifier = SyntaxFactory.Token(SyntaxKind.SealedKeyword).WithTrailingTrivia(SyntaxFactory.Space);
         var bare = declaration.WithoutLeadingTrivia();
         var partial = bare.Modifiers.IndexOf(SyntaxKind.PartialKeyword);
         var modifiers = bare.Modifiers.Insert(partial >= 0 ? partial : bare.Modifiers.Count, modifier);
         var updated = bare.WithModifiers(modifiers).WithLeadingTrivia(declaration.GetLeadingTrivia())
             .WithAdditionalAnnotations(Formatter.Annotation);
-        var candidate = document.WithSyntaxRoot(root!.ReplaceNode(declaration, updated)).Project.Solution;
+        var candidate = document.WithSyntaxRoot(root.ReplaceNode(declaration, updated)).Project.Solution;
         return await IsValidAsync(original, candidate, document.Project.Id, cancellation).ConfigureAwait(false) ? candidate : null;
     }
 
@@ -89,9 +91,12 @@ public sealed partial class PersistenceConventionCodeFixProvider
 
         var original = document.Project.Solution;
         var references = await SymbolFinder.FindReferencesAsync(type, original, cancellation).ConfigureAwait(false);
-        if (references.SelectMany(result => result.Locations).Any(location => IsLinked(location.Document)))
+        foreach (var reference in references.SelectMany(result => result.Locations))
         {
-            return null;
+            if (IsLinked(reference.Document) || await ChangesNameOfAsync(reference, cancellation).ConfigureAwait(false))
+            {
+                return null;
+            }
         }
 
         var candidate = await Renamer.RenameSymbolAsync(original, type, new SymbolRenameOptions(), name, cancellation).ConfigureAwait(false);
@@ -107,17 +112,54 @@ public sealed partial class PersistenceConventionCodeFixProvider
             }
         }
 
-        return await IsValidAsync(original, candidate, document.Project.Id, cancellation).ConfigureAwait(false) ? candidate : null;
+        var typeNamespace = type.ContainingNamespace;
+        var namePrefix = typeNamespace.IsGlobalNamespace ? string.Empty : typeNamespace.ToDisplayString(s_namespaceName) + ".";
+        var metadataName = namePrefix + name + type.MetadataName.Substring(type.Name.Length);
+        return await IsValidAsync(original, candidate, document.Project.Id, cancellation, metadataName).ConfigureAwait(false) ? candidate : null;
     }
 
-    private static async Task<bool> IsValidAsync(Solution original, Solution candidate, ProjectId project, CancellationToken cancellation)
+    private static async Task<bool> ChangesNameOfAsync(ReferenceLocation reference, CancellationToken cancellation)
+    {
+        if (reference.Alias is not null)
+        {
+            return false;
+        }
+
+        var span = reference.Location.SourceSpan;
+        var root = await reference.Document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
+        var expression = root?.FindToken(span.Start).Parent?.FirstAncestorOrSelf<InvocationExpressionSyntax>();
+        if (expression is not { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" }, ArgumentList.Arguments.Count: 1 })
+        {
+            return false;
+        }
+
+        var name = expression.ArgumentList.Arguments[0].Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name,
+            QualifiedNameSyntax qualified => qualified.Right,
+            AliasQualifiedNameSyntax alias => alias.Name,
+            SimpleNameSyntax simple => simple,
+            _ => null
+        };
+        if (name is null || !span.Contains(name.Identifier.Span))
+        {
+            return false;
+        }
+
+        var model = await reference.Document.GetSemanticModelAsync(cancellation).ConfigureAwait(false);
+        return model?.GetOperation(expression, cancellation) is INameOfOperation;
+    }
+
+    private static async Task<bool> IsValidAsync(Solution original, Solution candidate, ProjectId project, CancellationToken cancellation,
+        string? renamedType = null)
     {
         var affected = original.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(project).Append(project);
         foreach (var id in affected)
         {
             var oldCompilation = await original.GetProject(id)!.GetCompilationAsync(cancellation).ConfigureAwait(false);
             var newCompilation = await candidate.GetProject(id)!.GetCompilationAsync(cancellation).ConfigureAwait(false);
-            if (oldCompilation is null || newCompilation is null)
+            if (oldCompilation is null || newCompilation is null
+                || (renamedType is not null && !oldCompilation.GetTypesByMetadataName(renamedType).IsEmpty))
             {
                 return false;
             }
@@ -155,18 +197,18 @@ public sealed partial class PersistenceConventionCodeFixProvider
         }
 
         var annotation = new SyntaxAnnotation();
-        var root = await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
+        var root = invocation.SyntaxTree.GetRoot(cancellation);
         var replacement = invocation.ReplaceNodes(arguments.Keys, (original, rewritten) =>
             rewritten.WithoutLeadingTrivia().WithNameColon(SyntaxFactory.NameColon(SyntaxFactory.IdentifierName(arguments[original])))
                 .WithLeadingTrivia(rewritten.GetLeadingTrivia()))
             .WithAdditionalAnnotations(annotation, Formatter.Annotation);
-        var updated = document.WithSyntaxRoot(root!.ReplaceNode(invocation, replacement));
-        var updatedModel = await updated.GetSemanticModelAsync(cancellation).ConfigureAwait(false);
-        var updatedRoot = await updated.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
-        var updatedCall = updatedModel?.GetOperation(updatedRoot!.GetAnnotatedNodes(annotation).Single(), cancellation) as IInvocationOperation;
+        var updated = document.WithSyntaxRoot(root.ReplaceNode(invocation, replacement));
+        var updatedModel = (await updated.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
+        var updatedRoot = updatedModel.SyntaxTree.GetRoot(cancellation);
+        var updatedCall = updatedModel.GetOperation(updatedRoot.GetAnnotatedNodes(annotation).Single(), cancellation) as IInvocationOperation;
         if (updatedCall is null || !IsILike(updatedCall)
-            || call.TargetMethod.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-                != updatedCall.TargetMethod.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            || TargetMethod(call).GetDocumentationCommentId() != TargetMethod(updatedCall).GetDocumentationCommentId()
+            || !TargetMethod(call).ContainingAssembly.Identity.Equals(TargetMethod(updatedCall).ContainingAssembly.Identity)
             || !ArgumentOrder(call).SequenceEqual(ArgumentOrder(updatedCall), StringComparer.Ordinal))
         {
             return null;
@@ -180,8 +222,10 @@ public sealed partial class PersistenceConventionCodeFixProvider
 
     private static bool IsILike(IInvocationOperation call)
     {
-        var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
+        var method = TargetMethod(call);
         return method is { Name: "ILike", ContainingAssembly.Name: PersistenceSymbols.NpgsqlAssembly }
             && method.ContainingType.ToDisplayString() == PersistenceSymbols.NpgsqlFunctions;
     }
+
+    private static IMethodSymbol TargetMethod(IInvocationOperation call) => call.TargetMethod.ReducedFrom ?? call.TargetMethod;
 }

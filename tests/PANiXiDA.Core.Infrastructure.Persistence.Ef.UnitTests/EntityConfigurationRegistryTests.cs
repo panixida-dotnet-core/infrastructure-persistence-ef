@@ -27,12 +27,14 @@ public sealed class EntityConfigurationRegistryTests
             .WithMessage("Generated entity configuration registration was not found*with its analyzers*rebuild it.");
     }
 
-    [Fact(DisplayName = "Entity configuration registration accepts an assembly without configurations")]
-    public void GetRegistration_AcceptsEmptyAssembly()
+    [Theory(DisplayName = "Entity configuration registration accepts an assembly without configurations")]
+    [InlineData(typeof(EntityConfigurationRegistryTests))]
+    [InlineData(typeof(EntityConfigurationRegistry))]
+    public void GetRegistration_AcceptsEmptyAssembly(Type member)
     {
         var builder = new ModelBuilder();
 
-        EntityConfigurationRegistry.GetRegistration(typeof(EntityConfigurationRegistryTests).Assembly)(builder);
+        EntityConfigurationRegistry.GetRegistration(member.Assembly)(builder);
 
         builder.Model.GetEntityTypes().Should().BeEmpty();
     }

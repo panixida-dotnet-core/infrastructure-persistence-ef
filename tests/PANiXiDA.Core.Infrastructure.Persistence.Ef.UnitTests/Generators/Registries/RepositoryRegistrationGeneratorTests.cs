@@ -51,7 +51,7 @@ public sealed class RepositoryRegistrationGeneratorTests
 
         var generated = result.GeneratedSources.Should().ContainSingle().Subject.SourceText.ToString();
         generated.Should().Contain("RegisterAssembly(");
-        generated.Should().NotContain("AddScoped<");
+        generated.Should().NotContain("AddScoped<").And.NotContain("EnsureNotRegistered");
     }
 
     [Theory(DisplayName = "Repository generator diagnoses implementations inaccessible from generated code")]

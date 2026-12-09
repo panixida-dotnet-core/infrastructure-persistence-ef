@@ -46,6 +46,31 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         "Order", "OrderDescending", "OrderBy", "OrderByDescending", "Reverse"
     };
 
+    private static readonly HashSet<string> s_orderingExtrema = new(StringComparer.Ordinal)
+    {
+        "Min", "Max", "MinBy", "MaxBy", "MinAsync", "MaxAsync", "MinByAsync", "MaxByAsync"
+    };
+
+    private static readonly HashSet<string> s_predicateElementReaders = new(StringComparer.Ordinal)
+    {
+        "Count", "LongCount", "Any", "CountAsync", "LongCountAsync", "AnyAsync"
+    };
+
+    private static readonly HashSet<string> s_singleAdvanceOperators = new(StringComparer.Ordinal)
+    {
+        "Any", "AnyAsync", "First", "FirstAsync", "FirstOrDefault", "FirstOrDefaultAsync", "MoveNext", "MoveNextAsync"
+    };
+
+    private static readonly HashSet<string> s_deferredElementReaders = new(StringComparer.Ordinal)
+    {
+        "Where", "TakeWhile", "SkipWhile", "Distinct", "DistinctBy", "Union", "UnionBy", "Intersect", "IntersectBy", "Except", "ExceptBy"
+    };
+
+    private static readonly HashSet<string> s_defaultEqualityOperators = new(StringComparer.Ordinal)
+    {
+        "Distinct", "Union", "Intersect", "Except", "ToHashSet", "ToHashSetAsync", "Contains", "ContainsAsync", "SequenceEqual", "SequenceEqualAsync"
+    };
+
     private static readonly HashSet<string> s_eagerSequenceOperators = new(StringComparer.Ordinal)
     {
         "Aggregate", "All", "Any", "Average", "Contains", "Count", "CountAsync", "LongCount", "LongCountAsync", "Max", "MaxAsync",
@@ -80,8 +105,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         state.StoreEvaluation(operation, EvaluateCurrent(value, state), CurrentOrigins(value, state));
     }
 
-    internal ImmutableHashSet<IOperation> Origins(IOperation operation, QueryState state) =>
-        state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
+    internal ImmutableHashSet<IOperation> Origins(IOperation? operation, QueryState state) =>
+        operation is null ? [] : state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
 
     internal ImmutableHashSet<IOperation> CallableOrigins(IOperation operation, QueryState state)
     {
@@ -107,33 +132,73 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return result.Origins;
         }
 
-        return operation switch
+        if (ValueOperand(operation) is { } operand)
         {
-            IArgumentOperation argument => Origins(argument.Value, state),
-            ILocalReferenceOperation local => state.GetOrigins(local.Local),
-            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } instance => state.ReceiverOrigins(instance),
-            IParameterReferenceOperation { Type.TypeKind: TypeKind.Delegate } parameter when state.GetOrigins(parameter.Parameter).IsEmpty
-                => ImmutableHashSet.Create<IOperation>(parameter),
-            IParameterReferenceOperation parameter => state.GetOrigins(parameter.Parameter),
-            IFlowCaptureReferenceOperation capture => state.GetOrigins(capture.Id),
-            ISimpleAssignmentOperation assignment => Origins(assignment.Value, state),
-            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
-                => Origins(conversion.Operand, state),
-            IAwaitOperation awaited => Origins(awaited.Operation, state),
-            ITranslatedQueryOperation query => Origins(query.Operation, state),
-            IDelegateCreationOperation creation => Origins(creation.Target, state),
-            IPropertyReferenceOperation { Instance: { } source } property when IsValueProperty(property.Property)
-                => Origins(source, state),
-            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsStorageView(method)
-                => Origins(indexer.Instance, state),
-            IObjectCreationOperation creation when creation.Arguments.Length == 1
-                && (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation) || IsNullable(creation.Type))
-                => Origins(creation.Arguments[0], state),
-            IObjectCreationOperation creation when BackingCollection(creation) is { } source => Origins(source, state),
-            IInvocationOperation call when IsAnalyzedCall(call) => state.ForwardsTask(call) ? state.GetOrigins(call) : state.GetOrigins(call).Add(call),
-            IInvocationOperation call => InvocationOrigins(new InvocationTarget(call), state),
-            _ => ImmutableHashSet.Create(operation)
-        };
+            return Origins(operand, state);
+        }
+
+        switch (operation.Kind)
+        {
+            case OperationKind.LocalReference:
+                return state.GetOrigins(((ILocalReferenceOperation)operation).Local);
+            case OperationKind.InstanceReference:
+                var instance = (IInstanceReferenceOperation)operation;
+                if (instance.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance)
+                {
+                    return state.ReceiverOrigins(instance);
+                }
+
+                break;
+            case OperationKind.ParameterReference:
+                var parameter = (IParameterReferenceOperation)operation;
+                var parameterOrigins = state.GetOrigins(parameter.Parameter);
+                return parameterOrigins.IsEmpty && parameter.Type?.TypeKind == TypeKind.Delegate
+                    ? ImmutableHashSet.Create(operation) : parameterOrigins;
+            case OperationKind.FlowCaptureReference:
+                return state.GetOrigins(((IFlowCaptureReferenceOperation)operation).Id);
+            case OperationKind.DelegateCreation:
+                return Origins(((IDelegateCreationOperation)operation).Target, state);
+            case OperationKind.PropertyReference:
+                var property = (IPropertyReferenceOperation)operation;
+                if (property.Instance is { } owner && IsValueProperty(property.Property))
+                {
+                    return Origins(owner, state);
+                }
+
+                break;
+            case OperationKind.ImplicitIndexerReference:
+                var indexer = (IImplicitIndexerReferenceOperation)operation;
+                if (indexer.IndexerSymbol is IMethodSymbol method && IsStorageView(method))
+                {
+                    return Origins(indexer.Instance, state);
+                }
+
+                break;
+            case OperationKind.ObjectCreation:
+                var creation = (IObjectCreationOperation)operation;
+                if (creation.Arguments.Length == 1 && (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation) || IsNullable(creation.Type)))
+                {
+                    return Origins(creation.Arguments[0], state);
+                }
+
+                if (BackingCollection(creation) is { } collection)
+                {
+                    return Origins(collection, state);
+                }
+
+                break;
+            case OperationKind.Invocation:
+                var call = (IInvocationOperation)operation;
+                if (!IsAnalyzedCall(call))
+                {
+                    return InvocationOrigins(new InvocationTarget(call), state);
+                }
+
+                var resultOrigins = state.GetOrigins(call);
+                return state.ForwardsTask(call) ? resultOrigins : resultOrigins.Add(call);
+        }
+
+        return ImmutableHashSet.Create(operation);
     }
 
     internal QueryEvidence Evaluate(IOperation? operation, QueryState state) =>
@@ -146,40 +211,93 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return result.Evidence;
         }
 
-        return operation switch
+        if (ValueOperand(operation) is { } operand)
         {
-            IArgumentOperation argument => Evaluate(argument.Value, state),
-            IAwaitOperation awaited => Evaluate(awaited.Operation, state),
-            ITranslatedQueryOperation query => Evaluate(query.Operation, state),
-            IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
-                => Evaluate(conversion.Operand, state),
-            ILocalReferenceOperation local => state.Get(local.Local),
-            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } => state.ReceiverEvidence(),
-            IParameterReferenceOperation parameter => state.Get(parameter.Parameter),
-            IFlowCaptureReferenceOperation capture => state.Get(capture.Id),
-            ISimpleAssignmentOperation assignment => Evaluate(assignment.Value, state),
-            IInvocationOperation call when IsAnalyzedCall(call) => state.Get(call),
-            IInvocationOperation call => Invocation(new InvocationTarget(call), state),
-            IObjectCreationOperation creation => Creation(creation, state),
-            IArrayElementReferenceOperation element when IsArraySlice(element) => Evaluate(element.ArrayReference, state),
-            IArrayElementReferenceOperation element => Evaluate(element.ArrayReference, state) & QueryEvidence.Mapped,
-            IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) || IsLinkedListNodeValue(property.Property)
-                => Evaluate(property.Instance, state) & QueryEvidence.Mapped,
-            IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property)
-                => Evaluate(indexer.Instance, state) & QueryEvidence.Mapped,
-            IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol method } indexer when IsListSlice(method) || IsStorageView(method)
-                => Evaluate(indexer.Instance, state),
-            IPropertyReferenceOperation property when IsKeyProjection(property.Property) => KeyEvidence(state.GetOrigins(property), state),
-            IPropertyReferenceOperation property when IsValueProperty(property.Property)
-                => Evaluate(property.Instance, state),
-            IFieldReferenceOperation field when field.Field.ContainingType.IsTupleType => state.Get(field),
-            IArrayCreationOperation array => ArrayCreation(array, state),
-            ICollectionExpressionOperation collection => Collection(collection.Elements, state, collection.Type),
-            ISpreadOperation spread => Evaluate(spread.Operand, state),
-            { ConstantValue: { HasValue: true, Value: null } } => QueryEvidence.Both,
-            _ => QueryEvidence.None
-        };
+            return Evaluate(operand, state);
+        }
+
+        switch (operation.Kind)
+        {
+            case OperationKind.LocalReference:
+                return state.Get(((ILocalReferenceOperation)operation).Local);
+            case OperationKind.InstanceReference:
+                if (((IInstanceReferenceOperation)operation).ReferenceKind == InstanceReferenceKind.ContainingTypeInstance)
+                {
+                    return state.ReceiverEvidence();
+                }
+
+                break;
+            case OperationKind.ParameterReference:
+                return state.Get(((IParameterReferenceOperation)operation).Parameter);
+            case OperationKind.FlowCaptureReference:
+                return state.Get(((IFlowCaptureReferenceOperation)operation).Id);
+            case OperationKind.Invocation:
+                var call = (IInvocationOperation)operation;
+                return IsAnalyzedCall(call) ? state.Get(call) : Invocation(new InvocationTarget(call), state);
+            case OperationKind.ObjectCreation:
+                return Creation((IObjectCreationOperation)operation, state);
+            case OperationKind.ArrayElementReference:
+                var element = (IArrayElementReferenceOperation)operation;
+                return Evaluate(element.ArrayReference, state) & (IsArraySlice(element) ? QueryEvidence.Both : QueryEvidence.Mapped);
+            case OperationKind.PropertyReference:
+                return EvaluateProperty((IPropertyReferenceOperation)operation, state);
+            case OperationKind.ImplicitIndexerReference:
+                return EvaluateIndexer((IImplicitIndexerReferenceOperation)operation, state);
+            case OperationKind.FieldReference:
+                var field = (IFieldReferenceOperation)operation;
+                if (field.Field.ContainingType.IsTupleType)
+                {
+                    return state.Get(field);
+                }
+
+                break;
+            case OperationKind.ArrayCreation:
+                return ArrayCreation((IArrayCreationOperation)operation, state);
+            case OperationKind.CollectionExpression:
+                var collection = (ICollectionExpressionOperation)operation;
+                return Collection(collection.Elements, state, collection.Type);
+            case OperationKind.Spread:
+                return Evaluate(((ISpreadOperation)operation).Operand, state);
+        }
+
+        return NullEvidence(operation);
     }
+
+    private IOperation? ValueOperand(IOperation operation) => operation.Kind switch
+    {
+        OperationKind.Argument => ((IArgumentOperation)operation).Value,
+        OperationKind.Await => ((IAwaitOperation)operation).Operation,
+        OperationKind.TranslatedQuery => ((ITranslatedQueryOperation)operation).Operation,
+        OperationKind.SimpleAssignment => ((ISimpleAssignmentOperation)operation).Value,
+        OperationKind.Conversion when PreservesStorage((IConversionOperation)operation) => ((IConversionOperation)operation).Operand,
+        _ => null
+    };
+
+    private QueryEvidence EvaluateProperty(IPropertyReferenceOperation operation, QueryState state)
+    {
+        var property = operation.Property;
+        if (IsCollectionIndexer(property) || IsLinkedListNodeValue(property))
+        {
+            return Evaluate(operation.Instance, state) & QueryEvidence.Mapped;
+        }
+
+        if (IsKeyProjection(property))
+        {
+            return KeyEvidence(state.GetOrigins(operation), state);
+        }
+
+        return IsValueProperty(property) ? Evaluate(operation.Instance, state) : NullEvidence(operation);
+    }
+
+    private QueryEvidence EvaluateIndexer(IImplicitIndexerReferenceOperation operation, QueryState state) => operation.IndexerSymbol switch
+    {
+        IPropertySymbol property when IsCollectionIndexer(property) => Evaluate(operation.Instance, state) & QueryEvidence.Mapped,
+        IMethodSymbol method when IsListSlice(method) || IsStorageView(method) => Evaluate(operation.Instance, state),
+        _ => NullEvidence(operation)
+    };
+
+    private static QueryEvidence NullEvidence(IOperation operation) =>
+        operation.ConstantValue is { HasValue: true, Value: null } ? QueryEvidence.Both : QueryEvidence.None;
 
     private bool IsAnalyzedCall(IInvocationOperation call) =>
         call.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.DelegateInvoke
@@ -206,12 +324,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
-        var definition = (method.PartialImplementationPart ?? method).OriginalDefinition;
+        var definition = method.OriginalDefinition;
+        var implementation = definition.PartialImplementationPart ?? definition;
         var declarations = method is
         {
             MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.IsEmpty: true,
             ContainingType.TypeKind: TypeKind.Class
-        } ? method.ContainingType.DeclaringSyntaxReferences : definition.DeclaringSyntaxReferences;
+        } ? method.ContainingType.DeclaringSyntaxReferences : implementation.DeclaringSyntaxReferences;
         if (!declarations.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree))
             || (method.Name == "ProjectTo" && MatchesMapper(method.ContainingType, method))
             || (method.Name == "ApplySorting" && MatchesSorter(method.ContainingType, method)))
@@ -219,7 +338,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return null;
         }
 
-        return definition;
+        return implementation;
     }
 
     internal bool CatchesAllExceptions(ITypeSymbol? type) => type is null or { SpecialType: SpecialType.System_Object }
@@ -227,12 +346,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal INamedTypeSymbol? ExactReceiverType(IOperation receiver, QueryState state)
     {
-        var operand = receiver;
-        while (operand is IConversionOperation { OperatorMethod: null } conversion)
-        {
-            operand = conversion.Operand;
-        }
-
+        var operand = PersistenceOperations.UnwrapBuiltInConversions(receiver)!;
         if (operand.Type is { } declaredType && ResolveTypeParameter(declaredType) is INamedTypeSymbol { IsSealed: true } type)
         {
             return type;
@@ -253,8 +367,32 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         conversion.Type is { } target && ExactReceiverType(conversion.Operand, state) is { } source
         && module.Compilation.ClassifyCommonConversion(source, target) is { IsImplicit: true, IsUserDefined: false };
 
-    internal static IMethodSymbol? VirtualImplementation(INamedTypeSymbol type, IMethodSymbol target)
+    internal bool CanOverflowLiftedOrEnumConversion(IConversionOperation conversion, ITypeSymbol? source, ITypeSymbol? target)
     {
+        var sourceUnderlying = (source as INamedTypeSymbol)?.EnumUnderlyingType;
+        var targetUnderlying = (target as INamedTypeSymbol)?.EnumUnderlyingType;
+        if ((sourceUnderlying is null && targetUnderlying is null && !conversion.Conversion.IsNullable) || source is null || target is null
+            || module.Compilation.ClassifyCommonConversion(sourceUnderlying ?? source, targetUnderlying ?? target)
+                is not { IsNumeric: true, IsImplicit: false })
+        {
+            return false;
+        }
+
+        return conversion.Syntax.Ancestors().FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax) switch
+        {
+            CheckedExpressionSyntax expression => expression.IsKind(SyntaxKind.CheckedExpression),
+            CheckedStatementSyntax statement => statement.IsKind(SyntaxKind.CheckedStatement),
+            _ => module.Compilation.Options is CSharpCompilationOptions { CheckOverflow: true }
+        };
+    }
+
+    internal static IMethodSymbol? VirtualImplementation(INamedTypeSymbol type, IMethodSymbol? target)
+    {
+        if (target is null)
+        {
+            return null;
+        }
+
         if (target.ContainingType.TypeKind == TypeKind.Interface)
         {
             return Construct(type.FindImplementationForInterfaceMember(target.ConstructedFrom) as IMethodSymbol);
@@ -299,7 +437,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("ToString")
             .OfType<IMethodSymbol>().SingleOrDefault(method => method.Parameters.IsEmpty);
-        return target is null ? null : VirtualImplementation(type, target);
+        return VirtualImplementation(type, target);
     }
 
     internal IMethodSymbol? RecordPrintMembers(INamedTypeSymbol type) => type.GetMembers("PrintMembers").OfType<IMethodSymbol>()
@@ -310,7 +448,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var target = module.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers("Equals")
             .OfType<IMethodSymbol>().SingleOrDefault(method => !method.IsStatic && method.Parameters.Length == 1);
-        var implementation = target is null ? null : VirtualImplementation(type, target);
+        var implementation = VirtualImplementation(type, target);
         return type.IsRecord && implementation is { IsImplicitlyDeclared: true }
             ? DefaultEqualityMethods(type, hashes: false, compares: true).SingleOrDefault() ?? implementation : implementation;
     }
@@ -350,7 +488,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IMethodSymbol? FormattingMethod(INamedTypeSymbol type, bool allowsSpan)
     {
-        var span = module.Type("System.ISpanFormattable")?.GetMembers("TryFormat").OfType<IMethodSymbol>().SingleOrDefault();
+        var span = InterfaceMethod(module.Type("System.ISpanFormattable"), "TryFormat");
         if (allowsSpan && span is not null && module.Type("System.Runtime.CompilerServices.DefaultInterpolatedStringHandler") is not null
             && type.FindImplementationForInterfaceMember(span) is IMethodSymbol spanImplementation)
         {
@@ -433,8 +571,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IMethodSymbol? CustomFormatterMethod(INamedTypeSymbol receiver) => FormattingCallback(receiver, "System.ICustomFormatter", "Format");
 
     private IMethodSymbol? FormattingCallback(INamedTypeSymbol receiver, string contract, string member) =>
-        module.Type(contract)?.GetMembers(member).OfType<IMethodSymbol>().SingleOrDefault() is { } target
-            ? VirtualImplementation(receiver, target) : null;
+        VirtualImplementation(receiver, InterfaceMethod(module.Type(contract), member));
 
     internal bool MayUseCustomFormatter(IOperation provider, QueryState state)
     {
@@ -508,42 +645,29 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IMethodSymbol? CollectionInsertionMethod(ICollectionExpressionOperation collection, IOperation element, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var type = collection.Type as INamedTypeSymbol;
-        var elementType = element is ISpreadOperation spread ? spread.ElementType : element.Type;
-        if (type is null || elementType is null)
+        if (collection.Type is not INamedTypeSymbol type)
         {
             return null;
         }
 
-        var argument = element.Syntax switch
+        var argument = element switch
         {
-            ExpressionElementSyntax item => item.Expression,
-            ExpressionSyntax expression when element is not ISpreadOperation => expression,
-            _ => DefaultValue(elementType)
+            ISpreadOperation { ElementType: { } itemType } => DefaultValue(itemType),
+            { Syntax: ExpressionElementSyntax item } => item.Expression,
+            { Syntax: ExpressionSyntax expression } => expression,
+            _ => null
         };
+        if (argument is null)
+        {
+            return null;
+        }
+
         var invocation = SyntaxFactory.InvocationExpression(SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
             DefaultValue(type), SyntaxFactory.IdentifierName("Add")),
             SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(argument))));
         var semantic = module.Compilation.GetSemanticModel(collection.Syntax.SyntaxTree);
         var method = semantic.GetSpeculativeSymbolInfo(element.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol as IMethodSymbol;
-        if (method?.ReducedFrom is not { } extension)
-        {
-            return method;
-        }
-
-        if (!extension.IsGenericMethod)
-        {
-            return extension;
-        }
-
-        if (extension.Arity == method.TypeArguments.Length)
-        {
-            return extension.Construct(method.TypeArguments.ToArray());
-        }
-
-        var remaining = 0;
-        return extension.Construct(extension.TypeParameters.Select(parameter =>
-            method.GetTypeInferredDuringReduction(parameter) ?? (remaining < method.TypeArguments.Length ? method.TypeArguments[remaining++] : parameter)).ToArray());
+        return method?.GetConstructedReducedFrom() ?? method;
 
         static DefaultExpressionSyntax DefaultValue(ITypeSymbol type) =>
             SyntaxFactory.DefaultExpression(SyntaxFactory.ParseTypeName(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
@@ -565,7 +689,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var arguments = _typeArguments;
-        Bind(method.OriginalDefinition.TypeParameters, method.TypeArguments);
+        var definition = method.OriginalDefinition;
+        Bind(definition.TypeParameters, method.TypeArguments);
+        if (definition.PartialImplementationPart is { } implementation)
+        {
+            Bind(implementation.TypeParameters, method.TypeArguments);
+        }
+
         for (var type = method.ContainingType; type is not null; type = type.ContainingType)
         {
             Bind(type.OriginalDefinition.TypeParameters, type.TypeArguments);
@@ -588,8 +718,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool SameMethodBindings(QueryValue other) => ReferenceEquals(_typeArguments, other._typeArguments)
-        || (_typeArguments.Count == other._typeArguments.Count && _typeArguments.All(pair =>
-            other._typeArguments.TryGetValue(pair.Key, out var argument) && PersistenceSymbols.Equal(pair.Value, argument)));
+        || QueryState.SameEntries(_typeArguments, other._typeArguments, static (left, right) => PersistenceSymbols.Equal(left, right));
 
     internal DeconstructionInfo Deconstruction(IDeconstructionAssignmentOperation operation)
     {
@@ -747,10 +876,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IMethodSymbol? CollectionContainsImplementation(IOperation receiver, IMethodSymbol operation, QueryState state)
     {
         var value = receiver is IArgumentOperation argument ? argument.Value : receiver;
-        var contract = GenericCollection(operation.TypeArguments[0]);
-        var contains = contract?.GetMembers("Contains").OfType<IMethodSymbol>().SingleOrDefault();
-        return contains is not null && ExactReceiverType(value, state) is { } type ? VirtualImplementation(type, contains) : null;
+        return ExactReceiverType(value, state) is { } type
+            ? VirtualImplementation(type, InterfaceMethod(GenericCollection(operation.TypeArguments[0]), "Contains")) : null;
     }
+
+    private static IMethodSymbol? InterfaceMethod(INamedTypeSymbol? contract, string member) =>
+        contract?.GetMembers(member).OfType<IMethodSymbol>().SingleOrDefault();
+
+    private static IMethodSymbol? InterfaceGetter(INamedTypeSymbol? contract, string property) =>
+        contract?.GetMembers(property).OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod;
+
+    private INamedTypeSymbol? ConstructContract(string name, ITypeSymbol argument) => module.Type(name)?.Construct(argument);
 
     private bool IsList(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.List`1"));
 
@@ -885,16 +1021,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return ImmutableHashSet.Create<IOperation>(call.Operation);
     }
 
-    internal ImmutableHashSet<IOperation> InputOrigins(IOperation input, QueryState state) =>
+    internal ImmutableHashSet<IOperation> InputOrigins(IOperation? input, QueryState state) =>
         input is IMethodReferenceOperation reference ? state.GetOrigins(reference) : Origins(input, state);
 
     internal QueryEvidence InputEvidence(IOperation? input, QueryState state)
     {
-        if (input is null)
-        {
-            return QueryEvidence.None;
-        }
-
         var evidence = input is IMethodReferenceOperation reference ? state.Get(reference) : Evaluate(input, state);
         return DeferredElementEvidence(evidence, InputOrigins(input, state), state);
     }
@@ -972,17 +1103,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(call.Source, state) & Evaluate(other, state) & QueryEvidence.Mapped;
         }
 
-        if (IsSetFilter(method))
-        {
-            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
-        }
-
-        if (IsQueueStackElementOperator(method))
-        {
-            return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
-        }
-
-        if (IsLinkedListNodeResult(method))
+        if (IsSetFilter(method) || IsQueueStackElementOperator(method) || IsLinkedListNodeResult(method))
         {
             return InputEvidence(call.Source, state) & QueryEvidence.Mapped;
         }
@@ -1238,7 +1359,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            var sources = CollectionElementSources(InputOrigins(collection, state), state);
+            var inputs = InputOrigins(collection, state).SelectMany(input =>
+                input is IArgumentOperation argument ? InputOrigins(argument, state) : [input]);
+            var sources = CollectionElementSources(inputs, state);
             collections.UnionWith(origin is IInvocationOperation invocation && IsQueryable(invocation.TargetMethod.ContainingType)
                 ? sources.Where(source => IsMaterializedCollection(source.Type) || state.HasCopiedElements(source)) : sources);
         }
@@ -1246,15 +1369,27 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return collections.ToImmutable();
     }
 
-    private IOperation? ElementSource(IOperation operation) => operation switch
+    private IOperation? ElementSource(IOperation operation)
     {
-        IArrayElementReferenceOperation array => array.ArrayReference,
-        IDynamicIndexerAccessOperation indexer => indexer.Operation,
-        IPropertyReferenceOperation property when IsCollectionIndexer(property.Property) || IsLinkedListNodeValue(property.Property) => property.Instance,
-        IImplicitIndexerReferenceOperation { IndexerSymbol: IPropertySymbol property } indexer when IsCollectionIndexer(property) => indexer.Instance,
-        IInvocationOperation call when IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod) => new InvocationTarget(call).Source,
-        _ => null
-    };
+        switch (operation.Kind)
+        {
+            case OperationKind.ArrayElementReference:
+                return ((IArrayElementReferenceOperation)operation).ArrayReference;
+            case OperationKind.DynamicIndexerAccess:
+                return ((IDynamicIndexerAccessOperation)operation).Operation;
+            case OperationKind.PropertyReference:
+                var property = (IPropertyReferenceOperation)operation;
+                return IsCollectionIndexer(property.Property) || IsLinkedListNodeValue(property.Property) ? property.Instance : null;
+            case OperationKind.ImplicitIndexerReference:
+                var indexer = (IImplicitIndexerReferenceOperation)operation;
+                return indexer.IndexerSymbol is IPropertySymbol symbol && IsCollectionIndexer(symbol) ? indexer.Instance : null;
+            case OperationKind.Invocation:
+                var call = (IInvocationOperation)operation;
+                return IsCollectionElementOperator(call.TargetMethod) || IsCollectionLookup(call.TargetMethod) ? new InvocationTarget(call).Source : null;
+            default:
+                return null;
+        }
+    }
 
     internal static int TupleElementIndex(IFieldSymbol field)
     {
@@ -1280,7 +1415,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool ProducesTupleElements(IMethodSymbol method) => IsTupleZip(method) || IsTupleIndex(method);
 
     internal bool ProducesTupleElements(IOperation operation, QueryState state) => operation is IInvocationOperation call
-        && (ProducesTupleElements(call.TargetMethod) || state.HasValue((call, 1)));
+        && (ProducesTupleElements(call.TargetMethod) || state.HasValue((operation, 1)));
 
     internal bool IsChunk(IMethodSymbol method) => method.Name == "Chunk" && IsLinq(method.ContainingType);
 
@@ -1316,7 +1451,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             if (input is not null)
             {
                 var origins = CollectionElementSources(InputOrigins(input, state), state).ToImmutableHashSet();
-                state.Assign((call.Operation, index), InputEvidence(input, state) & QueryEvidence.Mapped, origins);
+                state.Assign(((IOperation)call.Operation, index), InputEvidence(input, state) & QueryEvidence.Mapped, origins);
             }
         }
     }
@@ -1337,7 +1472,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var pending = new Queue<IOperation>(InputOrigins(tuple, state));
         var visited = new HashSet<IOperation>();
         var sources = ImmutableHashSet.CreateBuilder<IOperation>();
-        evidence = QueryEvidence.Mapped;
+        evidence = QueryEvidence.Both;
         var found = false;
         while (pending.Count > 0)
         {
@@ -1347,14 +1482,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (origin is IInvocationOperation call && ProducesTupleElements(call, state))
-            {
-                var input = (call, index);
-                evidence &= state.Get(input);
-                sources.UnionWith(state.GetOrigins(input));
-                found = true;
-            }
-            else if (origin is ITupleOperation)
+            if (origin.Kind == OperationKind.Tuple || ProducesTupleElements(origin, state))
             {
                 var input = (origin, index);
                 evidence &= state.Get(input);
@@ -1468,16 +1596,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal IEnumerable<IOperation> KeyOrigins(IEnumerable<IOperation> collections, QueryState state) =>
         collections.SelectMany(collection => state.GetOrigins(new KeyedCollectionKeys(collection)));
 
-    internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol || IsStorageViewType(type)
+    internal bool IsCollectionType(ITypeSymbol? type) => type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array } || IsStorageViewType(type)
         || (type is INamedTypeSymbol named && (IsLinqSequence(named) || named.AllInterfaces.Any(IsLinqSequence)));
 
-    private bool IsCollectionCopy(IMethodSymbol method) => IsListSlice(method)
-        || (method.Name == "FindAll" && IsCollectionSearch(method))
-        || (method.Name == "ToArray" && (IsList(method.ContainingType) || IsStorageViewType(method.ContainingType)
-            || IsQueue(method.ContainingType) || IsStack(method.ContainingType)))
-        || method is { Name: "Clone", ContainingType.SpecialType: SpecialType.System_Array }
-        || (method.Name == "GetSubArray" && PersistenceSymbols.IsDefinition(method.ContainingType,
-            module.Type("System.Runtime.CompilerServices.RuntimeHelpers")));
+    private bool IsCollectionCopy(IMethodSymbol method)
+    {
+        var type = method.ContainingType;
+        return method.Name switch
+        {
+            "GetRange" or "Slice" => IsList(type),
+            "FindAll" => IsCollectionSearch(method),
+            "ToArray" => IsList(type) || IsStorageViewType(type) || IsQueue(type) || IsStack(type),
+            "Clone" => type.SpecialType == SpecialType.System_Array,
+            "GetSubArray" => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.RuntimeHelpers")),
+            _ => false
+        };
+    }
 
     internal bool IsListSlice(IMethodSymbol method) => method.Name is "GetRange" or "Slice" && IsList(method.ContainingType);
 
@@ -1577,18 +1711,6 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool HasTaskCallbackResult(IMethodSymbol method) => RunsCallbackAsTask(method)
         && PersistenceSymbols.IsDefinition(method.ReturnType, module.Type("System.Threading.Tasks.Task`1"));
 
-    internal IEnumerable<IOperation> TaskComponents(IOperation? operation) => operation switch
-    {
-        IArgumentOperation argument => TaskComponents(argument.Value),
-        IConversionOperation conversion when conversion.OperatorMethod is null || IsStorageViewConversion(conversion)
-            => TaskComponents(conversion.Operand),
-        IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues.SelectMany(TaskComponents),
-        ICollectionExpressionOperation collection => collection.Elements.SelectMany(TaskComponents),
-        ISpreadOperation spread => TaskComponents(spread.Operand),
-        { } when IsTaskExpression(operation) => [operation],
-        _ => []
-    };
-
     internal bool IsTaskResult(IPropertySymbol property)
     {
         var owner = property.ContainingType;
@@ -1630,8 +1752,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var critical = module.Type("System.Runtime.CompilerServices.ICriticalNotifyCompletion");
         var unsafeRegistration = named.AllInterfaces.Any(contract => PersistenceSymbols.IsDefinition(contract, critical));
         var notification = unsafeRegistration ? critical : module.Type("System.Runtime.CompilerServices.INotifyCompletion");
-        var member = notification?.GetMembers(unsafeRegistration ? "UnsafeOnCompleted" : "OnCompleted").OfType<IMethodSymbol>().SingleOrDefault();
-        return member is null ? null : named.FindImplementationForInterfaceMember(member) as IMethodSymbol;
+        var member = InterfaceMethod(notification, unsafeRegistration ? "UnsafeOnCompleted" : "OnCompleted");
+        return VirtualImplementation(named, member);
     }
 
     private bool IsTaskAwaiter(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Runtime.CompilerServices.TaskAwaiter"))
@@ -1685,10 +1807,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return false;
         }
 
-        var options = module.Type("System.Threading.Tasks.ConfigureAwaitOptions");
-        return call.Argument("options") is { Parameter.Type: { } type } argument && PersistenceSymbols.IsDefinition(type, options)
+        return call.Argument("options") is { Parameter.Type: INamedTypeSymbol type } argument
+            && PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ConfigureAwaitOptions"))
             && (argument.Value.ConstantValue is not { HasValue: true, Value: int flags }
-                || options?.GetMembers("SuppressThrowing").FirstOrDefault() is IFieldSymbol { ConstantValue: int mask } && (flags & mask) != 0);
+                || type.GetMembers("SuppressThrowing").FirstOrDefault() is IFieldSymbol { ConstantValue: int mask } && (flags & mask) != 0);
     }
 
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
@@ -1701,8 +1823,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsRepeat(IMethodSymbol method) => method is { Name: "Repeat", IsStatic: true, Parameters.Length: 2 }
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
-    private static int? RepeatCount(InvocationTarget call) => call.Argument("count")?.Value.ConstantValue is { HasValue: true, Value: int count }
-        ? count : null;
+    private static int? RepeatCount(InvocationTarget call) => ConstantInt(call.Argument("count")?.Value);
 
     private bool IsEfAsyncAction(IMethodSymbol method) => method.Name == "ForEachAsync"
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
@@ -1751,8 +1872,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private static bool IsLinqOrdering(string name) => s_primaryOrdering.Contains(name) || name is "ThenBy" or "ThenByDescending";
 
-    private static bool IsOrderingExtremum(string name) =>
-        name is "Min" or "Max" or "MinBy" or "MaxBy" or "MinAsync" or "MaxAsync" or "MinByAsync" or "MaxByAsync";
+    private static bool IsOrderingExtremum(string name) => s_orderingExtrema.Contains(name);
 
     internal IArgumentOperation? OrderingSelector(InvocationTarget call) => IsLinq(call.Method.ContainingType)
         && (IsLinqOrdering(call.Method.Name) || IsOrderingExtremum(call.Method.Name)) ? call.Argument("keySelector") : null;
@@ -1830,7 +1950,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         selected ??= interfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, generic))
             ?? interfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, nongeneric) || PersistenceSymbols.IsDefinition(item, async));
         var name = PersistenceSymbols.IsDefinition(selected, async) ? "GetAsyncEnumerator" : "GetEnumerator";
-        return selected?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
+        return VirtualImplementation(type, InterfaceMethod(selected, name));
     }
 
     internal bool UsesCollectionFastPath(IMethodSymbol method) => IsEnumerableToDictionary(method)
@@ -1847,7 +1967,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool CopiesDictionaryPairs(IMethodSymbol method) => method.Parameters.All(parameter => parameter.Name != "keySelector")
         && PersistenceSymbols.IsDefinition(DictionarySourceElement(method), module.Type("System.Collections.Generic.KeyValuePair`2"));
 
-    private static ITypeSymbol DictionarySourceElement(IMethodSymbol method) => ((INamedTypeSymbol)method.Parameters[0].Type).TypeArguments[0];
+    private static ITypeSymbol DictionarySourceElement(IMethodSymbol method)
+    {
+        var source = (INamedTypeSymbol)method.Parameters[0].Type;
+        var enumerable = source.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ? source
+            : source.AllInterfaces.Single(contract => contract.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
+        return enumerable.TypeArguments[0];
+    }
 
     internal bool IsListRangeInsertion(IMethodSymbol method) => method is { IsStatic: false, Name: "AddRange" or "InsertRange" }
         && IsList(method.ContainingType);
@@ -1885,14 +2011,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var constructor = operation.MethodKind == MethodKind.Constructor;
         var receiverTypeArgument = constructor || IsListRangeInsertion(operation);
         var dictionaryMaterializer = IsEnumerableToDictionary(operation);
-        var element = dictionaryMaterializer ? DictionarySourceElement(operation) : constructor && IsHashDictionary(operation.ContainingType)
-            ? module.Type("System.Collections.Generic.KeyValuePair`2")?.Construct(operation.ContainingType.TypeArguments.ToArray())
+        var element = dictionaryMaterializer || (constructor && IsHashDictionary(operation.ContainingType))
+            ? DictionarySourceElement(operation)
             : (receiverTypeArgument ? operation.ContainingType.TypeArguments : operation.TypeArguments)[0];
-        if (element is null)
-        {
-            return default;
-        }
-
         var generic = GenericCollection(element);
         var count = Getter(generic);
         if (CountsBeforeConstructorEnumeration(operation) || (dictionaryMaterializer && CopiesDictionaryPairs(operation)))
@@ -1903,26 +2024,25 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var sequenceEqual = UsesSequenceEqualFastPath(operation);
         if (UsesListElementFastPath(operation) || sequenceEqual)
         {
-            var list = module.Type("System.Collections.Generic.IList`1")?.Construct(ResolveBoundType(element));
+            var list = ConstructContract("System.Collections.Generic.IList`1", ResolveBoundType(element));
             var indexer = list?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(property => property.IsIndexer)?.GetMethod;
-            var access = indexer is null ? null : VirtualImplementation(type, indexer);
+            var access = VirtualImplementation(type, indexer);
             return access is not null || sequenceEqual ? (count, access) : default;
         }
 
         if (receiverTypeArgument || buffersSource || operation.Name is "ToArray" or "ToList")
         {
-            var copy = generic?.GetMembers("CopyTo").OfType<IMethodSymbol>().SingleOrDefault();
-            return (count, count is not null && copy is not null ? VirtualImplementation(type, copy) : null);
+            var copy = InterfaceMethod(generic, "CopyTo");
+            return (count, count is not null ? VirtualImplementation(type, copy) : null);
         }
 
         return (count ?? Getter(module.Type("System.Collections.ICollection")), null);
 
-        IMethodSymbol? Getter(INamedTypeSymbol? contract) => contract?.GetMembers("Count").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod is { } getter
-            ? VirtualImplementation(type, getter) : null;
+        IMethodSymbol? Getter(INamedTypeSymbol? contract) => VirtualImplementation(type, InterfaceGetter(contract, "Count"));
     }
 
     private INamedTypeSymbol? GenericCollection(ITypeSymbol element) =>
-        module.Type("System.Collections.Generic.ICollection`1")?.Construct(ResolveBoundType(element));
+        ConstructContract("System.Collections.Generic.ICollection`1", ResolveBoundType(element));
 
     internal IMethodSymbol? EnumeratorAdvance(INamedTypeSymbol type)
     {
@@ -1930,7 +2050,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var contract = type.AllInterfaces.FirstOrDefault(item => PersistenceSymbols.IsDefinition(item, async));
         var name = contract is null ? "MoveNext" : "MoveNextAsync";
         contract ??= module.Type("System.Collections.IEnumerator");
-        return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
+        return VirtualImplementation(type, InterfaceMethod(contract, name));
     }
 
     internal IMethodSymbol? EnumeratorDisposal(INamedTypeSymbol type, IMethodSymbol advance)
@@ -1938,28 +2058,23 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var async = IsValueTask(advance.ReturnType);
         var contract = module.Type(async ? "System.IAsyncDisposable" : "System.IDisposable");
         var name = async ? "DisposeAsync" : "Dispose";
-        return contract?.GetMembers(name).OfType<IMethodSymbol>().SingleOrDefault() is { } target ? VirtualImplementation(type, target) : null;
+        return VirtualImplementation(type, InterfaceMethod(contract, name));
     }
 
     internal IMethodSymbol? EnumeratorCurrent(INamedTypeSymbol type, INamedTypeSymbol? contract)
     {
-        return (contract?.GetMembers("Current").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod) is { } target
-            ? VirtualImplementation(type, target) : null;
+        return VirtualImplementation(type, InterfaceGetter(contract, "Current"));
     }
 
-    internal static bool ReadsEnumeratedElements(InvocationTarget call) => call.Method.Name switch
-    {
-        "Count" or "LongCount" or "Any" or "CountAsync" or "LongCountAsync" or "AnyAsync" => call.Argument("predicate") is not null,
-        "MoveNext" or "MoveNextAsync" => false,
-        _ => true
-    };
+    internal static bool ReadsEnumeratedElements(InvocationTarget call) =>
+        call.Method.Name is not ("MoveNext" or "MoveNextAsync")
+        && (!s_predicateElementReaders.Contains(call.Method.Name) || call.Argument("predicate") is not null);
 
     internal static bool AdvancesAtMostOnce(InvocationTarget call) => call.Argument("predicate") is null
-        && call.Method.Name is "Any" or "AnyAsync" or "First" or "FirstAsync" or "FirstOrDefault" or "FirstOrDefaultAsync" or "MoveNext" or "MoveNextAsync";
+        && s_singleAdvanceOperators.Contains(call.Method.Name);
 
     internal bool DeferredReadsEnumeratedElements(IMethodSymbol method) => IsLinq(method.ContainingType)
-        && method.Name is "Where" or "TakeWhile" or "SkipWhile" or "Distinct" or "DistinctBy" or "Union" or "UnionBy"
-            or "Intersect" or "IntersectBy" or "Except" or "ExceptBy";
+        && s_deferredElementReaders.Contains(method.Name);
 
     internal bool IsFieldLikeEvent(IEventSymbol symbol) => symbol.DeclaringSyntaxReferences.Any(reference =>
         module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree)
@@ -1988,42 +2103,63 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal int? KnownElementCount(IOperation? source)
     {
-        if (source is IArgumentOperation argument)
+        source = UnwrapStorageConversions(source);
+        switch (source?.Kind)
         {
-            source = argument.Value;
+            case OperationKind.ArrayCreation:
+                var sizes = ((IArrayCreationOperation)source).DimensionSizes;
+                return sizes.Length == 1 ? ConstantInt(sizes[0]) : null;
+            case OperationKind.PropertyReference:
+                var property = ((IPropertyReferenceOperation)source).Property;
+                return property.Name == "Empty" && IsSpan(property.ContainingType) ? 0 : null;
+            case OperationKind.DefaultValue:
+                return IsSpan(source.Type) ? 0 : null;
+            case OperationKind.Invocation:
+                return KnownInvocationElementCount(new InvocationTarget((IInvocationOperation)source));
+            case OperationKind.ObjectCreation:
+                var creation = (IObjectCreationOperation)source;
+                if (creation.Syntax is BaseObjectCreationExpressionSyntax list
+                    && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32))
+                {
+                    return CollectionInitializerCount(creation.Type, list.Initializer);
+                }
+
+                break;
+            case OperationKind.FlowCaptureReference:
+                if (source.Syntax is BaseObjectCreationExpressionSyntax { ArgumentList: null or { Arguments.Count: 0 } } captured)
+                {
+                    return CollectionInitializerCount(source.Type, captured.Initializer);
+                }
+
+                break;
         }
 
-        while (source is IConversionOperation conversion && (conversion.OperatorMethod is null || IsStorageViewConversion(conversion)))
-        {
-            source = conversion.Operand;
-        }
+        return null;
+    }
 
-        return source switch
+    private int? CollectionInitializerCount(ITypeSymbol? type, InitializerExpressionSyntax? initializer)
+    {
+        var count = initializer?.Expressions.Count ?? 0;
+        return IsList(type) || (count <= 1 && IsSet(type)) ? count : null;
+    }
+
+    private int? KnownInvocationElementCount(InvocationTarget call)
+    {
+        var method = call.Method;
+        return method.Name switch
         {
-            IArrayCreationOperation { DimensionSizes.Length: 1 } array
-                when array.DimensionSizes[0].ConstantValue is { HasValue: true, Value: int size } => (int?)size,
-            IPropertyReferenceOperation { Property.Name: "Empty" } property when IsSpan(property.Property.ContainingType) => 0,
-            IDefaultValueOperation value when IsSpan(value.Type) => 0,
-            IInvocationOperation { TargetMethod: { Name: "Empty", ContainingType: { } owner } }
-                when owner.SpecialType == SpecialType.System_Array
-                    || PersistenceSymbols.IsDefinition(owner, module.Type("System.Linq.Enumerable")) => 0,
-            IInvocationOperation repeat when IsRepeat(repeat.TargetMethod) => RepeatCount(new InvocationTarget(repeat)),
-            IInvocationOperation wrapper when IsLinq(wrapper.TargetMethod.ContainingType)
-                && wrapper.TargetMethod.Name is "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable"
-                => KnownElementCount(new InvocationTarget(wrapper).Source),
-            IInvocationOperation wrapper when wrapper.TargetMethod is { Name: "AsSpan", Parameters.Length: 1 } && IsMemoryExtension(wrapper.TargetMethod)
-                => KnownElementCount(new InvocationTarget(wrapper).Source),
-            IInvocationOperation wrapper when wrapper.TargetMethod.Name == "AsSpan" && IsMemoryExtension(wrapper.TargetMethod)
-                && new InvocationTarget(wrapper).Argument("length")?.Value.ConstantValue is { HasValue: true, Value: int length } => length,
-            IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax list } creation
-                when (IsList(creation.Type) || IsSet(creation.Type)) && creation.Arguments.All(argument => argument.Parameter?.Type.SpecialType == SpecialType.System_Int32)
-                => list.Initializer?.Expressions.Count ?? 0,
-            IFlowCaptureReferenceOperation { Syntax: BaseObjectCreationExpressionSyntax list } capture
-                when (IsList(capture.Type) || IsSet(capture.Type)) && list.ArgumentList is null or { Arguments.Count: 0 }
-                => list.Initializer?.Expressions.Count ?? 0,
+            "Empty" when method.ContainingType.SpecialType == SpecialType.System_Array
+                || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) => 0,
+            "Repeat" when IsRepeat(method) => RepeatCount(call),
+            "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable" when IsLinq(method.ContainingType) => KnownElementCount(call.Source),
+            "AsSpan" when IsMemoryExtension(method) => method.Parameters.Length == 1
+                ? KnownElementCount(call.Source) : ConstantInt(call.Argument("length")?.Value),
             _ => null
         };
     }
+
+    private static int? ConstantInt(IOperation? value) =>
+        value?.ConstantValue is { HasValue: true, Value: int integer } ? integer : null;
 
     private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
 
@@ -2181,8 +2317,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool UsesDefaultEquality(string name, IMethodSymbol method) => (IsSpanComparison(method) && name != "SequenceCompareTo")
         || (method.TypeArguments.Length == 1 && (IsLinq(method.ContainingType) || IsMemoryExtension(method))
-            && name is "Distinct" or "Union" or "Intersect" or "Except" or "ToHashSet" or "ToHashSetAsync"
-                or "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync");
+            && s_defaultEqualityOperators.Contains(name));
 
     internal IEnumerable<DefaultComparerCallback> DefaultComparerMethods(InvocationTarget call, QueryState state)
     {
@@ -2190,9 +2325,19 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var count = KnownElementCount(call.Source);
         if (DefaultOrderingType(call, state, count) is { } orderedType)
         {
-            foreach (var callback in DefaultComponentComparers(orderedType, hashes: false, compares: true, ordered: true))
+            if (IsNongenericArrayOrdering(call.Method))
             {
-                yield return callback;
+                if (SourceComparisonMethod(orderedType, nongenericOnly: true) is { } comparison)
+                {
+                    yield return new DefaultComparerCallback(comparison, []);
+                }
+            }
+            else
+            {
+                foreach (var callback in DefaultComponentComparers(orderedType, hashes: false, compares: true, ordered: true))
+                {
+                    yield return callback;
+                }
             }
         }
 
@@ -2256,8 +2401,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
-    internal bool HashesArguments(IMethodSymbol method) => PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.HashCode"))
-        && method is { Name: "Combine", IsStatic: true } or { Name: "Add", IsStatic: false, Arity: 1 };
+    internal bool HashesArguments(IMethodSymbol method) =>
+        method is { Name: "Combine", IsStatic: true } or { Name: "Add", IsStatic: false, Arity: 1 }
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.HashCode"));
 
     internal IEnumerable<DefaultComparerCallback> ArgumentHashMethods(IArgumentOperation argument, QueryState state)
     {
@@ -2356,26 +2502,28 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private object? SpanStorage(IOperation operation)
     {
-        var value = Unwrap(operation);
+        var value = UnwrapStorageConversions(operation);
         if (value is IInvocationOperation { TargetMethod: { Name: "AsSpan", Parameters.Length: 1 } method } wrapper && IsMemoryExtension(method)
             && new InvocationTarget(wrapper).Source is { } source)
         {
-            value = Unwrap(source);
+            value = UnwrapStorageConversions(source);
         }
 
         return TupleVariable(value);
-
-        IOperation Unwrap(IOperation candidate)
-        {
-            var value = candidate is IArgumentOperation argument ? argument.Value : candidate;
-            while (value is IConversionOperation conversion && (conversion.OperatorMethod is null || IsStorageViewConversion(conversion)))
-            {
-                value = conversion.Operand;
-            }
-
-            return value;
-        }
     }
+
+    private IOperation? UnwrapStorageConversions(IOperation? operation)
+    {
+        var value = operation is IArgumentOperation argument ? argument.Value : operation;
+        while (value is IConversionOperation conversion && PreservesStorage(conversion))
+        {
+            value = conversion.Operand;
+        }
+
+        return value;
+    }
+
+    internal bool PreservesStorage(IConversionOperation conversion) => conversion.OperatorMethod is null || IsStorageViewConversion(conversion);
 
     internal bool IsDictionaryValueSearch(IMethodSymbol method) => method is { Name: "ContainsValue", IsStatic: false, Parameters.Length: 1 }
         && IsDictionary(method.ContainingType);
@@ -2389,8 +2537,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         if (compares)
         {
-            var contract = module.Type("System.IEquatable`1")?.Construct(type);
-            var member = contract?.GetMembers("Equals").OfType<IMethodSymbol>().SingleOrDefault();
+            var contract = ConstructContract("System.IEquatable`1", type);
+            var member = InterfaceMethod(contract, "Equals");
             var equals = member is not null && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
                 ? implementation : ObjectEqualityMethod(type, "Equals", [SpecialType.System_Object]);
             if (equals is { IsImplicitlyDeclared: false } && SourceHelper(equals, dispatchResolved: true) is not null)
@@ -2411,7 +2559,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             "SequenceCompareTo" => count is not 0,
             _ => count is not < 2 && rangeLength?.Value.ConstantValue is not { HasValue: true, Value: < 2 }
         };
-        if (!canCompare || DefaultOrderingType(call) is not { } comparisonType
+        if (!canCompare || DefaultOrderingType(call, state) is not { } comparisonType
             || ResolveTypeParameter(comparisonType) is not INamedTypeSymbol type || !UsesDefaultComparer(call, state, equality: false))
         {
             return null;
@@ -2420,18 +2568,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return type;
     }
 
-    private IMethodSymbol? SourceComparisonMethod(INamedTypeSymbol type)
+    private IMethodSymbol? SourceComparisonMethod(INamedTypeSymbol type, bool nongenericOnly = false)
     {
-        var generic = module.Type("System.IComparable`1")?.Construct(type);
+        var generic = nongenericOnly ? null : ConstructContract("System.IComparable`1", type);
         var nongeneric = module.Type("System.IComparable");
         var contract = generic is not null && type.AllInterfaces.Any(implemented => PersistenceSymbols.Equal(implemented, generic))
             ? generic : nongeneric;
-        var member = contract?.GetMembers("CompareTo").OfType<IMethodSymbol>().SingleOrDefault();
-        var implementation = member is null ? null : type.FindImplementationForInterfaceMember(member) as IMethodSymbol;
+        var member = InterfaceMethod(contract, "CompareTo");
+        var implementation = VirtualImplementation(type, member);
         return SourceHelper(implementation, dispatchResolved: true) is null ? null : implementation;
     }
 
-    private ITypeSymbol? DefaultOrderingType(InvocationTarget call)
+    private ITypeSymbol? DefaultOrderingType(InvocationTarget call, QueryState state)
     {
         var method = call.Method;
         var name = method.Name;
@@ -2463,8 +2611,18 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return typeArgument;
         }
 
-        return call.Source is IArgumentOperation { Value.Type: IArrayTypeSymbol array } ? array.ElementType : null;
+        if (!IsNongenericArrayOrdering(method) || call.Source is not { } array)
+        {
+            return null;
+        }
+
+        var elementTypes = InputOrigins(array, state).Select(origin => origin.Type).OfType<IArrayTypeSymbol>()
+            .Where(type => type.Rank == 1).Select(type => type.ElementType).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
+        return elementTypes.Length == 1 ? elementTypes[0] : null;
     }
+
+    private static bool IsNongenericArrayOrdering(IMethodSymbol method) =>
+        method is { ContainingType.SpecialType: SpecialType.System_Array, IsGenericMethod: false, Name: "Sort" or "BinarySearch" };
 
     private bool BinarySearchCanCompare(InvocationTarget call)
     {
@@ -2477,7 +2635,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IEnumerable<ComparerCallback> SpanComparableCallbacks(InvocationTarget call, IArgumentOperation comparable, QueryState state)
     {
-        var contract = module.Type("System.IComparable`1")?.Construct(ResolveBoundType(call.Method.TypeArguments[0]));
+        var contract = ConstructContract("System.IComparable`1", ResolveBoundType(call.Method.TypeArguments[0]));
         return contract is null ? [] : ComparerCallbacks(InputOrigins(comparable, state), state, equality: false, comparerContract: contract);
     }
 
@@ -2526,7 +2684,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || call.Method.Name is "Contains" or "ContainsAsync" or "SequenceEqual" or "SequenceEqualAsync";
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: "BinarySearch", TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)
-            ? module.Type("System.Collections.Generic.IComparer`1")?.Construct(call.Method.TypeArguments[0]) : parameter?.Type;
+            ? ConstructContract("System.Collections.Generic.IComparer`1", call.Method.TypeArguments[0]) : parameter?.Type;
         return ComparerCallbacks(InputOrigins(comparer, state), state, equality, comparesOnly, hashesOnly, contract);
     }
 
@@ -2671,11 +2829,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var owner = method.ContainingType;
         return method.Name switch
         {
-            "TryGetValue" => method.Parameters.Length == 2 && (IsSet(owner) || IsDictionary(owner)),
-            "Remove" => dictionaryExtension || (method.Parameters.Length == 2 && IsDictionary(owner)),
-            "TryPeek" => method.Parameters.Length == 1 && (IsQueue(owner) || IsStack(owner)),
-            "TryDequeue" => method.Parameters.Length == 1 && IsQueue(owner),
-            "TryPop" => method.Parameters.Length == 1 && IsStack(owner),
+            "TryGetValue" => IsSet(owner) || IsDictionary(owner),
+            "Remove" => dictionaryExtension || IsDictionary(owner),
+            "TryPeek" => IsQueue(owner) || IsStack(owner),
+            "TryDequeue" => IsQueue(owner),
+            "TryPop" => IsStack(owner),
             _ => false
         };
     }
@@ -2761,25 +2919,17 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsMemoryExtension(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.MemoryExtensions"));
 
-    private bool IsMemoryMarshal(IMethodSymbol method) =>
+    internal bool IsMemoryMarshal(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Runtime.InteropServices.MemoryMarshal"));
 
     internal bool RecoversBackingArray(IMethodSymbol method) => method is { Name: "TryGetArray", IsStatic: true } && IsMemoryMarshal(method);
 
-    internal bool WritesStorage(IMethodSymbol method) =>
-        method.IsStatic && method.Name is "Write" or "TryWrite" && IsMemoryMarshal(method);
+    internal bool IsRandom(IMethodSymbol method) =>
+        PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
 
-    internal bool ChangesSpanOrder(IMethodSymbol method) => method.Name is "Reverse" or "Sort" && IsMemoryExtension(method);
-
-    internal bool ReplacesSpanContents(IMethodSymbol method) =>
-        method.Name is "Replace" or "ReplaceAny" or "ReplaceAnyExcept" && IsMemoryExtension(method);
-
-    internal bool ShufflesCollection(IMethodSymbol method) => method is { Name: "Shuffle", IsStatic: false }
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
-
-    internal bool SamplesIntoSpan(IMethodSymbol method) => method is { Name: "GetItems", IsStatic: false, Parameters.Length: 2 }
+    internal bool SamplesIntoSpan(IMethodSymbol method) => method is { IsStatic: false, Parameters.Length: 2 }
         && method.Parameters[1].Name == "destination" && IsWritableSpan(method.Parameters[1].Type)
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Random"));
+        && IsRandom(method);
 
     private IArgumentOperation? AdditionalInput(InvocationTarget call)
     {
@@ -2986,25 +3136,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return type is INamedTypeSymbol named ? ResolveBoundNamedType(named) : ResolveTypeParameter(type);
     }
 
-    private bool TypesEqual(ITypeSymbol? left, ITypeSymbol? right)
-    {
-        left = left is null ? null : ResolveTypeParameter(left);
-        right = right is null ? null : ResolveTypeParameter(right);
-        if (PersistenceSymbols.Equal(left, right))
-        {
-            return true;
-        }
-
-        return (left, right) switch
-        {
-            (IArrayTypeSymbol first, IArrayTypeSymbol second) => first.Rank == second.Rank && first.IsSZArray == second.IsSZArray
-                && TypesEqual(first.ElementType, second.ElementType),
-            (INamedTypeSymbol first, INamedTypeSymbol second) => PersistenceSymbols.Equal(first.OriginalDefinition, second.OriginalDefinition)
-                && TypesEqual(first.ContainingType, second.ContainingType)
-                && first.TypeArguments.Zip(second.TypeArguments, TypesEqual).All(equal => equal),
-            _ => false
-        };
-    }
+    private bool TypesEqual(ITypeSymbol left, ITypeSymbol right) => PersistenceSymbols.Equal(ResolveBoundType(left), ResolveBoundType(right));
 
     private readonly struct BufferedInput(IOperation operation)
     {
@@ -3049,9 +3181,15 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         internal IArgumentOperation? SecondInput => Argument(Receiver is null ? 1 : 0);
 
-        internal bool UsesBaseReceiver => (reference?.Syntax ?? Operation.Syntax) is
-            MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax }
-            or InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax } };
+        internal bool UsesBaseReceiver
+        {
+            get
+            {
+                var syntax = reference?.Syntax ?? Operation.Syntax;
+                var access = syntax is InvocationExpressionSyntax invocation ? invocation.Expression : syntax;
+                return access is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax };
+            }
+        }
 
         internal IArgumentOperation? Argument(int ordinal) =>
             Operation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);

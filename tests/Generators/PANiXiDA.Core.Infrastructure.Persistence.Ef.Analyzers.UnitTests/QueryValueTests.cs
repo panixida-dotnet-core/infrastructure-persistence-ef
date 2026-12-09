@@ -1,0 +1,981 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
+using Microsoft.CodeAnalysis.Operations;
+
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
+
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+
+public sealed class QueryValueTests
+{
+    [Theory(DisplayName = "Known sequence sizes follow bound overloads and constant arguments")]
+    [InlineData("new int[3]", 3)]
+    [InlineData("new int[length]", null)]
+    [InlineData("new int[2, 3]", null)]
+    [InlineData("new[] { 1, 2 }", 2)]
+    [InlineData("Span<int>.Empty", 0)]
+    [InlineData("ReadOnlySpan<int>.Empty", 0)]
+    [InlineData("Lookup.EmptySpan", null)]
+    [InlineData("string.Empty", null)]
+    [InlineData("default(Span<int>)", 0)]
+    [InlineData("default(ReadOnlySpan<int>)", 0)]
+    [InlineData("default(int[])", null)]
+    [InlineData("Array.Empty<int>()", 0)]
+    [InlineData("Enumerable.Empty<int>()", 0)]
+    [InlineData("Enumerable.Empty<int>().AsQueryable().AsEnumerable()", 0)]
+    [InlineData("Enumerable.Empty<int>().ToAsyncEnumerable()", 0)]
+    [InlineData("Enumerable.Repeat(42, 3)", 3)]
+    [InlineData("Enumerable.Repeat(42, length)", null)]
+    [InlineData("values.AsSpan(0, 1)", 1)]
+    [InlineData("values.AsSpan(0, length)", null)]
+    [InlineData("values.AsSpan(0)", null)]
+    [InlineData("(ReadOnlySpan<int>)new int[4]", 4)]
+    [InlineData("new int[2].AsSpan()", 2)]
+    [InlineData("new List<int>(4)", 0)]
+    [InlineData("new List<int>(capacity: length) { 1, 2 }", 2)]
+    [InlineData("new List<int>(values)", null)]
+    [InlineData("new List<int> { 1, 2 }", 2)]
+    [InlineData("new HashSet<int> { 1 }", 1)]
+    [InlineData("new HashSet<int> { 1, 1 }", null)]
+    [InlineData("new SortedSet<int> { 1, 2 }", null)]
+    [InlineData("new HashSet<int>(values)", null)]
+    [InlineData("new LinkedList<int>()", null)]
+    [InlineData("Lookup.Empty<int>()", null)]
+    [InlineData("Lookup.AsEnumerable(values)", null)]
+    [InlineData("Lookup.AsSpan(values)", null)]
+    [InlineData("Array.Empty<int>().Where(_ => true)", null)]
+    public void KnownSequenceSize(string expression, int? expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+
+        Assert.Equal(expected, evaluator.KnownElementCount(operation));
+    }
+
+    [Theory(DisplayName = "Capture of an object initializer preserves its count when prior elements are known")]
+    [InlineData("new List<int> { 1, 2 }", 2)]
+    [InlineData("new HashSet<int> { 1 }", 1)]
+    [InlineData("new HashSet<int> { 1, 1 }", null)]
+    [InlineData("new List<int>(other) { 1 }", null)]
+    [InlineData("new LinkedList<int> { }", null)]
+    public void CapturedSequenceSize(string expression, int? expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Values.cs", $$"""
+            using System.Collections.Generic;
+            internal static class Values
+            {
+                internal static IEnumerable<int> Read(int[] other) => {{expression}};
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation));
+        var graph = ControlFlowGraph.Create(body, cancellation);
+        var value = Assert.IsAssignableFrom<IOperation>(graph.Blocks.Single(block => block.BranchValue is not null).BranchValue);
+
+        Assert.Equal(expected, CreateEvaluator(compilation).KnownElementCount(value));
+    }
+
+    [Theory(DisplayName = "Synchronous callback counts distinguish loop bounds and seeded folds")]
+    [InlineData("Parallel.For(0, 0, static _ => { })", 0)]
+    [InlineData("Parallel.For(2, 1, static _ => { })", 0)]
+    [InlineData("Parallel.For(2, 3, static _ => { })", 1)]
+    [InlineData("Parallel.For(2L, 3L, static _ => { })", 1)]
+    [InlineData("Parallel.For(2L, 4L, static _ => { })", null)]
+    [InlineData("Parallel.For(0, length, static _ => { })", null)]
+    [InlineData("new[] { 1, 2 }.Aggregate(static (left, right) => left + right)", 1)]
+    [InlineData("new[] { 1, 2 }.Aggregate(0, static (left, right) => left + right)", 2)]
+    [InlineData("Array.Empty<int>().Aggregate(0, static (left, right) => left + right)", 0)]
+    [InlineData("Enumerable.Repeat(1, length).Aggregate(static (left, right) => left + right)", null)]
+    [InlineData("new List<int> { 1, 2 }.ConvertAll(static item => item * 2)", 2)]
+    [InlineData("Enumerable.Repeat(1, 2)", null)]
+    public void SynchronousCallbackCounts(string expression, int? expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.EagerCallbackCount(new QueryValue.InvocationTarget(invocation)));
+    }
+
+    [Theory(DisplayName = "Callback parameters receive evidence from their bound inputs")]
+    [InlineData("values.Select(static value => value)", "selector", "Mapped")]
+    [InlineData("values.Select(static (value, index) => value + index)", "selector", "Mapped,None")]
+    [InlineData("values.Where(static (value, index) => value > index)", "predicate", "Mapped,None")]
+    [InlineData("values.Zip(new[] { 4, 5 }, static (left, right) => left + right)", "resultSelector", "Mapped,None")]
+    [InlineData("Enumerable.Select(values, static item => item)", "source", "")]
+    [InlineData("values.SelectMany(static value => new[] { value }, static (outer, inner) => outer + inner)", "resultSelector", "Mapped,None")]
+    [InlineData("values.GroupBy(static value => value, static (key, group) => group.Count())", "resultSelector", "None,None")]
+    [InlineData("values.Aggregate(0, static (current, value) => current + value, static result => result)", "resultSelector", "None")]
+    [InlineData("Array.Sort(values, static (left, right) => left.CompareTo(right))", "comparison", "Mapped,Mapped")]
+    [InlineData("Parallel.ForEach(values, static _ => { })", "body", "Mapped")]
+    [InlineData("Parallel.ForEach(values, static (_, _, _) => { })", "body", "Mapped,None,None")]
+    [InlineData("Parallel.For(0, 1, static _ => { })", "body", "")]
+    [InlineData("Task.CompletedTask.ContinueWith(static task => task.IsCompleted)", "continuationFunction", "Both")]
+    [InlineData("Task.CompletedTask.ContinueWith(static (_, state) => state, null)", "continuationFunction", "Both,Both")]
+    [InlineData("Task.Factory.StartNew(static state => state, null)", "function", "Both")]
+    public void CallbackInputs(string expression, string argumentName, string expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var argument = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument(argumentName));
+        var state = new QueryState();
+        if (call.Source is { } source)
+        {
+            state.StoreEvaluation(source, QueryEvidence.Both, [source]);
+        }
+
+        var bindings = evaluator.CallbackArguments(call, argument, state);
+
+        Assert.Equal(expected, string.Join(",", bindings.Select(binding => binding.Evidence)));
+    }
+
+    [Theory(DisplayName = "Direct awaiting follows task wrappers and their exception flags")]
+    [InlineData("await Work();", true)]
+    [InlineData("await (Task)Work();", true)]
+    [InlineData("await Work().ConfigureAwait(false);", true)]
+    [InlineData("await Work().ConfigureAwait(ConfigureAwaitOptions.None);", true)]
+    [InlineData("await Work().ConfigureAwait(ConfigureAwaitOptions.ForceYielding);", true)]
+    [InlineData("await Work().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);", false)]
+    [InlineData("await Work().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);", false)]
+    [InlineData("await Work().ConfigureAwait(options);", false)]
+    [InlineData("var pending = Work(); await pending;", false)]
+    [InlineData("await Forward(Work());", false)]
+    [InlineData("await WorkValue().AsTask();", true)]
+    [InlineData("await WorkValue().ConfigureAwait(false);", true)]
+    [InlineData("Work().Wait();", false)]
+    public void DirectAwaiting(string statement, bool expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Tasks.cs", $$"""
+            using System.Threading.Tasks;
+            internal static class Values
+            {
+                internal static async Task Read(ConfigureAwaitOptions options) { {{statement}} }
+                private static Task Work() => Task.CompletedTask;
+                private static ValueTask WorkValue() => ValueTask.CompletedTask;
+                private static Task Forward(Task task) => task;
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<InvocationExpressionSyntax>(),
+            invocation => invocation.Expression is IdentifierNameSyntax { Identifier.ValueText: "Work" or "WorkValue" });
+        var work = Assert.IsAssignableFrom<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+
+        Assert.Equal(expected, CreateEvaluator(compilation).IsAwaited(work));
+    }
+
+    [Theory(DisplayName = "Collection writes identify the bound element or input sequence")]
+    [InlineData("new Dictionary<int, string>().TryAdd(0, string.Empty)", "value", null)]
+    [InlineData("new Queue<int>().Enqueue(1)", "item", null)]
+    [InlineData("new Stack<int>().Push(1)", "item", null)]
+    [InlineData("linked.AddAfter(node, 1)", "value", null)]
+    [InlineData("linked.AddAfter(node, new LinkedListNode<int>(1))", "newNode", null)]
+    [InlineData("linked.AddFirst(new LinkedListNode<int>(1))", "node", null)]
+    [InlineData("((ICollection<int>)new List<int>()).Add(1)", "item", null)]
+    [InlineData("((System.Collections.IList)new List<int>()).Insert(0, 1)", "value", null)]
+    [InlineData("new List<int>().InsertRange(collection: values, index: 0)", null, "collection")]
+    [InlineData("new HashSet<int>().UnionWith(values)", null, "other")]
+    [InlineData("new HashSet<int>().SymmetricExceptWith(values)", null, "other")]
+    [InlineData("new HashSet<int>().IntersectWith(values)", null, null)]
+    [InlineData("values.SetValue(value: 1, index: 0)", "value", null)]
+    [InlineData("values.AsSpan().Fill(value: 1)", "value", null)]
+    public void CollectionWrites(string expression, string? element, string? sequence)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var write = evaluator.WrittenElements(invocation);
+
+        Assert.Equal(element, write.Element is { } item ? invocation.Parameter(item)?.Name : null);
+        Assert.Equal(sequence, write.Sequence is { } items ? invocation.Parameter(items)?.Name : null);
+    }
+
+    [Theory(DisplayName = "Collection copies preserve aliases through the actual materializer")]
+    [InlineData("values.ToArray()", true)]
+    [InlineData("values.AsQueryable().ToArrayAsync()", true)]
+    [InlineData("values.ToAsyncEnumerable().ToListAsync()", true)]
+    [InlineData("values.ToHashSet()", true)]
+    [InlineData("new List<int>(values).GetRange(0, 1)", true)]
+    [InlineData("new List<int>(values).Slice(0, 1)", true)]
+    [InlineData("new List<int>(values).FindAll(static value => value != 0)", true)]
+    [InlineData("new Queue<int>(values).ToArray()", true)]
+    [InlineData("new Stack<int>(values).ToArray()", true)]
+    [InlineData("new ArraySegment<int>(values).ToArray()", true)]
+    [InlineData("values.Clone()", true)]
+    [InlineData("System.Runtime.CompilerServices.RuntimeHelpers.GetSubArray(values, 0..1)", true)]
+    [InlineData("System.Collections.Immutable.ImmutableArray.CreateRange(values)", true)]
+    [InlineData("values.ToDictionary(static value => value)", true)]
+    [InlineData("values.ToLookup(static value => value, static value => value + 1)", false)]
+    [InlineData("new Lookup().ToArray()", false)]
+    [InlineData("new Lookup().FindAll(static value => value != 0)", false)]
+    [InlineData("Lookup.GetSubArray(values, 0..1)", false)]
+    [InlineData("Lookup.CreateRange(values)", false)]
+    public void CollectionCopyInputs(string expression, bool copiesInput)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        Assert.Same(copiesInput ? call.Source : null, evaluator.CopiedCollectionSource(call));
+    }
+
+    [Theory(DisplayName = "Copy operations identify only writable destination arguments")]
+    [InlineData("values.CopyTo(values, 0)", "array")]
+    [InlineData("new List<int>(values).CopyTo(array: values)", "array")]
+    [InlineData("((System.Collections.ICollection)new List<int>(values)).CopyTo(values, 0)", "array")]
+    [InlineData("((ICollection<int>)new List<int>(values)).CopyTo(values, 0)", "array")]
+    [InlineData("values.AsSpan().CopyTo(values)", "destination")]
+    [InlineData("System.MemoryExtensions.CopyTo(values, values.AsSpan())", "destination")]
+    [InlineData("new ReadOnlyMemory<int>(values).TryCopyTo(values.AsMemory())", "destination")]
+    [InlineData("new ArraySegment<int>(values).CopyTo(values)", "destination")]
+    [InlineData("new Lookup().CopyTo(values)", null)]
+    public void CollectionCopyOutputs(string expression, string? expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var destination = evaluator.CopiesToCollection(call.TargetMethod)
+            ? Assert.Single(call.Arguments, argument => evaluator.IsCopyDestination(call.TargetMethod, argument.Parameter)) : null;
+
+        Assert.Equal(expected, destination?.Parameter?.Name);
+        Assert.False(evaluator.IsCopyDestination(call.TargetMethod, null));
+    }
+
+    [Theory(DisplayName = "Collection lookup output is tracked only for the bound supported collection and result type")]
+    [InlineData("new Dictionary<int, string>().TryGetValue(0, out _)", "value")]
+    [InlineData("new Dictionary<int, int>().TryGetValue(0, out _)", null)]
+    [InlineData("new Dictionary<int, int?>().TryGetValue(0, out _)", "value")]
+    [InlineData("new Dictionary<int, string>().Remove(0)", null)]
+    [InlineData("new Dictionary<int, string>().Remove(0, out _)", "value")]
+    [InlineData("((IDictionary<int, string>)new Dictionary<int, string>()).Remove(0, out _)", "value")]
+    [InlineData("new HashSet<string>().TryGetValue(string.Empty, out _)", "actualValue")]
+    [InlineData("new Queue<string>().TryPeek(out _)", "result")]
+    [InlineData("new Queue<string>().TryDequeue(out _)", "result")]
+    [InlineData("new Stack<string>().TryPeek(out _)", "result")]
+    [InlineData("new Stack<string>().TryPop(out _)", "result")]
+    [InlineData("new Lookup().TryGetValue(0, out _)", null)]
+    [InlineData("new Lookup().TryPeek(out _)", null)]
+    [InlineData("new Lookup().TryDequeue(out _)", null)]
+    [InlineData("new Lookup().TryPop(out _)", null)]
+    [InlineData("new Lookup().Remove(0, out _)", null)]
+    [InlineData("new Lookup().Fetch(out _)", null)]
+    public void CollectionLookupOutput(string expression, string? expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var output = evaluator.CollectionLookupOutput(invocation);
+
+        Assert.Equal(expected, output is null ? null : invocation.Parameter(output)?.Name);
+    }
+
+    [Theory(DisplayName = "Tuple element evidence follows each actual element in array and collection initializers")]
+    [InlineData("(1, 2)", true, true)]
+    [InlineData("new[] { (1, 2), (3, 4) }", true, true)]
+    [InlineData("((int, int)[])[(1, 2), (3, 4)]", true, true)]
+    [InlineData("((int, int)[])[.. new[] { (1, 2), (3, 4) }]", true, true)]
+    [InlineData("new[] { (1, 2), (3, 4) }.First()", true, true)]
+    [InlineData("new[] { (1, 2), (3, 4) }.OrderBy(static item => item.Item1)", true, true)]
+    [InlineData("new[] { (1, 2), (3, 4) }.Reverse()", false, true)]
+    [InlineData("new[] { (1, 2), (3, 4) }", false, true)]
+    [InlineData("new int[1]", false, false)]
+    public void TupleElementEvidence(string expression, bool fullyMapped, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var tuples = operation.DescendantsAndSelf().OfType<ITupleOperation>().ToArray();
+        var state = new QueryState();
+        for (var index = 0; index < tuples.Length; index++)
+        {
+            var tuple = tuples[index];
+            var evidence = fullyMapped || index == 0 ? QueryEvidence.Mapped : QueryEvidence.None;
+            state.Assign(((IOperation)tuple, 1), evidence, [tuple.Elements[1]]);
+        }
+
+        if (operation is IInvocationOperation invocation)
+        {
+            evaluator.RememberBufferedInput(new QueryValue.InvocationTarget(invocation), state);
+        }
+
+        var found = evaluator.TryTupleElement(operation, 1, state, out var result, out var origins);
+
+        Assert.Equal(expected, found);
+        Assert.Equal(fullyMapped ? QueryEvidence.Mapped : QueryEvidence.None, result);
+        Assert.True(origins.SetEquals(tuples.Select(tuple => tuple.Elements[1])));
+    }
+
+    [Theory(DisplayName = "A nested tuple field uses its tracked value and independent mapping evidence")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedTupleFieldEvidence(bool tracked)
+    {
+        var (evaluator, operation) = BindExpression("(Pair: (1, 2), Flag: 0).Pair");
+        var field = Assert.IsAssignableFrom<IFieldReferenceOperation>(operation);
+        var outer = Assert.IsAssignableFrom<ITupleOperation>(field.Instance);
+        var tuple = Assert.IsAssignableFrom<ITupleOperation>(outer.Elements[0]);
+        var state = new QueryState();
+        state.Assign(((IOperation)tuple, 1), QueryEvidence.Mapped, [tuple.Elements[1]]);
+        if (tracked)
+        {
+            state.Assign(field, QueryEvidence.None, [tuple]);
+        }
+
+        var found = evaluator.TryTupleElement(field, 1, state, out var evidence, out var origins);
+
+        Assert.Equal(tracked, found);
+        Assert.Equal(tracked ? QueryEvidence.Mapped : QueryEvidence.None, evidence);
+        Assert.True(origins.SetEquals(tracked ? [tuple.Elements[1]] : []));
+    }
+
+    [Theory(DisplayName = "Dynamic member resolution follows public instance state and derived hiding")]
+    [InlineData("PublicField", "ReceiverBase")]
+    [InlineData("PublicProperty", "Receiver")]
+    [InlineData("Hidden", null)]
+    [InlineData("Static", null)]
+    [InlineData("PrivateGetter", null)]
+    [InlineData("WriteOnly", null)]
+    [InlineData("Item", null)]
+    [InlineData("Missing", null)]
+    public void PublicDynamicMembers(string name, string? declaringType)
+    {
+        var (evaluator, receiver) = BindExpression("(dynamic)new Receiver()");
+
+        var member = evaluator.DynamicInstanceMember(receiver, name, new QueryState());
+
+        Assert.Equal(declaringType, member?.ContainingType.Name);
+    }
+
+    [Theory(DisplayName = "Collection fast paths resolve accessors on the actual concrete receiver")]
+    [InlineData("new List<int>().First()", "get_Count", "get_Item")]
+    [InlineData("new List<int>().First(static item => item > 0)", "get_Count", null)]
+    [InlineData("new Queue<int>().First()", null, null)]
+    [InlineData("new Queue<int>().Count()", "get_Count", null)]
+    [InlineData("new HashSet<int>().ToArray()", "get_Count", "CopyTo")]
+    [InlineData("new List<int>().SequenceEqual(values)", "get_Count", "get_Item")]
+    [InlineData("new List<KeyValuePair<int, string>>().ToDictionary()", "get_Count", null)]
+    [InlineData("new List<int>().ToDictionary(static item => item)", "get_Count", null)]
+    [InlineData("((IEnumerable<int>)values).First()", null, null)]
+    public void CollectionAccessors(string expression, string? count, string? access)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var actual = evaluator.CollectionFastPath(invocation.Source!, invocation.Method, new QueryState());
+
+        Assert.Equal(count, actual.Count?.Name);
+        Assert.Equal(access, actual.Access?.Name);
+    }
+
+    [Theory(DisplayName = "Enumeration sources follow the bound overload and retain the semantic argument order")]
+    [InlineData("Enumerable.SequenceEqual(second: values, first: values)", "first,second")]
+    [InlineData("MemoryExtensions.SequenceEqual((ReadOnlySpan<int>)values, values)", "span,other")]
+    [InlineData("new List<int>().AddRange(values)", "collection")]
+    [InlineData("new List<int>().InsertRange(collection: values, index: 0)", "collection")]
+    [InlineData("new HashSet<int>().UnionWith(values)", "other")]
+    [InlineData("new SortedSet<int>().IntersectWith(values)", "other")]
+    [InlineData("Parallel.ForEach(values, static _ => { })", "source")]
+    [InlineData("Task.WhenAll((IEnumerable<Task>)new[] { Task.CompletedTask })", "tasks")]
+    [InlineData("Task.WhenAll(new[] { Task.CompletedTask })", "")]
+    [InlineData("Task.WhenAny((IEnumerable<Task>)new[] { Task.CompletedTask })", "tasks")]
+    [InlineData("Task.WaitAll(new[] { Task.CompletedTask })", "")]
+    [InlineData("values.ToAsyncEnumerable().AnyAsync()", "source")]
+    [InlineData("values.ToAsyncEnumerable().AnyAsync(static value => value > 0)", "source")]
+    [InlineData("values.ToAsyncEnumerable().GetAsyncEnumerator().MoveNextAsync()", "receiver")]
+    [InlineData("values.Min()", "source")]
+    [InlineData("values.AsSpan().GetEnumerator().MoveNext()", "receiver")]
+    [InlineData("((System.Collections.IEnumerator)values.GetEnumerator()).MoveNext()", "receiver")]
+    public void EnumerationInputs(string expression, string expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var names = evaluator.EnumerationSources(invocation)
+            .Select(source => source is IArgumentOperation argument ? argument.Parameter!.Name : "receiver");
+
+        Assert.Equal(expected, string.Join(",", names));
+    }
+
+    [Theory(DisplayName = "Default comparison callbacks reflect the operation, range and selected comparer")]
+    [InlineData("Array.Empty<Element>().Contains(new Element())", "")]
+    [InlineData("new Element[1].Contains(new Element())", "Equals")]
+    [InlineData("new Element[1].Distinct()", "GetHashCode")]
+    [InlineData("new Element[2].Distinct()", "GetHashCode,Equals")]
+    [InlineData("new Element[2].Distinct(EqualityComparer<Element>.Default)", "GetHashCode,Equals")]
+    [InlineData("new Element[2].Distinct(ReferenceEqualityComparer.Instance)", "")]
+    [InlineData("new Element[2].Order()", "CompareTo")]
+    [InlineData("new Element[2].Order(Comparer<Element>.Create(static (_, _) => 0))", "")]
+    [InlineData("Array.Sort((Array)new Element[2])", "CompareTo")]
+    [InlineData("Array.Sort((Array)new Element[1])", "")]
+    [InlineData("Array.BinarySearch((Array)new Element[2], new Element())", "CompareTo")]
+    [InlineData("Array.IndexOf(new Element[1], new Element())", "Equals")]
+    [InlineData("new List<Element> { new() }.LastIndexOf(new Element(), 0, 0)", "")]
+    [InlineData("new Queue<Element>().Contains(new Element())", "Equals")]
+    [InlineData("new LinkedList<Element>().Find(new Element())", "Equals")]
+    [InlineData("((ReadOnlySpan<Element>)new Element[2]).IndexOf(new Element())", "Equals")]
+    [InlineData("Array.Empty<Element>().ToDictionary(static value => value)", "")]
+    public void DefaultComparisonContracts(string expression, string expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var methods = evaluator.DefaultComparerMethods(invocation, new QueryState()).Select(callback => callback.Method.Name.Split('.').Last());
+
+        Assert.Equal(expected, string.Join(",", methods));
+    }
+
+    [Theory(DisplayName = "Direct comparison only applies callbacks from the bound default comparer")]
+    [InlineData("Comparer<Element>.Default.Compare(new Element(), new Element())", "CompareTo")]
+    [InlineData("((System.Collections.IComparer)Comparer<Element>.Default).Compare(new Element(), new Element())", "CompareTo")]
+    [InlineData("EqualityComparer<Element>.Default.GetHashCode(new Element())", "GetHashCode")]
+    [InlineData("EqualityComparer<Element>.Default.Equals(new Element(), new Element())", "Equals")]
+    [InlineData("((System.Collections.IEqualityComparer)EqualityComparer<Element>.Default).Equals(new Element(), new Element())", "Equals")]
+    [InlineData("Comparer<ValueElement?>.Default.Compare(new ValueElement(), new ValueElement())", "CompareTo")]
+    [InlineData("EqualityComparer<ValueElement?>.Default.Equals(new ValueElement(), new ValueElement())", "Equals")]
+    [InlineData("new Element().Equals(new Element())", "")]
+    [InlineData("new Lookup().Compare(new Element(), new Element())", "")]
+    [InlineData("Lookup.CaseComparer.Compare(new Element(), new Element())", "")]
+    public void DirectDefaultComparison(string expression, string expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var first = call.Operation.Arguments[0];
+
+        var methods = evaluator.DirectDefaultComparerMethods(call, first, new QueryState()).Select(callback => callback.Method.Name.Split('.').Last());
+
+        Assert.Equal(expected, string.Join(",", methods));
+    }
+
+    [Theory(DisplayName = "Argument evaluation looks through implicit storage views and retains user-defined conversions")]
+    [InlineData("Task.FromResult((object?)null)", OperationKind.Literal, true)]
+    [InlineData("Task.FromResult((object)new Element())", OperationKind.ObjectCreation, false)]
+    [InlineData("Task.FromResult((int)new ValueElement())", OperationKind.Conversion, false)]
+    public void ArgumentValueOrigins(string expression, OperationKind kind, bool vacuous)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var argument = Assert.Single(Assert.IsAssignableFrom<IInvocationOperation>(operation).Arguments);
+        var state = new QueryState();
+
+        var origins = evaluator.Origins(argument, state);
+        var evidence = evaluator.Evaluate(argument, state);
+
+        Assert.Equal(kind, Assert.Single(origins).Kind);
+        Assert.Equal(vacuous ? QueryEvidence.Both : QueryEvidence.None, evidence);
+    }
+
+    [Theory(DisplayName = "Only an untyped catch or the CLR exception type covers every exception")]
+    [InlineData("", true)]
+    [InlineData("(System.Exception)", true)]
+    [InlineData("(System.InvalidOperationException)", false)]
+    [InlineData("(LocalException)", false)]
+    public void CatchType(string exceptionType, bool expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Exceptions.cs", $$"""
+            internal sealed class LocalException : System.Exception;
+            internal static class Handler
+            {
+                internal static void Read() { try { throw new System.Exception(); } catch {{exceptionType}} { } }
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<CatchClauseSyntax>());
+        var operation = Assert.IsAssignableFrom<ICatchClauseOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+
+        Assert.Equal(expected, CreateEvaluator(compilation).CatchesAllExceptions(operation.ExceptionType));
+    }
+
+    [Theory(DisplayName = "Enum conversions honor the checked context and the range of the underlying types")]
+    [InlineData("(byte)code", false, false)]
+    [InlineData("(byte)code", true, true)]
+    [InlineData("checked((byte)code)", false, true)]
+    [InlineData("unchecked((byte)code)", true, false)]
+    [InlineData("(long)code", true, false)]
+    [InlineData("(Code)length", true, false)]
+    [InlineData("checked((Code)distance)", false, true)]
+    public void EnumConversionContexts(string expression, bool defaultChecked, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, checkOverflow: defaultChecked);
+        var actual = Assert.IsAssignableFrom<IConversionOperation>(operation);
+
+        Assert.Equal(expected, evaluator.CanOverflowLiftedOrEnumConversion(actual, actual.Operand.Type, actual.Type));
+    }
+
+    [Theory(DisplayName = "Source helper resolution uses authored declarations and known dispatch")]
+    [InlineData("SourceBase", "Run", false, true)]
+    [InlineData("SourceBase", "Read", false, false)]
+    [InlineData("SourceBase", "Read", true, true)]
+    [InlineData("SourceBase", "Build", true, false)]
+    [InlineData("SourceBase", "External", false, false)]
+    [InlineData("SourceBase", ".ctor", false, true)]
+    [InlineData("SourceDerived", "Read", false, true)]
+    [InlineData("SourceDerived", "Build", false, true)]
+    [InlineData("SourcePartial", "InSource", false, true)]
+    [InlineData("SourcePartial", "InGeneratedSource", false, false)]
+    public void SourceHelperResolution(string typeName, string member, bool dispatchResolved, bool expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure,
+        [
+            ("Sources.cs", """
+                internal abstract class SourceBase
+                {
+                    internal static int Run() => 0;
+                    internal virtual int Read() => 0;
+                    internal abstract int Build();
+                    [System.Runtime.InteropServices.DllImport("native")]
+                    internal static extern int External();
+                }
+                internal class SourceDerived : SourceBase
+                {
+                    internal sealed override int Read() => 0;
+                    internal sealed override int Build() => 0;
+                }
+                internal static partial class SourcePartial
+                {
+                    internal static partial int InSource();
+                    internal static partial int InGeneratedSource();
+                }
+                """),
+            ("Implementations.cs", """
+                internal static partial class SourcePartial
+                {
+                    internal static partial int InSource() => 1;
+                }
+                """),
+            ("Generated/Implementations.cs", """
+                internal static partial class SourcePartial
+                {
+                    internal static partial int InGeneratedSource() => 2;
+                }
+                """)
+        ]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var type = compilation.GetTypeByMetadataName(typeName)!;
+        var symbol = Assert.Single(type.GetMembers(member).OfType<IMethodSymbol>());
+        var evaluator = CreateEvaluator(compilation);
+
+        var helper = evaluator.SourceHelper(symbol, dispatchResolved);
+
+        Assert.Equal(expected, helper is not null);
+    }
+
+    [Theory(DisplayName = "Method bodies and member initializers come from the owning compilation")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceGraphsStayInTheirCompilation(bool ownSource)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var declaration = ("Helper.cs", """
+            namespace Sample.Helpers;
+            public static class Helper
+            {
+                public static readonly int Count = 42;
+                public static int Limit { get; } = 4;
+                public static int Read() => Count;
+            }
+            """);
+        var project = PersistenceWorkspace.Create("Sample.Helpers", [declaration]);
+        var compilation = ownSource
+            ? project
+            : PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, []).AddReferences(project.ToMetadataReference());
+        var evaluator = CreateEvaluator(compilation);
+        var helper = compilation.GetTypeByMetadataName("Sample.Helpers.Helper")!;
+        var read = Assert.Single(helper.GetMembers("Read").OfType<IMethodSymbol>());
+
+        var body = evaluator.SourceHelperGraph(read, cancellation);
+        var initializers = evaluator.MemberInitializers(helper, isStatic: true, cancellation).ToArray();
+
+        Assert.Equal(ownSource, body is not null);
+        Assert.Equal(ownSource ? 2 : 0, initializers.Length);
+    }
+
+    [Theory(DisplayName = "Virtual methods resolve to the matching override or interface implementation")]
+    [InlineData("Query", "Run", "UsesDefault", "Query")]
+    [InlineData("Query", "Run", "Explicit", "Explicit")]
+    [InlineData("Query", "Run", "Implicit", "Implicit")]
+    [InlineData("Query", "Convert", "Explicit", "Explicit")]
+    [InlineData("Base", "Run", "Replacement", "Replacement")]
+    [InlineData("Base", "Run", "Hiding", "Base")]
+    [InlineData("Base", "Run", "Unrelated", null)]
+    [InlineData("Query", "Run", "Unrelated", null)]
+    [InlineData("Query", "Missing", "Explicit", null)]
+    public void VirtualMethodBinding(string contract, string member, string receiver, string? expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Consumers.cs", """
+            internal interface Query
+            {
+                int Run() => 1;
+                T Convert<T>() => default!;
+            }
+            internal sealed class UsesDefault : Query;
+            internal sealed class Implicit : Query { public int Run() => 2; }
+            internal sealed class Explicit : Query { int Query.Run() => 3; T Query.Convert<T>() => default!; }
+            internal class Base { public virtual int Run() => 1; }
+            internal sealed class Replacement : Base { public override int Run() => 2; }
+            internal sealed class Hiding : Base { public new int Run() => 3; }
+            internal sealed class Unrelated { public int Run() => 4; }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var type = compilation.GetTypeByMetadataName(receiver)!;
+        var method = compilation.GetTypeByMetadataName(contract)!.GetMembers(member).OfType<IMethodSymbol>().SingleOrDefault();
+        if (method is { IsGenericMethod: true })
+        {
+            method = method.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
+        }
+
+        var resolved = QueryValue.VirtualImplementation(type, method);
+
+        Assert.Equal(expected, resolved?.ContainingType.Name);
+        if (resolved is { IsGenericMethod: true })
+        {
+            Assert.Equal(SpecialType.System_Int32, Assert.Single(resolved.TypeArguments).SpecialType);
+        }
+    }
+
+    [Theory(DisplayName = "Collection Add resolves from actual elements and bound spread element types")]
+    [InlineData("Numbers", "1", "int")]
+    [InlineData("Numbers", "1.0", "double")]
+    [InlineData("Numbers", ".. new[] { 1.0 }", "double")]
+    [InlineData("Numbers", ".. missing", null, true)]
+    [InlineData("int[]", "1", null)]
+    [InlineData("int[]", ".. new[] { 1 }", null)]
+    public void CollectionAddBinding(string target, string element, string? expected, bool incomplete = false)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Collections.cs", $$"""
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Linq;
+            internal sealed class Numbers : IEnumerable<double>
+            {
+                public void Add(int value) { }
+                public void Add(double value) { }
+                public IEnumerator<double> GetEnumerator() => Enumerable.Empty<double>().GetEnumerator();
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            internal static class Values
+            {
+                internal static {{target}} Read() => [{{element}}];
+            }
+            """)]);
+        var errors = compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        if (incomplete)
+        {
+            Assert.Contains(errors, diagnostic => diagnostic.Id == "CS0103");
+        }
+        else
+        {
+            Assert.Empty(errors);
+        }
+
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<CollectionExpressionSyntax>());
+        var collection = Assert.IsAssignableFrom<ICollectionExpressionOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+
+        var insertion = CreateEvaluator(compilation).CollectionInsertionMethod(collection, Assert.Single(collection.Elements), cancellation);
+
+        Assert.Equal(expected, insertion?.Parameters.Single().Type.ToDisplayString());
+    }
+
+    [Theory(DisplayName = "Composite formatting tracks referenced slots, alignment, and invalid formats")]
+    [InlineData("""string.Format("{2,8:X}{0,-3}", 1, 2, 3)""", "2:False,0:True", false)]
+    [InlineData("""string.Format("{{0}}", 1)""", "", false)]
+    [InlineData("""string.Format("{", 1)""", null, false)]
+    [InlineData("""string.Format("{2147483648}", 1)""", null, false)]
+    [InlineData("""string.Format("{0,2147483648}", 1)""", null, false)]
+    [InlineData("""string.Format((string)null!, 1)""", "", true)]
+    [InlineData("""string.Format(null, System.Text.CompositeFormat.Parse("{0,8:X}"), 1)""", "0:True", false)]
+    [InlineData("""string.Format(null, Lookup.Parse("{0,8:X}"), 1)""", null, false)]
+    [InlineData("""Console.WriteLine("plain text")""", null, false)]
+    public void CompositeFormatItems(string expression, string? expected, bool missing)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        var items = evaluator.FormatItems(invocation, new QueryState(), out var nullFormat);
+
+        Assert.Equal(missing, nullFormat);
+        Assert.Equal(expected, items.IsDefault ? null : string.Join(",", items.Select(item => $"{item.Index}:{item.AllowsSpan}")));
+    }
+
+    [Theory(DisplayName = "Text formatting uses the bound console or writer symbol")]
+    [InlineData("Console.WriteLine(new Element())", true)]
+    [InlineData("new System.IO.StringWriter().WriteLine(new Element())", true)]
+    [InlineData("System.IO.TextWriter.Null.WriteLine(new Element())", false)]
+    [InlineData("Lookup.Null.WriteLine(new Element())", true)]
+    [InlineData("Lookup.WriteLine(new Element())", false)]
+    [InlineData("new System.IO.BinaryWriter(System.IO.Stream.Null).Write(1)", false)]
+    public void TextWriterBinding(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        Assert.Equal(expected, evaluator.WritesFormattedText(call, new QueryState()));
+    }
+
+    [Fact(DisplayName = "Generic callback bindings compare the original type parameter symbols and assigned types")]
+    public void MethodBindingsCompareSymbolsAndArguments()
+    {
+        var (evaluator, operation) = BindExpression("Lookup.Identity(1)");
+        var method = Assert.IsAssignableFrom<IInvocationOperation>(operation).TargetMethod;
+        var original = method.OriginalDefinition;
+        var otherMethod = Assert.Single(original.ContainingType.GetMembers("Empty").OfType<IMethodSymbol>());
+        var secondType = original.ContainingAssembly.GetTypeByMetadataName("Receiver")!;
+        var first = evaluator.WithMethodBinding(method);
+
+        Assert.True(first.SameMethodBindings(evaluator.WithMethodBinding(original.Construct(method.TypeArguments[0]))));
+        Assert.False(first.SameMethodBindings(evaluator.WithMethodBinding(original.Construct(secondType))));
+        Assert.False(first.SameMethodBindings(evaluator.WithMethodBinding(otherMethod.Construct(method.TypeArguments[0]))));
+        Assert.False(first.SameMethodBindings(evaluator));
+    }
+
+    [Theory(DisplayName = "Constructed methods substitute the enclosing and nested type arguments of their source symbols")]
+    [InlineData("Envelope<T>", "Envelope<int>")]
+    [InlineData("Envelope<T>.Plain", "Envelope<int>.Plain")]
+    [InlineData("Envelope<long>.Item<T[]>", "Envelope<long>.Item<int[]>")]
+    [InlineData("Envelope<T>.Item<T[,]>", "Envelope<int>.Item<int[,]>")]
+    [InlineData("Envelope<T>.Item<long[]>", "Envelope<int>.Item<long[]>")]
+    [InlineData("Envelope<long>.Item<byte>", "Envelope<long>.Item<byte>")]
+    [InlineData("Envelope<>", "Envelope<>")]
+    [InlineData("int", "int")]
+    public void BoundGenericType(string source, string expected)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Envelope.cs", $$"""
+            internal static class Program
+            {
+                internal static System.Type Read<T>() => typeof({{source}});
+                internal static System.Type Expected() => typeof({{expected}});
+            }
+            internal class Envelope<T>
+            {
+                internal class Plain;
+                internal class Item<TElement>;
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var root = tree.GetRoot(cancellation);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = root.DescendantNodes().OfType<MethodDeclarationSyntax>().ToDictionary(syntax => syntax.Identifier.ValueText);
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(declarations["Read"], cancellation));
+        var type = DeclaredType(declarations["Read"]);
+        var expectedType = DeclaredType(declarations["Expected"]);
+        var evaluator = CreateEvaluator(compilation).WithMethodBinding(method.Construct(compilation.GetSpecialType(SpecialType.System_Int32)));
+
+        Assert.True(SymbolEqualityComparer.Default.Equals(expectedType, evaluator.ResolveBoundNamedType(type)));
+
+        INamedTypeSymbol DeclaredType(MethodDeclarationSyntax declaration)
+        {
+            var expression = Assert.IsType<TypeOfExpressionSyntax>(declaration.ExpressionBody!.Expression);
+            return Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(expression.Type, cancellation).Type);
+        }
+    }
+
+    [Fact(DisplayName = "Static members bind to the actual enclosing generic type")]
+    public void BoundStaticMember()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Envelope.cs", """
+            internal class Envelope<T>
+            {
+                internal static T Member = default!;
+                internal static T Read() => Member;
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var type = compilation.GetTypeByMetadataName("Envelope`1")!;
+        var constructed = type.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
+        var method = Assert.Single(constructed.GetMembers("Read").OfType<IMethodSymbol>());
+        var member = Assert.Single(type.GetMembers("Member"));
+        var evaluator = CreateEvaluator(compilation).WithMethodBinding(method);
+
+        var bound = Assert.IsAssignableFrom<IFieldSymbol>(evaluator.ResolveStaticMember(member));
+
+        Assert.Equal(SpecialType.System_Int32, bound.Type.SpecialType);
+        Assert.True(SymbolEqualityComparer.Default.Equals(constructed, bound.ContainingType));
+        Assert.Same(bound, evaluator.ResolveStaticMember(bound));
+    }
+
+    [Theory(DisplayName = "Enumeration binds the interface exposed by the static source view")]
+    [InlineData("System.Collections.Generic.IEnumerable`1", false, "System.Collections.Generic.IEnumerable<T>")]
+    [InlineData("System.Collections.IEnumerable", false, "System.Collections.IEnumerable")]
+    [InlineData("System.Collections.Generic.IAsyncEnumerable`1", false, "System.Collections.Generic.IAsyncEnumerable<T>")]
+    [InlineData("System.Collections.Generic.IEnumerable`1", true, null)]
+    [InlineData("System.Collections.Generic.IAsyncEnumerable`1", true, null)]
+    [InlineData(null, false, "System.Collections.Generic.IEnumerable<T>")]
+    [InlineData(null, false, null, true)]
+    public void EnumeratorBinding(string? metadataName, bool differentElement, string? expected, bool noEnumeration = false)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Sequence.cs", """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Threading;
+            internal sealed class Unrelated;
+            internal sealed class Sequence : IEnumerable<int>, IAsyncEnumerable<int>
+            {
+                IEnumerator<int> IEnumerable<int>.GetEnumerator() => throw new NotImplementedException();
+                IEnumerator IEnumerable.GetEnumerator() => throw new NotImplementedException();
+                IAsyncEnumerator<int> IAsyncEnumerable<int>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
+                    throw new NotImplementedException();
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var source = compilation.GetTypeByMetadataName(noEnumeration ? "Unrelated" : "Sequence")!;
+        var type = metadataName is null ? null : compilation.GetTypeByMetadataName(metadataName);
+        if (type is { Arity: 1 })
+        {
+            type = type.Construct(compilation.GetSpecialType(differentElement ? SpecialType.System_String : SpecialType.System_Int32));
+        }
+
+        var target = CreateEvaluator(compilation).EnumerationImplementation(source, type);
+
+        var contract = target?.ExplicitInterfaceImplementations.SingleOrDefault()?.ContainingType.OriginalDefinition;
+        Assert.Equal(expected, contract?.ToDisplayString());
+    }
+
+    [Theory(DisplayName = "Enumeration accessors bind to the implemented synchronous or asynchronous contracts")]
+    [InlineData("Synchronous", "System.Collections.Generic.IEnumerator`1", "MoveNext", "Dispose", "get_Current")]
+    [InlineData("Synchronous", "System.Collections.IEnumerator", "MoveNext", "Dispose", "get_Current")]
+    [InlineData("Synchronous", "System.Collections.Generic.IAsyncEnumerator`1", "MoveNext", "Dispose", null)]
+    [InlineData("Asynchronous", "System.Collections.Generic.IAsyncEnumerator`1", "MoveNextAsync", "DisposeAsync", "get_Current")]
+    [InlineData("Plain", "System.Collections.IEnumerator", null, null, null)]
+    [InlineData("Synchronous", null, "MoveNext", "Dispose", null)]
+    public void EnumeratorAccessors(string receiver, string? contract, string? expectedAdvance, string? expectedDispose, string? expectedCurrent)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Cursors.cs", """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            internal sealed class Synchronous : IEnumerator<int>
+            {
+                int IEnumerator<int>.Current => 0;
+                object IEnumerator.Current => 0;
+                bool IEnumerator.MoveNext() => false;
+                void IEnumerator.Reset() { }
+                void IDisposable.Dispose() { }
+            }
+            internal sealed class Asynchronous : IAsyncEnumerator<int>
+            {
+                int IAsyncEnumerator<int>.Current => 0;
+                ValueTask<bool> IAsyncEnumerator<int>.MoveNextAsync() => new(false);
+                ValueTask IAsyncDisposable.DisposeAsync() => ValueTask.CompletedTask;
+            }
+            internal sealed class Plain;
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var cursor = compilation.GetTypeByMetadataName(receiver)!;
+        var cursorContract = contract is null ? null : compilation.GetTypeByMetadataName(contract);
+        if (cursorContract is { Arity: 1 })
+        {
+            cursorContract = cursorContract.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
+        }
+        var evaluator = CreateEvaluator(compilation);
+
+        var advance = evaluator.EnumeratorAdvance(cursor);
+        var dispose = advance is null ? null : evaluator.EnumeratorDisposal(cursor, advance);
+        var current = evaluator.EnumeratorCurrent(cursor, cursorContract);
+
+        Assert.Equal(expectedAdvance, ContractMember(advance));
+        Assert.Equal(expectedDispose, ContractMember(dispose));
+        Assert.Equal(expectedCurrent, ContractMember(current));
+
+        static string? ContractMember(IMethodSymbol? method) => method?.ExplicitInterfaceImplementations.Single().Name;
+    }
+
+    private static (QueryValue Evaluator, IOperation Expression) BindExpression(string expression, bool discardResult = true, bool checkOverflow = false)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var statement = discardResult ? "_ = " + expression : expression;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Values.cs", $$"""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading.Tasks;
+
+            using Microsoft.EntityFrameworkCore;
+
+            internal static class Values
+            {
+                internal static void Read(int length, int[] values, LinkedList<int> linked, LinkedListNode<int> node, Code code, double distance)
+                {
+                    {{statement}};
+                }
+            }
+            internal enum Code : long { None }
+            internal sealed class Element : IComparable, IComparable<Element>, IEquatable<Element>
+            {
+                public int CompareTo(object? other) => 0;
+                public int CompareTo(Element? other) => 0;
+                public bool Equals(Element? other) => false;
+                public override int GetHashCode() => 0;
+            }
+            internal readonly struct ValueElement : IComparable<ValueElement>, IEquatable<ValueElement>
+            {
+                public static explicit operator int(ValueElement value) => 0;
+                public int CompareTo(ValueElement other) => 0;
+                public bool Equals(ValueElement other) => true;
+                public override int GetHashCode() => 0;
+            }
+            internal sealed class Lookup
+            {
+                internal bool TryGetValue(int key, out string? value) { value = null; return false; }
+                internal bool TryPeek(out string? value) => TryGetValue(0, out value);
+                internal bool TryDequeue(out string? value) => TryGetValue(0, out value);
+                internal bool TryPop(out string? value) => TryGetValue(0, out value);
+                internal bool Remove(int key, out string? value) => TryGetValue(key, out value);
+                internal bool Fetch(out string? value) => TryGetValue(0, out value);
+                internal int Compare(Element first, Element second) => 0;
+                internal static Comparer<Element> CaseComparer => Comparer<Element>.Create(static (_, _) => 0);
+                internal static readonly System.IO.TextWriter Null = new System.IO.StringWriter();
+                internal static void WriteLine(object? value) { }
+                internal static System.Text.CompositeFormat Parse(string value) => System.Text.CompositeFormat.Parse(value);
+                internal static T[] Empty<T>() => [];
+                internal static Span<int> EmptySpan => [];
+                internal static IEnumerable<int> AsEnumerable(int[] values) => values;
+                internal static Span<int> AsSpan(int[] values) => values.AsSpan();
+                internal static T Identity<T>(T value) => value;
+                internal int[] ToArray() => [];
+                internal int[] FindAll(Predicate<int> predicate) => [];
+                internal void CopyTo(int[] array) { }
+                internal static int[] GetSubArray(int[] source, Range range) => [];
+                internal static T[] CreateRange<T>(T[] source) => [];
+            }
+            internal class ReceiverBase
+            {
+                public int PublicField = 0;
+                public int Hidden => 0;
+            }
+            internal sealed class Receiver : ReceiverBase
+            {
+                public int PublicProperty => 0;
+                private new int Hidden => 0;
+                public static int Static => 0;
+                public int PrivateGetter { private get; set; }
+                public int WriteOnly { set { } }
+                public int this[int index] => 0;
+            }
+            """)]).WithOptions(PersistenceWorkspace.CompilationOptions.WithOverflowChecks(checkOverflow));
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var declaration = tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Read");
+        var syntax = Assert.IsType<ExpressionStatementSyntax>(Assert.Single(declaration.Body!.Statements)).Expression;
+        var value = syntax is AssignmentExpressionSyntax assignment ? assignment.Right : syntax;
+        var target = value is CheckedExpressionSyntax checkedExpression ? checkedExpression.Expression : value;
+        var operation = compilation.GetSemanticModel(tree).GetOperation(target, cancellation)!;
+        return (CreateEvaluator(compilation), operation);
+    }
+
+    private static QueryValue CreateEvaluator(Compilation compilation)
+    {
+        var module = new PersistenceModule(compilation, new PersistenceOptions(new PersistenceWorkspace.Configuration([])));
+        return new QueryValue(module, compilation.GetSpecialType(SpecialType.System_Object), sortModel: null, repository: null,
+            QueryEvidence.None, QueryEvidence.None);
+    }
+}

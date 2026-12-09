@@ -44,7 +44,7 @@ internal static class PersistenceWorkspace
         return [.. diagnostics.OrderBy(diagnostic => diagnostic.Id).ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start)];
     }
 
-    internal static CSharpCompilation Create(string assemblyName, (string Path, string Source)[] sources)
+    internal static CSharpCompilation Create(string? assemblyName, (string Path, string Source)[] sources)
     {
         var trees = sources.Select(source => CSharpSyntaxTree.ParseText(source.Source, ParseOptions,
             Path.IsPathRooted(source.Path) ? source.Path : Root + source.Path));

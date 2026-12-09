@@ -12,4 +12,8 @@
         <PackageReference Include="Humanizer.Core" PrivateAssets="all" />
         <ProjectReference Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.csproj" />
     </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests" />
+    </ItemGroup>
 </Project>

@@ -34,7 +34,7 @@ internal static class ConfigurationConventions
         if (method.Name is "ToTable" or "ToView" or "HasColumnName")
         {
             if (call.Arguments.Any(argument => !argument.IsImplicit
-                && argument.Parameter is { Name: "name", Type.SpecialType: SpecialType.System_String }
+                && argument.Parameter?.Name == "name"
                 && argument.Value.ConstantValue is not { HasValue: true, Value: null }))
             {
                 var rule = module.BaseType(configuration, PersistenceSymbols.AuditableConfiguration) is null
@@ -56,12 +56,7 @@ internal static class ConfigurationConventions
 
     private static bool IsDomainLength(IOperation value, PersistenceModule module)
     {
-        while (value is IConversionOperation { OperatorMethod: null } conversion)
-        {
-            value = conversion.Operand;
-        }
-
-        if (value is not IFieldReferenceOperation
+        if (PersistenceOperations.UnwrapBuiltInConversions(value) is not IFieldReferenceOperation
             {
                 Field: { Name: "MaxLength", IsConst: true, DeclaredAccessibility: Accessibility.Public } field
             })

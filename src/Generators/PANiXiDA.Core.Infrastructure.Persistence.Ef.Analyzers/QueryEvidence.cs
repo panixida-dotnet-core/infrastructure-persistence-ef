@@ -539,6 +539,7 @@ internal sealed class QueryState
         foreach (var storage in _values.Keys.Union(other._values.Keys).ToArray())
         {
             _values[storage] = storage is IMethodReferenceOperation or KeyedCollectionKeys or YieldedElements
+                or ValueTuple<IOperation> or ValueTuple<IOperation, int>
                 or ObjectMember { Symbol.ContainingType.IsAnonymousType: true }
                 ? MergeObservedValue(storage, other)
                 : Read(storage).Merge(other.Read(storage));
@@ -581,27 +582,40 @@ internal sealed class QueryState
         return other._values.TryGetValue(storage, out var alternative) ? observed.Merge(alternative) : observed;
     }
 
-    internal bool SameAs(QueryState other) => _values.Count == other._values.Count
-        && _values.All(pair => other._values.TryGetValue(pair.Key, out var value) && value.SameAs(pair.Value))
-        && _references.Count == other._references.Count
-        && _references.All(pair => other._references.TryGetValue(pair.Key, out var references) && references.SetEquals(pair.Value))
-        && _pendingTasks.Count == other._pendingTasks.Count
-        && _pendingTasks.All(pair => other._pendingTasks.TryGetValue(pair.Key, out var changes) && SameChanges(pair.Value, changes))
+    internal bool SameAs(QueryState other) => SameEntries(_values, other._values, static (left, right) => left.SameAs(right))
+        && SameEntries(_references, other._references, static (left, right) => left.SetEquals(right))
+        && SameEntries(_pendingTasks, other._pendingTasks, SameChanges)
         && _pendingAsyncCallbacks.SetEquals(other._pendingAsyncCallbacks)
-        && _copiedElements.Count == other._copiedElements.Count
-        && _copiedElements.All(pair => other._copiedElements.TryGetValue(pair.Key, out var sources) && sources.SetEquals(pair.Value))
-        && _delegateCombinations.Count == other._delegateCombinations.Count
-        && _delegateCombinations.All(pair => other._delegateCombinations.TryGetValue(pair.Key, out var combination) && combination.SameAs(pair.Value))
-        && _taskGroups.Count == other._taskGroups.Count
-        && _taskGroups.All(pair => other._taskGroups.TryGetValue(pair.Key, out var members) && SameTaskGroup(pair.Value, members))
+        && SameEntries(_copiedElements, other._copiedElements, static (left, right) => left.SetEquals(right))
+        && SameEntries(_delegateCombinations, other._delegateCombinations, static (left, right) => left.SameAs(right))
+        && SameEntries(_taskGroups, other._taskGroups, SameTaskGroup)
         && _forwardedTasks.SetEquals(other._forwardedTasks);
+
+    internal static bool SameEntries<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> first, IReadOnlyDictionary<TKey, TValue> second,
+        Func<TValue, TValue, bool> equal) where TKey : notnull
+    {
+        if (first.Count != second.Count)
+        {
+            return false;
+        }
+
+        foreach (var pair in first)
+        {
+            if (!second.TryGetValue(pair.Key, out var other) || !equal(pair.Value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool SameTaskGroup(ImmutableArray<ImmutableHashSet<IOperation>> first, ImmutableArray<ImmutableHashSet<IOperation>> second) =>
         first.Length == second.Length && first.Zip(second, (left, right) => left.SetEquals(right)).All(equal => equal);
 
     private static bool SameChanges(ImmutableDictionary<object, CompletionChange> first, ImmutableDictionary<object, CompletionChange> second) =>
-        first == second || (first.Count == second.Count && first.All(pair => second.TryGetValue(pair.Key, out var change)
-            && change.Pending.SameAs(pair.Value.Pending) && change.Completed.SameAs(pair.Value.Completed)));
+        first == second || SameEntries(first, second,
+            static (left, right) => left.Pending.SameAs(right.Pending) && left.Completed.SameAs(right.Completed));
 
     private static bool SameChanges(TaskCompletion first, TaskCompletion second) =>
         SameChanges(first.Successful, second.Successful) && SameChanges(first.Suppressing, second.Suppressing)
