@@ -837,7 +837,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return creation.Arguments.Where(argument => IsEqualityComparer(argument.Parameter)
                 || count is not 1 && IsOrderingComparer(argument.Parameter))
             .SelectMany(argument => ComparerCallbacks(InputOrigins(argument, state), state, IsEqualityComparer(argument.Parameter),
-                hashesOnly: count == 1, comparerContract: argument.Parameter?.Type));
+                hashesOnly: count == 1, comparerContract: argument.Parameter!.Type));
     }
 
     internal IEnumerable<DefaultComparerCallback> DefaultConstructorComparerMethods(IObjectCreationOperation creation, IOperation source, QueryState state)

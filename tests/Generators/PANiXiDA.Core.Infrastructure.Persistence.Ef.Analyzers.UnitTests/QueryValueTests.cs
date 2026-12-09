@@ -45,6 +45,7 @@ public sealed class QueryValueTests
     [InlineData("new SortedSet<int> { 1, 2 }", null)]
     [InlineData("new HashSet<int>(values)", null)]
     [InlineData("new LinkedList<int>()", null)]
+    [InlineData("new VariableArguments(__arglist(1))", null)]
     [InlineData("Lookup.Empty<int>()", null)]
     [InlineData("Lookup.AsEnumerable(values)", null)]
     [InlineData("Lookup.AsSpan(values)", null)]
@@ -54,6 +55,16 @@ public sealed class QueryValueTests
         var (evaluator, operation) = BindExpression(expression);
 
         Assert.Equal(expected, evaluator.KnownElementCount(operation));
+    }
+
+    [Fact(DisplayName = "An implicitly created interpolated string handler has no collection length")]
+    public void HandlerConstructionDoesNotHaveASequenceSize()
+    {
+        var (evaluator, operation) = BindExpression("new System.Text.StringBuilder().Append($\"{values[0]}\")");
+        var handler = Assert.Single(operation.DescendantsAndSelf().OfType<IInterpolatedStringHandlerCreationOperation>());
+        var creation = Assert.IsAssignableFrom<IObjectCreationOperation>(handler.HandlerCreation);
+
+        Assert.Null(evaluator.KnownElementCount(creation));
     }
 
     [Theory(DisplayName = "Capture of an object initializer preserves its count when prior elements are known")]
@@ -143,6 +154,27 @@ public sealed class QueryValueTests
         Assert.Equal(expected, string.Join(",", bindings.Select(binding => binding.Evidence)));
     }
 
+    [Theory(DisplayName = "A callable origin retains an invocation only when its returned delegate is still opaque")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CallableInvocationEvidence(bool hasResult, bool hasOpaqueAlternative)
+    {
+        var (evaluator, operation) = BindExpression("Lookup.Identity<Action>(static () => { })");
+        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var state = new QueryState();
+        var target = Assert.Single(evaluator.CallableOrigins(Assert.Single(call.Arguments).Value, state));
+        if (hasResult)
+        {
+            state.Assign(call, QueryEvidence.None, hasOpaqueAlternative ? [target, call] : [target]);
+        }
+
+        var origins = evaluator.CallableOrigins(call, state);
+
+        Assert.Equal(!hasResult || hasOpaqueAlternative, origins.Contains(call));
+        Assert.Equal(hasResult, origins.Contains(target));
+    }
+
     [Fact(DisplayName = "Varargs do not bind to a formal positional or named parameter")]
     public void BoundVarargParameters()
     {
@@ -211,6 +243,26 @@ public sealed class QueryValueTests
         Assert.Equal(expected, evaluator.IsEnumerableToDictionary(invocation.TargetMethod));
     }
 
+    [Theory(DisplayName = "Selector and async-terminal effects follow the bound framework signatures")]
+    [InlineData("values.Select(static value => value)", "selector", false)]
+    [InlineData("values.AsQueryable().Select(static value => value)", "selector", false)]
+    [InlineData("new List<int>(values).ConvertAll(static value => value)", "converter", false)]
+    [InlineData("Array.ConvertAll(values, static value => value)", "converter", false)]
+    [InlineData("Lookup.Select(values, static value => value)", null, false)]
+    [InlineData("Lookup.ConvertAll(values, static value => value)", null, false)]
+    [InlineData("values.ToAsyncEnumerable().Where(static value => value > 0)", null, false)]
+    [InlineData("values.ToAsyncEnumerable().AnyAsync()", null, true)]
+    [InlineData("values.AsQueryable().ForEachAsync(static _ => { })", null, true)]
+    [InlineData("Lookup.ForEachAsync(values, static _ => { })", null, false)]
+    public void QueryCallbackMethods(string expression, string? selector, bool asynchronousTerminal)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+
+        Assert.Equal(selector, evaluator.Selector(call)?.Parameter?.Name);
+        Assert.Equal(asynchronousTerminal, evaluator.IsAsyncSequenceTerminal(call.Method));
+    }
+
     [Theory(DisplayName = "Stored collection comparers run only for key and set operations that use them")]
     [InlineData("new HashSet<int>().Add(0)", true)]
     [InlineData("new HashSet<int>().UnionWith(values)", true)]
@@ -227,6 +279,24 @@ public sealed class QueryValueTests
         Assert.Equal(expected, evaluator.UsesStoredComparer(invocation.TargetMethod));
     }
 
+    [Theory(DisplayName = "Comparer callbacks follow the bound comparer parameter and the input extent")]
+    [InlineData("Array.BinarySearch(values, 0, Comparer<int>.Default)", true)]
+    [InlineData("Array.BinarySearch(Array.Empty<int>(), 0, Comparer<int>.Default)", false)]
+    [InlineData("MemoryExtensions.BinarySearch<int, Comparer<int>>(values.AsSpan(), 0, Comparer<int>.Default)", true)]
+    [InlineData("MemoryExtensions.BinarySearch<int, Comparer<int>>(Span<int>.Empty, 0, Comparer<int>.Default)", false)]
+    [InlineData("MemoryExtensions.SequenceCompareTo((ReadOnlySpan<int>)values, values, Comparer<int>.Default)", true)]
+    [InlineData("Enumerable.SequenceEqual(values, values, EqualityComparer<int>.Default)", true)]
+    [InlineData("Enumerable.Distinct(Array.Empty<int>(), EqualityComparer<int>.Default)", false)]
+    public void ComparerParameterBinding(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var comparer = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument("comparer"));
+
+        Assert.Equal(expected, evaluator.UsesComparer(call, call.Parameter(comparer)));
+        Assert.False(evaluator.UsesComparer(call, null));
+    }
+
     [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
     [InlineData("$\"{values[0]}\"", true)]
     [InlineData("(object)$\"{values[0]}\"", true)]
@@ -238,6 +308,19 @@ public sealed class QueryValueTests
         var interpolation = Assert.Single(operation.DescendantsAndSelf().OfType<IInterpolationOperation>());
 
         Assert.Equal(expected, evaluator.FormatsInterpolation(interpolation));
+    }
+
+    [Theory(DisplayName = "Only the exact default culture implementations exclude a custom formatter")]
+    [InlineData("(IFormatProvider?)null", false)]
+    [InlineData("System.Globalization.CultureInfo.InvariantCulture", false)]
+    [InlineData("new System.Globalization.CultureInfo(\"en-US\")", false)]
+    [InlineData("Lookup.InvariantCulture", true)]
+    [InlineData("new FormattingCulture()", true)]
+    public void FormattingProviderBinding(string expression, bool custom)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+
+        Assert.Equal(custom, evaluator.MayUseCustomFormatter(operation, new QueryState()));
     }
 
     [Theory(DisplayName = "Only a bound HashCode combination or accumulation hashes input elements")]
@@ -390,6 +473,19 @@ public sealed class QueryValueTests
 
         Assert.Equal(collection, collectionSource?.Parameter?.Name);
         Assert.Equal(dictionary, dictionarySource?.Parameter?.Name);
+    }
+
+    [Theory(DisplayName = "Storage view conversions are bound to framework operators instead of identity casts or user code")]
+    [InlineData("(ReadOnlySpan<int>)default(ReadOnlySpan<int>)", false)]
+    [InlineData("(ReadOnlyMemory<int>)new Memory<int>(values)", true)]
+    [InlineData("(Memory<int>)values", true)]
+    [InlineData("(int)new ValueElement()", false)]
+    public void StorageViewConversionOperators(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var conversion = Assert.IsAssignableFrom<IConversionOperation>(operation);
+
+        Assert.Equal(expected, evaluator.IsStorageViewConversion(conversion));
     }
 
     [Theory(DisplayName = "Collection lookup output is tracked only for the bound supported collection and result type")]
@@ -1190,8 +1286,10 @@ public sealed class QueryValueTests
     [InlineData("System.Collections.Generic.IEnumerable`1", true, null)]
     [InlineData("System.Collections.Generic.IAsyncEnumerable`1", true, null)]
     [InlineData(null, false, "System.Collections.Generic.IEnumerable<T>")]
-    [InlineData(null, false, null, true)]
-    public void EnumeratorBinding(string? metadataName, bool differentElement, string? expected, bool noEnumeration = false)
+    [InlineData(null, false, "System.Collections.Generic.IAsyncEnumerable<T>", "AsyncOnly")]
+    [InlineData(null, false, "System.Collections.IEnumerable", "UntypedOnly")]
+    [InlineData(null, false, null, "Unrelated")]
+    public void EnumeratorBinding(string? metadataName, bool differentElement, string? expected, string sourceType = "Sequence")
     {
         var cancellation = TestContext.Current.CancellationToken;
         var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Sequence.cs", """
@@ -1200,6 +1298,15 @@ public sealed class QueryValueTests
             using System.Collections.Generic;
             using System.Threading;
             internal sealed class Unrelated;
+            internal sealed class AsyncOnly : IAsyncEnumerable<int>
+            {
+                IAsyncEnumerator<int> IAsyncEnumerable<int>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
+                    throw new NotImplementedException();
+            }
+            internal sealed class UntypedOnly : IEnumerable
+            {
+                IEnumerator IEnumerable.GetEnumerator() => throw new NotImplementedException();
+            }
             internal sealed class Sequence : IEnumerable<int>, IAsyncEnumerable<int>
             {
                 IEnumerator<int> IEnumerable<int>.GetEnumerator() => throw new NotImplementedException();
@@ -1209,7 +1316,7 @@ public sealed class QueryValueTests
             }
             """)]);
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        var source = compilation.GetTypeByMetadataName(noEnumeration ? "Unrelated" : "Sequence")!;
+        var source = compilation.GetTypeByMetadataName(sourceType)!;
         var type = metadataName is null ? null : compilation.GetTypeByMetadataName(metadataName);
         if (type is { Arity: 1 })
         {
@@ -1294,6 +1401,10 @@ public sealed class QueryValueTests
                 }
             }
             internal enum Code : long { None }
+            internal sealed class VariableArguments
+            {
+                internal VariableArguments(__arglist) { }
+            }
             internal sealed class Element : IComparable, IComparable<Element>, IEquatable<Element>
             {
                 public int CompareTo(object? other) => 0;
@@ -1324,6 +1435,7 @@ public sealed class QueryValueTests
                 public override int GetHashCode() => 0;
             }
             internal sealed class InheritedEquality : ObjectEquality;
+            internal sealed class FormattingCulture() : System.Globalization.CultureInfo("en-US");
             internal sealed record DefaultRecord(int Value);
             internal sealed record CustomRecord(int Value)
             {
@@ -1344,6 +1456,7 @@ public sealed class QueryValueTests
                 internal static readonly System.Collections.IComparer OtherComparer = Default;
                 internal readonly System.Collections.IComparer DefaultInvariant = Default;
                 internal static readonly System.IO.TextWriter Null = new System.IO.StringWriter();
+                internal static IFormatProvider InvariantCulture => new FormattingCulture();
                 internal static void WriteLine(object? value) { }
                 internal static System.Text.CompositeFormat Parse(string value) => System.Text.CompositeFormat.Parse(value);
                 internal static T[] Empty<T>() => [];
@@ -1352,6 +1465,9 @@ public sealed class QueryValueTests
                 internal static IEnumerable<int> AsEnumerable(int[] values) => values;
                 internal static Span<int> AsSpan(int[] values) => values.AsSpan();
                 internal static T Identity<T>(T value) => value;
+                internal static T[] Select<T>(T[] source, Func<T, T> selector) => source;
+                internal static T[] ConvertAll<T>(T[] source, Converter<T, T> converter) => source;
+                internal static Task ForEachAsync<T>(T[] source, Action<T> action) => Task.CompletedTask;
                 internal static int Combine<T>(T first, T second) => 0;
                 internal static void Vararg(int[] first, __arglist) { }
                 internal int[] ToArray() => [];

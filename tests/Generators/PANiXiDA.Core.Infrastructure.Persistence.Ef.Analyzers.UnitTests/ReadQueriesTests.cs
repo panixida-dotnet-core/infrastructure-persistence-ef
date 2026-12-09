@@ -4597,9 +4597,12 @@ public sealed class ReadQueriesTests
     [InlineData("if (values.GetValueOrDefault(0) is HeroReadModel matched) return matched; return null;", "")]
     [InlineData("return values.GetValueOrDefault(0, new HeroReadModel());", "PANEF145")]
     [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : null;", "PANEF145")]
-    public async Task DictionaryReturnedValuesMapping(string statements, string expected)
+    [InlineData("return values.GetValueOrDefault(0);", "PANEF145", true)]
+    [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "", true)]
+    public async Task DictionaryReturnedValuesMapping(string statements, string expected, bool valueModel = false)
     {
-        await AnalyzeAsync($"public HeroReadModel? Read() {{ var values = {Project}.ToDictionary(item => 0); {statements} }}", expected);
+        await AnalyzeAsync($"public HeroReadModel? Read() {{ var values = {Project}.ToDictionary(item => 0); {statements} }}", expected,
+            modelAsStruct: valueModel);
     }
 
     [Theory(DisplayName = "Keyed collections keep references to keys separate from their values")]
@@ -5751,6 +5754,22 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Incoming and outgoing references prove query evidence only after a matching assignment")]
+    [InlineData("IQueryable<HeroReadModel>", "", "PANEF143,PANEF145")]
+    [InlineData("in IQueryable<HeroReadModel>", "", "PANEF143,PANEF145")]
+    [InlineData("ref IQueryable<HeroReadModel>", "query = " + Project + ";", "PANEF143")]
+    [InlineData("out IQueryable<HeroReadModel>", "query = " + Sorted + ";", "")]
+    public async Task IncomingAndOutgoingQueryReferences(string declaration, string assignment, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read({{declaration}} query)
+            {
+                {{assignment}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Checked built-in operations preserve state at a caught overflow")]
     [InlineData("_ = checked(value + 1);", "", "PANEF143")]
     [InlineData("_ = checked(value - 1);", "", "PANEF143")]
@@ -5784,6 +5803,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = checked((DayOfWeek)value);", "", "")]
     [InlineData("_ = checked((byte)day);", "", "PANEF143")]
     [InlineData("checked { _ = (byte)day; }", "", "PANEF143")]
+    [InlineData("unchecked { _ = (byte)day; }", "", "")]
     [InlineData("_ = unchecked((byte)day);", "", "")]
     [InlineData("_ = (byte)day;", "", "")]
     [InlineData("checked { _ = unchecked((byte)day); }", "", "")]
@@ -6766,6 +6786,32 @@ public sealed class ReadQueriesTests
                 internal IQueryable<HeroReadModel> Query = null!;
             }
             """);
+    }
+
+    [Theory(DisplayName = "Variable argument calls preserve the effects of their bound reference arguments")]
+    [InlineData("Replace(ref query, __arglist(1));", "PANEF143")]
+    [InlineData("Sample.External.Operations.Use(ref unrelated, __arglist(1));", "")]
+    [InlineData("Sample.External.Operations.Use(ref query, __arglist(1));", "PANEF143,PANEF145")]
+    public async Task BoundReferenceArgumentsInVarargCalls(string statement, string expected)
+    {
+        var external = PersistenceWorkspace.CompileReference("Sample.External", """
+            namespace Sample.External;
+            public static class Operations
+            {
+                public static void Use(ref System.Linq.IQueryable value, __arglist) { value = null!; }
+            }
+            """);
+        await AnalyzeAsync($$"""
+            private void Replace(ref IQueryable value, __arglist) => value = {{Project}};
+
+            public HeroReadModel[] Read()
+            {
+                IQueryable query = {{Sorted}};
+                IQueryable unrelated = Array.Empty<int>().AsQueryable();
+                {{statement}}
+                return ((IQueryable<HeroReadModel>)query).ToArray();
+            }
+            """, expected, references: external);
     }
 
     [Theory(DisplayName = "A write through untracked tuple storage preserves independent query evidence")]
@@ -8202,6 +8248,24 @@ public sealed class ReadQueriesTests
     [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
     [InlineData("internal sealed class Touch { public Touch() => throw new InvalidOperationException(); }",
         "try { Make<Touch>(); } catch (Exception) { }", "")]
+    [InlineData("""
+        internal sealed class Touch
+        {
+            private static bool _entered;
+
+            public Touch()
+            {
+                if (!_entered)
+                {
+                    _entered = true;
+                    _ = Again<Touch>();
+                }
+                Holder.Mutate();
+            }
+
+            private static T Again<T>() where T : new() => new T();
+        }
+        """, "Make<Touch>();", "PANEF143")]
     [InlineData("internal sealed class Touch { private readonly int _state = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
     [InlineData("internal sealed class Touch { public int State { get; } = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
     [InlineData("internal class Parent { public Parent() { Holder.Mutate(); } } internal sealed class Touch : Parent;", "Make<Touch>();", "PANEF143")]

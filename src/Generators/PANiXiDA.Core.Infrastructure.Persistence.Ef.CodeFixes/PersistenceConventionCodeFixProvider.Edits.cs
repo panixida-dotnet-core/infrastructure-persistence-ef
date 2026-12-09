@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CSharp;
@@ -35,7 +37,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
             } type
             || await HasExternalFriendsAsync(document.Project, type.ContainingAssembly, cancellation).ConfigureAwait(false)
             || type.DeclaringSyntaxReferences.Any(reference =>
-                document.Project.Solution.GetDocument(reference.SyntaxTree) is { } part && IsLinked(part)))
+                document.Project.Solution.GetDocumentIdsWithFilePath(reference.SyntaxTree.FilePath).Length > 1))
         {
             return null;
         }
@@ -51,7 +53,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
     private static async Task<bool> HasExternalFriendsAsync(Project project, IAssemblySymbol assembly, CancellationToken cancellation)
     {
         var friends = assembly.GetAttributes()
-            .Where(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute")
+            .Where(attribute => attribute.AttributeClass!.ToDisplayString() == "System.Runtime.CompilerServices.InternalsVisibleToAttribute")
             .ToArray();
         if (friends.Length == 0)
         {
@@ -115,14 +117,20 @@ public sealed partial class PersistenceConventionCodeFixProvider
 
     private static async Task<Solution?> RenameAsync(Document document, INamedTypeSymbol type, string name, CancellationToken cancellation)
     {
-        if (!SyntaxFacts.IsValidIdentifier(name) || type.Name == name || type.ContainingNamespace.GetTypeMembers(name, type.Arity).Length != 0
-            || type.DeclaringSyntaxReferences.Any(reference => document.Project.Solution.GetDocument(reference.SyntaxTree) is not { } part
-                || Path.GetFileName(part.FilePath?.Replace('\\', '/')) != name + ".cs"))
+        if (!SyntaxFacts.IsValidIdentifier(name) || type.Name == name || type.ContainingNamespace.GetTypeMembers(name, type.Arity).Length != 0)
         {
             return null;
         }
 
         var original = document.Project.Solution;
+        var fileName = name + ".cs";
+        var authoredParts = document.Project.Documents.Where(part => Path.GetFileName(part.FilePath?.Replace('\\', '/')) == fileName)
+            .Select(part => (DocumentId?)part.Id).ToImmutableHashSet();
+        if (type.DeclaringSyntaxReferences.Any(reference => !authoredParts.Contains(original.GetDocumentId(reference.SyntaxTree))))
+        {
+            return null;
+        }
+
         var references = await SymbolFinder.FindReferencesAsync(type, original, cancellation).ConfigureAwait(false);
         foreach (var reference in references.SelectMany(result => result.Locations))
         {

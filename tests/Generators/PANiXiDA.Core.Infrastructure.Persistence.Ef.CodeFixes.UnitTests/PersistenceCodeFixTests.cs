@@ -66,6 +66,23 @@ public sealed class PersistenceCodeFixTests
         Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
     }
 
+    [Fact(DisplayName = "An unresolved assembly attribute does not prevent sealing an independent declaration")]
+    public async Task SealsWithAnUnresolvedAssemblyAttribute()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = ReadRepository.Replace("namespace Sample", "[assembly: MissingAttribute]\nnamespace Sample", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = (await document.Project.GetCompilationAsync(cancellation))!;
+        Assert.Contains(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Id == "CS0246");
+
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF091")));
+        var updated = await solution.GetDocument(document.Id)!.GetTextAsync(cancellation);
+
+        Assert.Contains("internal sealed class Adapter", updated.ToString());
+        Assert.Contains("[assembly: MissingAttribute]", updated.ToString());
+    }
+
     [Fact(DisplayName = "An untitled source document supports sealing without a physical file")]
     public async Task SealsUntitledRepository()
     {
@@ -613,7 +630,8 @@ public sealed class PersistenceCodeFixTests
         var project = original.Project.AddAnalyzerReference(generator.Reference);
         var document = project.GetDocument(original.Id)!;
 
-        Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
+        var generated = Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
+        Assert.Equal("HeroesRepository.cs", Path.GetFileName(generated.FilePath));
         Assert.Empty(await GetActionsAsync(document, "PANEF073"));
     }
 
@@ -1037,7 +1055,7 @@ public sealed class PersistenceCodeFixTests
                 public sealed class GeneratedPartial : IIncrementalGenerator
                 {
                     public void Initialize(IncrementalGeneratorInitializationContext context) =>
-                        context.RegisterPostInitializationOutput(static output => output.AddSource("RepositoryPart.g.cs", """
+                        context.RegisterPostInitializationOutput(static output => output.AddSource("HeroesRepository.cs", """
                             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
                             internal partial class OldRepository;
                             """));
