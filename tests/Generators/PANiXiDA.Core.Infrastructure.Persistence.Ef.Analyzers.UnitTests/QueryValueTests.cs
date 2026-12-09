@@ -160,6 +160,8 @@ public sealed class QueryValueTests
         {
             Assert.Null(call.Parameter(argument));
             Assert.Empty(evaluator.CallbackArguments(call, argument, state));
+            Assert.False(evaluator.IsCallbackParameter(call.Parameter(argument)));
+            Assert.False(evaluator.IsEqualityComparer(call.Parameter(argument)));
         });
     }
 

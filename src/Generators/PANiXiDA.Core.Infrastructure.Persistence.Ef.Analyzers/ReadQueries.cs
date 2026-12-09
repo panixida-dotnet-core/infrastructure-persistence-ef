@@ -64,7 +64,7 @@ internal static class ReadQueries
                 if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null)
                     || (definition.PartialImplementationPart ?? definition).DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
                     || !module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
-                    || !IsExposed(owner, method, module.Compilation))
+                    || !IsExposed(owner, type, method, module.Compilation))
                 {
                     continue;
                 }
@@ -94,14 +94,14 @@ internal static class ReadQueries
         }
     }
 
-    private static bool IsExposed(INamedTypeSymbol owner, IMethodSymbol method, Compilation compilation)
+    private static bool IsExposed(INamedTypeSymbol owner, INamedTypeSymbol declaringBase, IMethodSymbol method, Compilation compilation)
     {
         if (!method.ExplicitInterfaceImplementations.IsEmpty)
         {
             return method.ExplicitInterfaceImplementations.Any(contract => PersistenceSymbols.Equal(owner.FindImplementationForInterfaceMember(contract), method));
         }
 
-        for (var type = owner; type is not null && !PersistenceSymbols.Equal(type, method.ContainingType); type = type.BaseType)
+        for (var type = owner; !PersistenceSymbols.Equal(type, declaringBase); type = type.BaseType!)
         {
             if (type.GetMembers(method.Name).Any(member => member.DeclaredAccessibility == Accessibility.Public
                 && (member is not IMethodSymbol candidate || SameSignature(candidate))))

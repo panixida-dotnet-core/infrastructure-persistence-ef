@@ -29,10 +29,12 @@ internal static class PersistenceWorkspace
         string assemblyName = Infrastructure, bool compile = true, params MetadataReference[] references) =>
         AnalyzeConfiguredAsync(sources, new Configuration(options), assemblyName, compile, references);
 
-    internal static async Task<Diagnostic[]> AnalyzeConfiguredAsync((string Path, string Source)[] sources,
-        Configuration configuration, string assemblyName = Infrastructure, bool compile = true, params MetadataReference[] references)
+    internal static Task<Diagnostic[]> AnalyzeConfiguredAsync((string Path, string Source)[] sources,
+        Configuration configuration, string assemblyName = Infrastructure, bool compile = true, params MetadataReference[] references) =>
+        AnalyzeCompilationAsync(Create(assemblyName, sources).AddReferences(references), configuration, compile);
+
+    internal static async Task<Diagnostic[]> AnalyzeCompilationAsync(CSharpCompilation compilation, Configuration configuration, bool compile)
     {
-        var compilation = Create(assemblyName, sources).AddReferences(references);
         if (compile)
         {
             Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));

@@ -93,6 +93,6 @@ internal static class PersistenceSymbols
 
     private static IEnumerable<INamedTypeSymbol> Types(INamedTypeSymbol type)
     {
-        return type.GetTypeMembers().SelectMany(Types).Concat([type]);
+        return type.GetTypeMembers().SelectMany(Types).Append(type);
     }
 }

@@ -52,6 +52,8 @@ public sealed class ReadQueriesTests
     [InlineData("var (first, second) = Missing; _ = first;", Project, "PANEF143")]
     [InlineData("(int, int) pair = (1, 2, 3);", Sorted, "")]
     [InlineData("_ = (1, 2, );", Project, "PANEF143")]
+    [InlineData("var typeless = (null, null);", Sorted, "")]
+    [InlineData("var (first, second) = (null, null);", Project, "PANEF143")]
     [InlineData("foreach (var (first, second) in Missing) _ = first;", Sorted, "")]
     [InlineData("int first = 0, second = 0; foreach ((first, second) in new[] { (1, 2) }) _ = first;", Sorted, "")]
     [InlineData("Action.Invoke();", Sorted, "")]
@@ -1729,6 +1731,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = items.Order().ToArray();", "PANEF143")]
     [InlineData("Array.Sort((Array)items.ToArray());", "PANEF143")]
     [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel());", "PANEF143")]
+    [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel(), System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
     [InlineData("Array.Sort((Array)new HeroReadModel[1]);", "")]
     public async Task DefaultNongenericOrderingComparer(string operation, string expected)
     {
@@ -1751,21 +1755,27 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Generic and nongeneric array sorting use the applicable comparison interfaces")]
     [InlineData("Array.Sort(items.ToArray());", "")]
     [InlineData("Array.Sort((Array)items.ToArray());", "PANEF143")]
-    public async Task ArrayOrderingComparerContracts(string operation, string expected)
+    [InlineData("Array.Sort((Array)items.ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "")]
+    [InlineData("System.Collections.IComparer? comparer = choice ? Comparer<HeroReadModel>.Default : null; Array.Sort((Array)items.ToArray(), comparer);", "PANEF143")]
+    [InlineData("System.Collections.IComparer comparer = Comparer<HeroReadModel>.Create(static (_, _) => 0); Array.Sort((Array)items.ToArray(), comparer);", "")]
+    [InlineData("Array.Sort((Array)items.ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
+    [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "", true)]
+    public async Task ArrayOrderingComparerContracts(string operation, string expected, bool genericMutation = false)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(bool choice)
             {
                 var items = {{Sorted}}.ToArray();
                 {{operation}}
                 return items;
             }
-            """, expected, """
+            """, expected, $$"""
             internal sealed partial record HeroReadModel : IComparable, IComparable<HeroReadModel>
             {
                 public int SortKey { get; set; }
-                int IComparable.CompareTo(object? other) => ++SortKey;
-                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) => 0;
+                int IComparable.CompareTo(object? other) => {{(genericMutation ? "0" : "++SortKey")}};
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) => {{(genericMutation ? "++SortKey" : "0")}};
             }
             """);
     }
@@ -2349,6 +2359,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = ExternalText.AppendFormatted(items[0]);")]
     [InlineData("ExternalText.Write(items[0]);")]
     [InlineData("_ = ExternalText.Combine(items[0]);")]
+    [InlineData("_ = ExternalText.ToString();")]
+    [InlineData("_ = ExternalText.ToString(items[0]);")]
     [InlineData("Console.WriteLine();")]
     [InlineData("Console.WriteLine(0);")]
     [InlineData("_ = new System.Text.StringBuilder().Append(char.MaxValue, 1);")]
@@ -2364,6 +2376,8 @@ public sealed class ReadQueriesTests
                 public static string AppendFormatted(object value) => "";
                 public static int Combine<T>(T value) => 0;
                 public static void Write(object value) { }
+                public static new string ToString() => "";
+                public static string ToString(object value) => "";
             }
             """);
         await AnalyzeAsync($$"""
@@ -2794,6 +2808,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new TouchList(items[0]) is [1, ..];", "return 1;", "", "_model.SortKey++;", "")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "", "", "")]
     [InlineData("_ = new TouchList(new HeroReadModel()) is [1];", "_model.SortKey++; return 1;", "_model.SortKey++;", "", "")]
+    [InlineData("TouchList? list = null; _ = list is [1, .. var rest];", "_model.SortKey++; return 1;", "_model.SortKey++;", "_model.SortKey++;", "")]
+    [InlineData("TouchList? list = DateTime.UtcNow.Ticks > 0 ? new TouchList(items[0]) : null; _ = list is [1];",
+        "_model.SortKey++; return 1;", "", "", "PANEF143")]
     [InlineData("try { _ = new TouchList(items[0]) is [1]; } catch (InvalidOperationException) { }",
         "_model.SortKey++; throw new InvalidOperationException();", "", "", "PANEF143")]
     [InlineData("try { _ = new TouchList(items[0]) is [1]; } catch (InvalidOperationException) { }",
@@ -5479,6 +5496,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = unknown + 0;", "PANEF143")]
     [InlineData("_ = 0 + unknown;", "PANEF143")]
     [InlineData("_ = ~unknown;", "PANEF143")]
+    [InlineData("_ = null + unknown;", "PANEF143")]
     [InlineData("unknown++;", "PANEF143")]
     [InlineData("_ = unchecked(number + 1);", "")]
     public async Task DynamicArithmeticExceptionalPaths(string statement, string expected)
@@ -5496,6 +5514,32 @@ public sealed class ReadQueriesTests
                     current = sorted;
                 }
                 try { Update(); } catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                return current.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Reading a field on the containing instance cannot reach a null-receiver catch path")]
+    [InlineData("_marker", "")]
+    [InlineData("this._marker", "")]
+    [InlineData("other!._marker", "PANEF143")]
+    public async Task FieldReadExceptionalPaths(string field, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private readonly int _marker = 1;
+
+            public HeroReadModel[] Read(Adapter? other)
+            {
+                var sorted = {{Sorted}};
+                var unsorted = {{Project}};
+                var current = sorted;
+                void Update()
+                {
+                    current = unsorted;
+                    _ = {{field}};
+                    current = sorted;
+                }
+                try { Update(); } catch (NullReferenceException) { }
                 return current.ToArray();
             }
             """, expected);
@@ -5533,7 +5577,10 @@ public sealed class ReadQueriesTests
     [InlineData("_ = checked((long)value);", "", "")]
     [InlineData("_ = checked((double)value + 1);", "", "")]
     [InlineData("_ = checked(value + 1);", "query = sorted;", "")]
-    public async Task CheckedOverflowPaths(string statement, string handler, string expected)
+    [InlineData("_ = (byte)day;", "", "PANEF143", true)]
+    [InlineData("_ = (byte?)optional;", "", "PANEF143", true)]
+    [InlineData("unchecked { _ = (byte)day; }", "", "", true)]
+    public async Task CheckedOverflowPaths(string statement, string handler, string expected, bool checkOverflow = false)
     {
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(int value, DayOfWeek day, int? optional)
@@ -5550,7 +5597,7 @@ public sealed class ReadQueriesTests
                 try { Change(value); } catch (OverflowException) { {{handler}} }
                 return query.ToArray();
             }
-            """, expected);
+            """, expected, checkOverflow: checkOverflow);
     }
 
     [Theory(DisplayName = "Decimal arithmetic can overflow independently of the checked context")]
@@ -6259,6 +6306,30 @@ public sealed class ReadQueriesTests
                     source => source.Select(item => new HeroReadModel());
             }
             """);
+    }
+
+    [Theory(DisplayName = "Control flow in a nested action preserves evidence for the independent returned query")]
+    [InlineData("choice ? 1 : 0", Project, "PANEF143")]
+    [InlineData("choice ? 1 : 0", Sorted, "")]
+    [InlineData("number ?? 0", Sorted, "")]
+    [InlineData("Convert.ToInt32(choice && number.HasValue)", Sorted, "")]
+    [InlineData("Convert.ToInt32(choice || number.HasValue)", Sorted, "")]
+    [InlineData("number?.ToString().Length ?? 0", Sorted, "", false)]
+    [InlineData("number switch { null => 0, _ => 1 }", Sorted, "", false)]
+    [InlineData("number ?? throw new InvalidOperationException()", Project, "PANEF143", false)]
+    public async Task MaterializedActionWithControlFlow(string argument, string returnedQuery, string expected, bool compile = true)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice, int? number)
+            {
+                var query = {{returnedQuery}};
+                var action = new[] { 0 }.AsQueryable().Select(_ => (Action)(() => Observe({{argument}}))).First();
+                action();
+                return query.ToArray();
+            }
+
+            private static void Observe(int value) => _ = value;
+            """, expected, compile: compile);
     }
 
     [Theory(DisplayName = "Multicast removal preserves the effects of the remaining callbacks")]
@@ -8070,6 +8141,8 @@ public sealed class ReadQueriesTests
         "Touch.Lifted? value = default(Touch.Lifted); _ = (int?)value;", "PANEF143")]
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static explicit operator int(Lifted? value) => 0; }",
         "Touch.Lifted? value = null; _ = (int)value;", "PANEF143")]
+    [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static implicit operator Lifted(string? value) => default; }",
+        "Touch.Lifted value = null;", "PANEF143")]
     public async Task TypeInitializerEffects(string initializer, string constructor, string statement, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8982,11 +9055,11 @@ public sealed class ReadQueriesTests
     }
 
     private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false, bool modelAsSealed = true,
-        string? modelDeclaration = null, string sourcePath = "Repository.cs", bool enableQuery = true, bool compile = true,
+        string? modelDeclaration = null, string sourcePath = "Repository.cs", bool enableQuery = true, bool compile = true, bool checkOverflow = false,
         params MetadataReference[] references)
     {
         var model = modelDeclaration ?? (modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record");
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(sourcePath, $$"""
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [(sourcePath, $$"""
             using System;
             using System.Collections.Generic;
             using System.Collections.ObjectModel;
@@ -9030,7 +9103,10 @@ public sealed class ReadQueriesTests
                 {{method}}
             }
             {{extra}}
-            """)], enableQuery ? ["query"] : [], compile: compile, references: references);
+            """)]).AddReferences(references);
+        var options = new PersistenceWorkspace.Configuration(enableQuery ? ["query"] : []);
+        var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(
+            compilation.WithOptions(compilation.Options.WithOverflowChecks(checkOverflow)), options, compile);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 }

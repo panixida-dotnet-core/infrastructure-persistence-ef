@@ -466,6 +466,14 @@ public sealed class LayoutTests
             {
                 public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
             }
+                internal static class OtherComponents
+                {
+                    internal sealed record OtherReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
+                    internal sealed class OtherReadModelMapper : IReadModelMapper<int, HeroReadDbModel, OtherReadModel>
+                    {
+                        public static IQueryable<OtherReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+                    }
+                }
             """)]);
         var trees = compilation.SyntaxTrees.ToArray();
         compilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(trees[0].WithFilePath(mapperPath), trees[1].WithFilePath(sortingPath));
@@ -705,6 +713,7 @@ public sealed class LayoutTests
                     builder.ToView(name: null, schema: "mapped_schema");
                     builder.Property<string>("Name").HasColumnName(null);
                     builder.Property<string>("Name").HasMaxLength((int)HeroName.MaxLength);
+                    ((Microsoft.EntityFrameworkCore.Metadata.IConventionEntityType)builder.Metadata).Builder.ToTable(name: null);
                 }
             }
             """)], ["ef_mapping"], references: s_domain.Value);

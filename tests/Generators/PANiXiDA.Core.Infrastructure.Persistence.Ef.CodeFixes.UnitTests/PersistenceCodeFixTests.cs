@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Host;
 using Microsoft.CodeAnalysis.Text;
+using Microsoft.CodeAnalysis.VisualBasic;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
@@ -369,11 +370,13 @@ public sealed class PersistenceCodeFixTests
     [InlineData("nameof(OldRepository)", false)]
     [InlineData("nameof(global::Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository)", false)]
     [InlineData("nameof(OldRepository.Update)", true)]
+    [InlineData("nameof(OldRepository.Nested)", true)]
     [InlineData("nameof(RepositoryAlias)", true)]
     public async Task RenamePreservesNameExpressions(string expression, bool safe)
     {
         using var workspace = new AdhocWorkspace();
-        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var source = WriteRepository.Replace("public void Delete", "internal sealed class Nested;\n    public void Delete", StringComparison.Ordinal);
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
         var usage = DocumentId.CreateNewId(document.Project.Id);
         var solution = document.Project.Solution.AddDocument(usage, "Contract.cs", SourceText.From($$"""
             using Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
@@ -391,12 +394,77 @@ public sealed class PersistenceCodeFixTests
             var changed = await ApplyAsync(Assert.Single(actions));
             var final = await changed.GetProject(document.Project.Id)!.GetCompilationAsync(TestContext.Current.CancellationToken);
             var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(final!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")));
-            Assert.Equal(expression == "nameof(RepositoryAlias)" ? "RepositoryAlias" : "Update", field.ConstantValue);
+            Assert.Equal(expression switch
+            {
+                "nameof(RepositoryAlias)" => "RepositoryAlias",
+                "nameof(OldRepository.Nested)" => "Nested",
+                _ => "Update"
+            }, field.ConstantValue);
         }
         else
         {
             Assert.Empty(actions);
         }
+    }
+
+    [Theory(DisplayName = "A referenced Visual Basic project keeps its bound NameOf constants")]
+    [InlineData("NameOf(OldRepository)", null)]
+    [InlineData("NameOf(Global.Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository)", null)]
+    [InlineData("NameOf(OldRepository.Update)", "Update")]
+    [InlineData("NameOf(RepositoryAlias)", "RepositoryAlias")]
+    [InlineData("NameOf(OldRepository)", null, true)]
+    public async Task RenamePreservesVisualBasicNameExpressions(string expression, string? retainedName, bool fixAll = false)
+    {
+        const string assembly = "Sample.Dependent.Infrastructure";
+        var source = WriteRepository.Replace("namespace Sample", $$"""
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{{assembly}}")]
+            namespace Sample
+            """, StringComparison.Ordinal);
+        using var workspace = new AdhocWorkspace();
+        var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        var project = ProjectId.CreateNewId();
+        var usage = DocumentId.CreateNewId(project);
+        var solution = repository.Project.Solution.AddProject(project, assembly, assembly, LanguageNames.VisualBasic)
+            .WithProjectCompilationOptions(project, new VisualBasicCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddMetadataReferences(project, PersistenceWorkspace.References)
+            .AddProjectReference(project, new ProjectReference(repository.Project.Id))
+            .AddDocument(usage, "Contract.vb", SourceText.From($$"""
+                Imports Sample.Game.Infrastructure.Persistence.Features.Heroes.Write
+                Imports RepositoryAlias = Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository
+                Public Module Contract
+                    Public Const Adapter As String = {{expression}}
+                End Module
+                """));
+        var cancellation = TestContext.Current.CancellationToken;
+        var before = await solution.GetProject(project)!.GetCompilationAsync(cancellation);
+        Assert.DoesNotContain(before!.GetDiagnostics(cancellation), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var current = solution.GetDocument(repository.Id)!;
+
+        if (fixAll)
+        {
+            var provider = new PersistenceConventionCodeFixProvider();
+            var context = new FixAllContext(current.Project, provider, FixAllScope.Solution, null, provider.FixableDiagnosticIds,
+                new DiagnosticProvider(), cancellation);
+            var mixed = await ApplyAsync(Assert.IsAssignableFrom<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context)));
+            var diagnostics = await DiagnosticsAsync(mixed.GetProject(current.Project.Id)!);
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF073");
+            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PANEF091");
+            Assert.Equal((await solution.GetDocument(usage)!.GetTextAsync(cancellation)).ToString(),
+                (await mixed.GetDocument(usage)!.GetTextAsync(cancellation)).ToString());
+            return;
+        }
+
+        var actions = await GetActionsAsync(current, "PANEF073");
+        if (retainedName is null)
+        {
+            Assert.Empty(actions);
+            return;
+        }
+
+        var changed = await ApplyAsync(Assert.Single(actions));
+        var after = await changed.GetProject(project)!.GetCompilationAsync(cancellation);
+        var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(after!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")));
+        Assert.Equal(retainedName, field.ConstantValue);
     }
 
     [Fact(DisplayName = "A rename declines references in source linked into multiple projects")]

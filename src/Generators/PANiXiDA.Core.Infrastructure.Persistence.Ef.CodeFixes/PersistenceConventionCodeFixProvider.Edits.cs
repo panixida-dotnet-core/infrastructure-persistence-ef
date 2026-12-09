@@ -126,7 +126,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
         var references = await SymbolFinder.FindReferencesAsync(type, original, cancellation).ConfigureAwait(false);
         foreach (var reference in references.SelectMany(result => result.Locations))
         {
-            if (IsLinked(reference.Document) || await ChangesNameOfAsync(reference, cancellation).ConfigureAwait(false))
+            if (IsLinked(reference.Document) || await ChangesNameOfAsync(reference, type, cancellation).ConfigureAwait(false))
             {
                 return null;
             }
@@ -151,30 +151,20 @@ public sealed partial class PersistenceConventionCodeFixProvider
         return await IsValidAsync(original, candidate, document.Project.Id, cancellation, metadataName).ConfigureAwait(false) ? candidate : null;
     }
 
-    private static async Task<bool> ChangesNameOfAsync(ReferenceLocation reference, CancellationToken cancellation)
+    private static async Task<bool> ChangesNameOfAsync(ReferenceLocation reference, INamedTypeSymbol type, CancellationToken cancellation)
     {
         if (reference.Alias is not null)
         {
             return false;
         }
 
-        var span = reference.Location.SourceSpan;
-        var root = await reference.Document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
-        var expression = root?.FindToken(span.Start).Parent?.FirstAncestorOrSelf<InvocationExpressionSyntax>();
-        if (expression is not { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" }, ArgumentList.Arguments.Count: 1 })
-        {
-            return false;
-        }
-
-        var argument = expression.ArgumentList.Arguments[0].Expression;
-        if (!argument.DescendantNodesAndSelf().OfType<SimpleNameSyntax>()
-            .Any(name => name.Span.End == argument.Span.End && span.Contains(name.Identifier.Span)))
-        {
-            return false;
-        }
-
-        var model = await reference.Document.GetSemanticModelAsync(cancellation).ConfigureAwait(false);
-        return model?.GetOperation(expression, cancellation) is INameOfOperation;
+        var model = (await reference.Document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
+        var root = model.SyntaxTree.GetRoot(cancellation);
+        var nameOf = root.FindToken(reference.Location.SourceSpan.Start).Parent!.AncestorsAndSelf()
+            .Select(node => model.GetOperation(node, cancellation)).OfType<INameOfOperation>().FirstOrDefault();
+        return nameOf is not null && model.GetSymbolInfo(nameOf.Argument.Syntax, cancellation).Symbol is INamedTypeSymbol named
+            && named.ContainingAssembly.Identity.Equals(type.ContainingAssembly.Identity)
+            && named.OriginalDefinition.GetDocumentationCommentId() == type.OriginalDefinition.GetDocumentationCommentId();
     }
 
     private static async Task<bool> IsValidAsync(Solution original, Solution candidate, ProjectId project, CancellationToken cancellation,

@@ -306,7 +306,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     };
 
     private static bool CanReadThrowingField(IFieldReferenceOperation reference, Func<IFieldSymbol, bool> mayInitialize) =>
-        reference.Instance is not null || (reference.Field is { IsStatic: true, IsConst: false } field && mayInitialize(field));
+        reference.Instance is { } receiver
+            ? receiver is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+                || !reference.Field.ContainingType.IsReferenceType
+            : reference.Field.IsStatic && !reference.Field.IsConst && mayInitialize(reference.Field);
 
     private bool CanThrow(IConversionOperation operation) =>
         operation.OperatorMethod is not null || CanOverflowConversion(operation) || CanFailCast(operation);
