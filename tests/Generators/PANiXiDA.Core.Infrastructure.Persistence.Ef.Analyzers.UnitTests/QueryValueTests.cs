@@ -328,6 +328,31 @@ public sealed class QueryValueTests
         Assert.Equal(expected, output is null ? null : invocation.Parameter(output)?.Name);
     }
 
+    [Theory(DisplayName = "Element evidence uses bound indexers and does not treat a range as an element")]
+    [InlineData("new List<int>()[^1]", true)]
+    [InlineData("new List<int>()[..1]", false)]
+    [InlineData("new Lookup()[^1]", false)]
+    public void ImplicitCollectionIndexers(string expression, bool fromCollection)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var indexer = Assert.IsAssignableFrom<IImplicitIndexerReferenceOperation>(operation);
+
+        Assert.Same(fromCollection ? indexer.Instance : null, evaluator.ElementSource(indexer));
+    }
+
+    [Theory(DisplayName = "A dictionary key is bound to the framework key-value pair constructor or factory")]
+    [InlineData("new KeyValuePair<int, string>(key: 1, value: string.Empty)", 1)]
+    [InlineData("KeyValuePair.Create(value: string.Empty, key: 2)", 2)]
+    [InlineData("Lookup.Create(key: 3, value: string.Empty)", null)]
+    public void BoundPairKey(string expression, int? expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+
+        var key = evaluator.PairKey(operation);
+
+        Assert.Equal(expected, key?.Value.ConstantValue.Value as int?);
+    }
+
     [Theory(DisplayName = "Tuple element evidence follows each actual element in array and collection initializers")]
     [InlineData("(1, 2)", true, true)]
     [InlineData("new[] { (1, 2), (3, 4) }", true, true)]
@@ -1199,6 +1224,9 @@ public sealed class QueryValueTests
                 }
                 internal static int[] GetSubArray(int[] source, Range range) => [];
                 internal static T[] CreateRange<T>(T[] source) => [];
+                internal static KeyValuePair<int, string> Create(int key, string value) => new(key, value);
+                internal int Count => 0;
+                internal int this[int index] => index;
             }
             internal class ReceiverBase
             {

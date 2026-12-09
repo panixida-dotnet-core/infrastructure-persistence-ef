@@ -202,6 +202,7 @@ public sealed class ILikeTests
     [InlineData("a.Name != text && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.Name == null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.Name is not \"ignored\" && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
+    [InlineData("a.Name is not { Length: 0 } && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"!{text.Trim()}%\")", "PANEF146")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}!\")", "PANEF146")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim(),2}%\")", "PANEF146")]

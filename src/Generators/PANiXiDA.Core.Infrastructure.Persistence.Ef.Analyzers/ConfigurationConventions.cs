@@ -46,10 +46,11 @@ internal static class ConfigurationConventions
             return;
         }
 
-        if (method.Name == "HasMaxLength" && call.Arguments.Length == 1
-            && !IsDomainLength(call.Arguments[0].Value, module))
+        if (method.Name == "HasMaxLength"
+            && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "maxLength") is { } length
+            && !IsDomainLength(length.Value, module))
         {
-            context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, call.Arguments[0].Syntax.GetLocation(),
+            context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
                 $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
         }
     }

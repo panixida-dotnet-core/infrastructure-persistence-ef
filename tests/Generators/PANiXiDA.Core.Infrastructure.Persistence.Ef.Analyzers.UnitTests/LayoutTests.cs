@@ -720,6 +720,32 @@ public sealed class LayoutTests
         Assert.Empty(diagnostics);
     }
 
+    [Theory(DisplayName = "EF convention-builder length arguments are checked even when the source annotation argument is omitted")]
+    [InlineData("40", "PANEF129")]
+    [InlineData("HeroName.MaxLength", "")]
+    [InlineData("fromDataAnnotation: true, maxLength: 40", "PANEF129")]
+    [InlineData("fromDataAnnotation: true, maxLength: HeroName.MaxLength", "")]
+    public async Task ConventionPropertyLength(string arguments, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Configuration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder)
+                {
+                    var property = (IConventionProperty)builder.Property<string>("Name").Metadata;
+                    property.Builder.HasMaxLength({{arguments}});
+                }
+            }
+            """)], ["ef_mapping"], references: s_domain.Value);
+
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
     [Theory(DisplayName = "An intra-module aggregate foreign key requires nullable and inverse navigations")]
     [InlineData("HeroReadDbModel?", "ICollection<ChildReadDbModel>", "")]
     [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PANEF130,PANEF130")]

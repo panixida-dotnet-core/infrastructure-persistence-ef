@@ -11,8 +11,8 @@ internal static class PersistenceOperations
 
     internal static int? IntConstant(IOperation? operation) => ConstantValue(operation) as int?;
 
-    internal static bool IsNullConstant(IOperation? operation) => operation?.ConstantValue is { HasValue: true, Value: null }
-        || (operation is IDefaultValueOperation && PersistenceSymbols.IsNullable(operation.Type));
+    internal static bool IsNullConstant(IOperation? operation) => operation is { ConstantValue: { HasValue: true, Value: null } }
+        || (operation is IDefaultValueOperation value && PersistenceSymbols.IsNullable(value.Type));
 
     internal static IEnumerable<IOperation>? LiteralCollectionElements(IOperation operation) => operation switch
     {

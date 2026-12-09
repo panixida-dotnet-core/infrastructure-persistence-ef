@@ -34,6 +34,7 @@ internal static class PersistenceSymbols
     internal const string Snapshot = MicrosoftEf + "Infrastructure.ModelSnapshot";
     private const string NpgsqlFunctions = MicrosoftEf + "NpgsqlDbFunctionsExtensions";
     private const string NpgsqlAssembly = "Npgsql.EntityFrameworkCore.PostgreSQL";
+    private static readonly Func<INamedTypeSymbol, IEnumerable<INamedTypeSymbol>> s_nestedTypes = new(Types);
 
     internal static bool IsNpgsqlAssembly(IAssemblySymbol assembly) => assembly.Identity is { Name: NpgsqlAssembly } identity
         && identity.PublicKeyToken.AsSpan().SequenceEqual<byte>([0x5d, 0x8b, 0x90, 0xd5, 0x2f, 0x46, 0xfd, 0xa7]);
@@ -88,11 +89,11 @@ internal static class PersistenceSymbols
 
     internal static IEnumerable<INamedTypeSymbol> Types(INamespaceSymbol root)
     {
-        return root.GetNamespaceMembers().SelectMany(Types).Concat(root.GetTypeMembers().SelectMany(Types));
+        return root.GetNamespaceMembers().SelectMany(Types).Concat(root.GetTypeMembers().SelectMany(s_nestedTypes));
     }
 
     private static IEnumerable<INamedTypeSymbol> Types(INamedTypeSymbol type)
     {
-        return type.GetTypeMembers().SelectMany(Types).Append(type);
+        return type.GetTypeMembers().SelectMany(s_nestedTypes).Append(type);
     }
 }

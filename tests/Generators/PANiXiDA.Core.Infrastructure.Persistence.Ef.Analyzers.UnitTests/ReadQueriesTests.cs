@@ -1015,6 +1015,8 @@ public sealed class ReadQueriesTests
     [InlineData("if (items is [.., var last]) last.SortKey++;", "PANEF143")]
     [InlineData("if (items is [_, .. var rest] && rest.Length > 0) rest[0].SortKey++;", "PANEF143")]
     [InlineData("if (items is [_, .. var rest]) Array.Reverse(rest);", "")]
+    [InlineData("var list = items.ToList(); if (list is [_, .. var rest] && rest.Count > 0) rest[0].SortKey++;", "PANEF143")]
+    [InlineData("var list = items.ToList(); if (list is [_, .. var rest] && rest.Count > 0) rest[0] = new();", "")]
     [InlineData("var other = " + Sorted + ".ToArray(); if (other is [var first, ..]) first.SortKey++;", "")]
     public async Task ListPatternElementOrigins(string statements, string expected)
     {
@@ -1767,6 +1769,35 @@ public sealed class ReadQueriesTests
             public HeroReadModel[] Read(bool choice)
             {
                 var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed partial record HeroReadModel : IComparable, IComparable<HeroReadModel>
+            {
+                public int SortKey { get; set; }
+                int IComparable.CompareTo(object? other) => {{(genericMutation ? "0" : "++SortKey")}};
+                int IComparable<HeroReadModel>.CompareTo(HeroReadModel? other) => {{(genericMutation ? "++SortKey" : "0")}};
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Nongeneric array comparisons follow each possible runtime array type")]
+    [InlineData("Array.Sort(array);", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PANEF143")]
+    [InlineData("Array.Sort(array, System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
+    [InlineData("Array.Sort(array, (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "")]
+    [InlineData("Array.Sort(array, (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
+    [InlineData("Array.Sort(array, 0, 1);", "")]
+    [InlineData("Array.Sort(array);", "", false, "new[] { items[0] }")]
+    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PANEF143", false, "new[] { items[0] }")]
+    public async Task ArrayOrderingAlternativeTypes(string operation, string expected, bool genericMutation = false, string arrayOfModels = "items.ToArray()")
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var items = {{Sorted}}.ToArray();
+                Array array = choice ? (Array){{arrayOfModels}} : new int[2];
                 {{operation}}
                 return items;
             }
@@ -3457,6 +3488,33 @@ public sealed class ReadQueriesTests
                 }
             }
             """);
+    }
+
+    [Theory(DisplayName = "An incomplete awaiter preserves evidence of an independent returned sequence")]
+    [InlineData("", "public void GetResult() { }", Sorted, "")]
+    [InlineData("public int IsCompleted => 1;", "public void GetResult() { }", Project, "PANEF143")]
+    [InlineData("public bool IsCompleted => true;", "", Sorted, "")]
+    public async Task IncompleteAwaiterMembers(string completion, string result, string query, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public async Task<HeroReadModel[]> Read()
+            {
+                var items = {{query}}.ToArray();
+                await new IncompleteAwaitable();
+                return items;
+            }
+            """, expected, $$"""
+            internal sealed class IncompleteAwaitable
+            {
+                public IncompleteAwaiter GetAwaiter() => new();
+            }
+            internal sealed class IncompleteAwaiter : System.Runtime.CompilerServices.INotifyCompletion
+            {
+                {{completion}}
+                {{result}}
+                public void OnCompleted(Action continuation) { }
+            }
+            """, compile: false);
     }
 
     [Theory(DisplayName = "Custom await observes completion on the acquired awaiter")]
@@ -5519,14 +5577,34 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
-    [Theory(DisplayName = "Reading a field on the containing instance cannot reach a null-receiver catch path")]
+    [Theory(DisplayName = "Reading storage on the containing instance cannot reach a null-receiver catch path")]
     [InlineData("_marker", "")]
     [InlineData("this._marker", "")]
     [InlineData("other!._marker", "PANEF143")]
-    public async Task FieldReadExceptionalPaths(string field, string expected)
+    [InlineData("Marker", "")]
+    [InlineData("this.Marker", "")]
+    [InlineData("other!.Marker", "PANEF143")]
+    [InlineData("CustomMarker", "PANEF143")]
+    [InlineData("FieldBackedMarker", "PANEF143")]
+    [InlineData("PartialMarker", "PANEF143")]
+    [InlineData("WritableMarker", "PANEF143")]
+    public async Task MemberReadExceptionalPaths(string member, string expected)
     {
         await AnalyzeAsync($$"""
             private readonly int _marker = 1;
+            private int Marker { get; } = 1;
+            private static int CustomMarker => throw new NullReferenceException();
+            private int FieldBackedMarker
+            {
+                get
+                {
+                    if (Environment.TickCount > 0) throw new NullReferenceException();
+                    return field;
+                }
+            } = 1;
+            private partial int PartialMarker { get; }
+            private partial int PartialMarker { get => throw new NullReferenceException(); }
+            private int WritableMarker { get => throw new NullReferenceException(); set { } }
 
             public HeroReadModel[] Read(Adapter? other)
             {
@@ -5536,7 +5614,7 @@ public sealed class ReadQueriesTests
                 void Update()
                 {
                     current = unsorted;
-                    _ = {{field}};
+                    _ = {{member}};
                     current = sorted;
                 }
                 try { Update(); } catch (NullReferenceException) { }
@@ -5549,6 +5627,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = checked(value + 1);", "", "PANEF143")]
     [InlineData("_ = checked(value - 1);", "", "PANEF143")]
     [InlineData("_ = checked(value * 2);", "", "PANEF143")]
+    [InlineData("_ = checked(value / divisor);", "", "PANEF143")]
+    [InlineData("_ = checked(value >> divisor);", "", "")]
+    [InlineData("_ = checked(value & divisor);", "", "")]
     [InlineData("_ = checked(-value);", "", "PANEF143")]
     [InlineData("_ = checked(int.MaxValue - 1);", "", "")]
     [InlineData("_ = checked(-12);", "", "")]
@@ -5583,7 +5664,7 @@ public sealed class ReadQueriesTests
     public async Task CheckedOverflowPaths(string statement, string handler, string expected, bool checkOverflow = false)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(int value, DayOfWeek day, int? optional)
+            public HeroReadModel[] Read(int value, DayOfWeek day, int? optional, int divisor)
             {
                 var sorted = {{Sorted}};
                 var candidate = {{Project}};
@@ -8472,7 +8553,11 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.Reverse().Count();", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().Count();", "PANEF143")]
     [InlineData("_ = input.Reverse().Any();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Any(static value => value > 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Count(static value => value > 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().First();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Last();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().LastOrDefault();", "PANEF143", "", "_model.SortKey++;", "", false, "")]
     [InlineData("_ = input.Reverse().TryGetNonEnumeratedCount(out _);", "PANEF143")]
     [InlineData("_ = input.Reverse().Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().Contains(1);", "", "", "", "", false, "_model.SortKey++;")]
@@ -8496,6 +8581,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).Count();", "PANEF143")]
     [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).TryGetNonEnumeratedCount(out _);", "PANEF143")]
     [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).Any();", "", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Any(static value => value > 0);", "PANEF143", "")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Count(static value => value > 0);", "PANEF143", "")]
     [InlineData("_ = input.Reverse().OrderBy(_ => items[0].SortKey++).Any();", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("var branch = choice ? input.Reverse() : input.OrderBy(static value => value); _ = branch.OrderBy(_ => items[0].SortKey++).Any();",
         "", "", "", "", false, "_model.SortKey++;")]

@@ -290,13 +290,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         OperationKind.Invocation or OperationKind.DynamicInvocation or OperationKind.DynamicMemberReference
             or OperationKind.DynamicIndexerAccess or OperationKind.ObjectCreation or OperationKind.TypeParameterObjectCreation
-            or OperationKind.ArrayCreation or OperationKind.PropertyReference or OperationKind.Await or OperationKind.ArrayElementReference
+            or OperationKind.ArrayCreation or OperationKind.Await or OperationKind.ArrayElementReference
             or OperationKind.EventAssignment or OperationKind.DeconstructionAssignment or OperationKind.Interpolation => true,
         OperationKind.CollectionExpression => ((ICollectionExpressionOperation)operation).ConstructMethod is not null,
         OperationKind.RecursivePattern => ((IRecursivePatternOperation)operation).DeconstructSymbol is not null,
         OperationKind.ListPattern => ((IListPatternOperation)operation).LengthSymbol is IPropertySymbol length
             && (length.ContainingType.TypeKind == TypeKind.Interface || !length.DeclaringSyntaxReferences.IsEmpty),
         OperationKind.FieldReference => CanReadThrowingField((IFieldReferenceOperation)operation, mayInitialize),
+        OperationKind.PropertyReference => CanReadThrowingProperty((IPropertyReferenceOperation)operation),
         OperationKind.Conversion => CanThrow((IConversionOperation)operation),
         OperationKind.Unary => CanThrow((IUnaryOperation)operation),
         OperationKind.Binary => CanThrow((IBinaryOperation)operation),
@@ -307,9 +308,20 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool CanReadThrowingField(IFieldReferenceOperation reference, Func<IFieldSymbol, bool> mayInitialize) =>
         reference.Instance is { } receiver
-            ? receiver is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-                || !reference.Field.ContainingType.IsReferenceType
+            ? !HasContainingReceiver(receiver, reference.Field.ContainingType)
             : reference.Field.IsStatic && !reference.Field.IsConst && mayInitialize(reference.Field);
+
+    private bool CanReadThrowingProperty(IPropertyReferenceOperation reference)
+    {
+        var property = reference.Property.PartialImplementationPart ?? reference.Property;
+        return !property.IsReadOnly || !HasContainingReceiver(reference.Instance, property.ContainingType)
+            || property.GetMethod is not { } getter || QueryValue.DispatchesVirtually(getter)
+            || !getter.DeclaringSyntaxReferences.Any(syntax => syntax.GetSyntax(cancellationToken) is AccessorDeclarationSyntax
+            { Body: null, ExpressionBody: null, SemicolonToken.IsMissing: false });
+    }
+
+    private static bool HasContainingReceiver(IOperation? receiver, ITypeSymbol type) =>
+        receiver is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } && type.IsReferenceType;
 
     private bool CanThrow(IConversionOperation operation) =>
         operation.OperatorMethod is not null || CanOverflowConversion(operation) || CanFailCast(operation);
@@ -322,8 +334,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool CanThrow(IBinaryOperation operation) => CanThrowArithmetic(operation.OperatorKind, operation.OperatorMethod,
         operation.Type, operation.LeftOperand, operation.RightOperand, operation.IsLifted,
-        operation.IsChecked && operation.OperatorKind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply,
-        operation.ConstantValue.HasValue);
+        operation.IsChecked, operation.ConstantValue.HasValue);
 
     private static bool CanThrow(ICompoundAssignmentOperation operation) => CanThrowArithmetic(operation.OperatorKind, operation.OperatorMethod,
         operation.Type, operation.Target, operation.Value, operation.IsLifted, operation.IsChecked, folded: false);
@@ -4608,14 +4619,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         try
         {
             var reverse = call.Method.Name == "Reverse";
-            var countOnly = terminal?.Name is "TryGetNonEnumeratedCount" or "Count";
-            var firstOrLast = terminal?.Name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault";
-            var canCount = terminal?.Name == "Any" && CanCountBufferedSource(source, terminal, state);
+            var name = terminal?.Name;
+            var countOnly = name is "TryGetNonEnumeratedCount" or "Count";
+            var firstOrLast = name is "First" or "FirstOrDefault" or "Last" or "LastOrDefault";
+            var canCount = name == "Any" && CanCountBufferedSource(source, terminal!, state);
             if (call.Method.Name is "ThenBy" or "ThenByDescending")
             {
                 ApplyDeferredEffects(evaluator.InputOrigins(source, state), state, exceptional, terminal: terminal);
             }
-            else if (countOnly || terminal?.Name == "Any")
+            else if (countOnly || name == "Any")
             {
                 ApplyCollectionFastPath(terminal!, source, state, exceptional, readsElements: !countOnly, atMostOne: false);
             }
@@ -4626,7 +4638,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             else if (firstOrLast && terminal!.Parameters.All(parameter => parameter.Name != "predicate"))
             {
                 ApplyCollectionFastPath(terminal, source, state, exceptional, readsElements: true,
-                    atMostOne: terminal.Name is "Last" or "LastOrDefault");
+                    atMostOne: name is "Last" or "LastOrDefault");
             }
             else
             {
@@ -4635,7 +4647,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
             if (!reverse && !countOnly && !canCount)
             {
-                var count = terminal?.Name is "ToArray" or "ToList" && evaluator.KnownElementCount(source) is < 2 ? 0 : (int?)null;
+                var count = name is "ToArray" or "ToList" && evaluator.KnownElementCount(source) is < 2 ? 0 : (int?)null;
                 ApplyCallbackEffects(call, state, count, exceptional);
             }
         }
