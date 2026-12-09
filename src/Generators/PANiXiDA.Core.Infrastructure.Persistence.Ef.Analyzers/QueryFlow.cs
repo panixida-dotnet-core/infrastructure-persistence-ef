@@ -339,9 +339,21 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         var type = ArithmeticType(result);
-        return PersistenceSymbols.IsSpecialType(type, SpecialType.System_Decimal)
-            ? CanOverflowDecimalArithmetic(kind, left, right)
-            : CanFailDivision(kind, left, right) || (checkedRange && HasThrowingArithmetic(type));
+        var decimalArithmetic = PersistenceSymbols.IsSpecialType(type, SpecialType.System_Decimal);
+        return kind switch
+        {
+            BinaryOperatorKind.Add or BinaryOperatorKind.Subtract when decimalArithmetic => DecimalConstant(left) != 0m && DecimalConstant(right) != 0m,
+            BinaryOperatorKind.Multiply when decimalArithmetic => CanIncreaseMagnitude(DecimalConstant(left)) && CanIncreaseMagnitude(DecimalConstant(right)),
+            BinaryOperatorKind.Divide when decimalArithmetic => DecimalConstant(right) is not (<= -1m or >= 1m),
+            BinaryOperatorKind.Remainder when decimalArithmetic => DecimalConstant(right) is null or 0m,
+            _ => !decimalArithmetic && (CanFailDivision(kind, left, right) || (checkedRange && HasThrowingArithmetic(type)))
+        };
+
+        static bool CanIncreaseMagnitude(decimal? multiplier) => multiplier is not (>= -1m and <= 1m);
+
+        static decimal? DecimalConstant(IOperation operand) => operand.ConstantValue.Value as decimal?
+            ?? (operand is IConversionOperation { Conversion.IsNullable: true, OperatorMethod: null } lift
+                ? lift.Operand.ConstantValue.Value as decimal? : null);
     }
 
     private static bool CanThrow(IIncrementOrDecrementOperation operation)
@@ -408,26 +420,6 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return CanOverflowDecimalConversion(source, type)
             || evaluator.CanOverflowLiftedOrEnumConversion(conversion, source, type)
             || (conversion.IsChecked && conversion.Conversion.IsNumeric && HasThrowingArithmetic(type));
-    }
-
-    private static bool CanOverflowDecimalArithmetic(BinaryOperatorKind kind, IOperation left, IOperation right)
-    {
-        var first = DecimalConstant(left);
-        var second = DecimalConstant(right);
-        return kind switch
-        {
-            BinaryOperatorKind.Add or BinaryOperatorKind.Subtract => first != 0m && second != 0m,
-            BinaryOperatorKind.Multiply => CanIncreaseMagnitude(first) && CanIncreaseMagnitude(second),
-            BinaryOperatorKind.Divide => second is not (<= -1m or >= 1m),
-            BinaryOperatorKind.Remainder => second is null or 0m,
-            _ => false
-        };
-
-        static bool CanIncreaseMagnitude(decimal? multiplier) => multiplier is not (>= -1m and <= 1m);
-
-        static decimal? DecimalConstant(IOperation operand) => operand.ConstantValue.Value as decimal?
-            ?? (operand is IConversionOperation { Conversion.IsNullable: true, OperatorMethod: null } lift
-                ? lift.Operand.ConstantValue.Value as decimal? : null);
     }
 
     private static bool CanOverflowDecimalConversion(ITypeSymbol? source, ITypeSymbol? target) =>
@@ -606,6 +598,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         if (member is IFieldSymbol { ContainingType.IsTupleType: true } tupleField)
         {
+            var (root, offset) = QueryValue.TupleRoot(owner);
+            if (offset > 0 && root?.Type is INamedTypeSymbol { IsTupleType: true } tuple
+                && QueryValue.TupleElementIndex(tupleField) is var index && index >= 0)
+            {
+                owner = root;
+                tupleField = tuple.TupleElements[offset + index];
+            }
+
             member = TupleMember(tupleField);
         }
 
@@ -707,8 +707,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        var evidence = evaluator.Evaluate(value, input);
-        var origins = evaluator.Origins(value, input);
+        AssignMemberSlots(slots, evaluator.Evaluate(value, input), evaluator.Origins(value, input), state);
+    }
+
+    private static void AssignMemberSlots(ObjectMember[] slots, QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryState state)
+    {
         if (slots.Length == 1)
         {
             state.Assign(slots[0], evidence, origins);
@@ -1360,11 +1363,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             CopyTupleValues(tupleVariable, target.Type, value, state, input);
         }
 
-        if (target is IFieldReferenceOperation { Field.ContainingType.IsTupleType: true } field
-            && QueryValue.TupleVariable(field.Instance) is { } tupleReceiver && QueryValue.TupleElementIndex(field.Field) is var index && index >= 0)
+        if (target is IFieldReferenceOperation { Field.ContainingType.IsTupleType: true } field)
         {
-            var component = state.TupleStorage(tupleReceiver, index);
-            state.Assign(component, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
+            AssignTupleField(field, value, state, input);
         }
 
         if (target is IPropertyReferenceOperation indexer)
@@ -1395,6 +1396,41 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         else
         {
             state.AssignStorage(storage, evaluator.Evaluate(value, input), evaluator.Origins(value, input));
+        }
+    }
+
+    private void AssignTupleField(IFieldReferenceOperation field, IOperation? value, QueryState state, QueryState input)
+    {
+        var (root, offset) = QueryValue.TupleRoot(field.Instance);
+        var variable = QueryValue.TupleVariable(root);
+        var index = QueryValue.TupleElementIndex(field.Field);
+        if (index >= 0)
+        {
+            if (variable is not null)
+            {
+                state.Assign(state.TupleStorage(variable, offset + index), evaluator.Evaluate(value, input), evaluator.Origins(value, input));
+            }
+
+            return;
+        }
+
+        var tailOffset = QueryValue.TupleRestOffset(field.Field);
+        if (tailOffset >= 0 && root?.Type is INamedTypeSymbol { IsTupleType: true } tuple)
+        {
+            var start = offset + tailOffset;
+            var stored = input.Copy();
+            for (var component = start; component < tuple.TupleElements.Length; component++)
+            {
+                var evidence = TryTupleElement(value, component - start, stored, out var mapped, out var origins)
+                    ? mapped : QueryEvidence.None;
+
+                if (variable is not null)
+                {
+                    state.Assign(state.TupleStorage(variable, component), evidence, origins);
+                }
+
+                AssignMemberSlots(MemberSlots(tuple.TupleElements[component], root, stored), evidence, origins, state);
+            }
         }
     }
 
@@ -1964,38 +2000,39 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void ApplyTextFormatting(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var method = call.Method;
+        var name = method.Name;
         var isString = method.ContainingType.SpecialType == SpecialType.System_String && method.IsStatic;
-        switch (method.Name)
+        if (evaluator.ConvertsObjectToString(method) && call.Argument(0) is { } converted)
         {
-            case "ToString" when evaluator.ConvertsObjectToString(method) && call.Argument(0) is { } converted:
-                ApplyObjectStringConversion(call, converted, state, exceptional);
-                break;
-            case "Format" when isString:
-            case "AppendFormat" when evaluator.IsStringBuilder(method.ContainingType):
+            ApplyObjectStringConversion(call, converted, state, exceptional);
+        }
+        else if ((name == "Format" && isString) || (name == "AppendFormat" && evaluator.IsStringBuilder(method.ContainingType)))
+        {
+            ApplyCompositeFormatting(call, state, exceptional);
+        }
+        else if ((name is "Join" or "Concat" && isString) || (name == "AppendJoin" && evaluator.IsStringBuilder(method.ContainingType)))
+        {
+            ApplyStringJoining(call, state, exceptional);
+        }
+        else if (name is "Append" or "Insert" && evaluator.IsStringBuilder(method.ContainingType) && call.Argument("value") is { } value
+            && PersistenceSymbols.IsSpecialType(call.Parameter(value)?.Type, SpecialType.System_Object))
+        {
+            ApplyStringConversion(call.Operation, value, state, exceptional);
+        }
+        else if (name == "AppendFormatted" && evaluator.IsStringBuilderHandler(method.ContainingType) && call.Argument("value") is { } formatted)
+        {
+            ApplyStringConversion(call.Operation, formatted, state, exceptional, formatting: true);
+        }
+        else if (name is "Write" or "WriteLine" && evaluator.WritesFormattedText(call, state))
+        {
+            if (call.Argument("format") is not null)
+            {
                 ApplyCompositeFormatting(call, state, exceptional);
-                break;
-            case "Join" or "Concat" when isString:
-            case "AppendJoin" when evaluator.IsStringBuilder(method.ContainingType):
-                ApplyStringJoining(call, state, exceptional);
-                break;
-            case "Append" or "Insert" when evaluator.IsStringBuilder(method.ContainingType) && call.Argument("value") is { } value
-                && call.Parameter(value)?.Type.SpecialType == SpecialType.System_Object:
-                ApplyStringConversion(call.Operation, value, state, exceptional);
-                break;
-            case "AppendFormatted" when evaluator.IsStringBuilderHandler(method.ContainingType) && call.Argument("value") is { } formatted:
-                ApplyStringConversion(call.Operation, formatted, state, exceptional, formatting: true);
-                break;
-            case "Write" or "WriteLine" when evaluator.WritesFormattedText(call, state):
-                if (call.Argument("format") is not null)
-                {
-                    ApplyCompositeFormatting(call, state, exceptional);
-                }
-                else if (call.Argument("value") is { } text && call.Parameter(text)?.Type.SpecialType == SpecialType.System_Object)
-                {
-                    ApplyStringConversion(call.Operation, text, state, exceptional, formatting: true, allowsSpan: false);
-                }
-
-                break;
+            }
+            else if (call.Argument("value") is { } text && PersistenceSymbols.IsSpecialType(call.Parameter(text)?.Type, SpecialType.System_Object))
+            {
+                ApplyStringConversion(call.Operation, text, state, exceptional, formatting: true, allowsSpan: false);
+            }
         }
     }
 

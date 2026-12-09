@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Host;
 using Microsoft.CodeAnalysis.Text;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
@@ -752,6 +753,20 @@ public sealed class PersistenceCodeFixTests
         Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), id, key, value));
     }
 
+    [Theory(DisplayName = "A stale sealing diagnostic declines a nested, abstract or value declaration")]
+    [InlineData("internal abstract class Adapter;")]
+    [InlineData("internal sealed class Container { internal class Adapter; }")]
+    [InlineData("internal readonly struct Adapter;")]
+    public async Task StaleSealingForUnsupportedDeclaration(string source)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var root = (await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken))!;
+        var target = Assert.Single(root.DescendantNodes().OfType<TypeDeclarationSyntax>(), node => node.Identifier.ValueText == "Adapter");
+
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.Identifier.GetLocation(), "PANEF091", "SealType", "true"));
+    }
+
     [Fact(DisplayName = "A stale ILIKE diagnostic cannot rename a type in place of a missing invocation")]
     public async Task StaleInvocationAfterReplacement()
     {
@@ -801,6 +816,20 @@ public sealed class PersistenceCodeFixTests
         var solution = await ApplyAsync(Assert.IsAssignableFrom<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context)));
 
         Assert.Contains("internal sealed class Adapter", (await solution.GetDocument(document.Id)!.GetTextAsync(token)).ToString());
+    }
+
+    [Fact(DisplayName = "A stale diagnostic on a text-only workspace document offers no code fix")]
+    public async Task DeclinesDocumentWithoutSyntaxTree()
+    {
+        using var fallback = new AdhocWorkspace();
+        using var workspace = new AdhocWorkspace(new TextOnlyHost(fallback.Services));
+        var project = workspace.AddProject("Text project", TextOnlyHost.Language);
+        var document = workspace.AddDocument(project.Id, "Input.txt", SourceText.From("Adapter"));
+        var location = Location.Create(document.Name, new TextSpan(0, 7),
+            new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 7)));
+
+        Assert.False(document.SupportsSyntaxTree);
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PANEF091", "SealType", "true"));
     }
 
     private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, Location location, string id,
@@ -875,6 +904,31 @@ public sealed class PersistenceCodeFixTests
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
                 internal partial class OldRepository;
                 """));
+    }
+
+    private sealed class TextOnlyHost(HostWorkspaceServices fallback) : HostServices
+    {
+        internal const string Language = "PlainText";
+
+        protected override HostWorkspaceServices CreateWorkspaceServices(Workspace workspace) => new TextWorkspaceServices(this, workspace, fallback);
+
+        private sealed class TextWorkspaceServices(TextOnlyHost host, Workspace workspace, HostWorkspaceServices fallback) : HostWorkspaceServices
+        {
+            public override HostServices HostServices => host;
+            public override Workspace Workspace => workspace;
+            public override IEnumerable<string> SupportedLanguages => [Language];
+            public override bool IsSupported(string languageName) => languageName == Language;
+            public override HostLanguageServices GetLanguageServices(string languageName) => new TextLanguageServices(this, languageName);
+            public override TWorkspaceService? GetService<TWorkspaceService>() where TWorkspaceService : default => fallback.GetService<TWorkspaceService>();
+            public override IEnumerable<TLanguageService> FindLanguageServices<TLanguageService>(MetadataFilter filter) => [];
+        }
+
+        private sealed class TextLanguageServices(HostWorkspaceServices workspace, string language) : HostLanguageServices
+        {
+            public override HostWorkspaceServices WorkspaceServices => workspace;
+            public override string Language => language;
+            public override TLanguageService? GetService<TLanguageService>() where TLanguageService : default => default;
+        }
     }
 
     private sealed class DiagnosticProvider(ImmutableArray<Diagnostic> snapshot = default) : FixAllContext.DiagnosticProvider

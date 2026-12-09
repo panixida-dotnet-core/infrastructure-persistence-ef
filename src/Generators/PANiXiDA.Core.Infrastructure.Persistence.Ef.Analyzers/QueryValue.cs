@@ -484,7 +484,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool FormatsInterpolation(IInterpolationOperation operation) =>
-        operation.Parent is IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } text
+        operation.Parent is IInterpolatedStringOperation text && PersistenceSymbols.IsSpecialType(text.Type, SpecialType.System_String)
         && (text.Parent is not IConversionOperation conversion
             || (!PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.FormattableString"))
                 && !PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.IFormattable"))));
@@ -1404,6 +1404,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return -1;
     }
 
+    internal static int TupleRestOffset(IFieldSymbol field) =>
+        field is { Name: "Rest", CorrespondingTupleField: null, ContainingType.IsTupleType: true, Type: INamedTypeSymbol { IsTupleType: true } tail }
+            ? field.ContainingType.TupleElements.Length - tail.TupleElements.Length : -1;
+
+    internal static (IOperation? Root, int Offset) TupleRoot(IOperation? tuple)
+    {
+        var offset = 0;
+        while (tuple is IFieldReferenceOperation field && TupleRestOffset(field.Field) is var position && position >= 0)
+        {
+            offset += position;
+            tuple = field.Instance;
+        }
+
+        return (tuple, offset);
+    }
+
     private bool IsTupleZip(IMethodSymbol method) => method.Name == "Zip" && IsLinq(method.ContainingType)
         && method.Parameters.All(parameter => parameter.Name != "resultSelector");
 
@@ -1458,6 +1474,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         if (TupleVariable(tuple) is { } variable && state.TryGetTupleElement(variable, index, out evidence, out origins))
         {
+            return true;
+        }
+
+        if (tuple is not null && state.HasValue((tuple, index)))
+        {
+            evidence = state.Get((tuple, index));
+            origins = state.GetOrigins((tuple, index));
             return true;
         }
 
@@ -1628,21 +1651,50 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var method = call.Method;
         var owner = method.ContainingType;
-        return method.Name switch
+        var name = method.Name;
+        if (IsDictionaryInsertion(method))
         {
-            "Add" or "TryAdd" when method.Parameters.Length == 2 && IsDictionary(owner) => (call.Argument(1), null),
-            "Enqueue" or "Push" when IsQueueStackInsertion(method) => (call.Argument(0), null),
-            _ when IsLinkedListInsertion(method) => (call.Argument("value") ?? call.Argument("newNode") ?? call.Argument("node"), null),
-            "Add" when method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
-                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))) => (call.Argument(0), null),
-            "Insert" when IsList(owner) || IsNonGenericList(owner)
-                || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1")) => (call.Argument(1), null),
-            _ when IsListRangeInsertion(method) => (null, call.Argument("collection")),
-            "UnionWith" or "SymmetricExceptWith" when IsSet(owner) => (null, call.Argument("other")),
-            "SetValue" when owner.SpecialType == SpecialType.System_Array => (call.Argument("value"), null),
-            "Fill" when IsWritableSpan(owner) => (call.Argument("value"), null),
-            _ => default
-        };
+            return (call.Argument(1), null);
+        }
+
+        if (IsQueueStackInsertion(method))
+        {
+            return (call.Argument(0), null);
+        }
+
+        if (IsLinkedListInsertion(method))
+        {
+            return (call.Argument(method.Parameters.Length - 1), null);
+        }
+
+        if (name == "Add" && method.Parameters.Length == 1 && (IsList(owner) || IsSet(owner) || IsNonGenericList(owner)
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.ICollection`1"))))
+        {
+            return (call.Argument(0), null);
+        }
+
+        if (name == "Insert" && (IsList(owner) || IsNonGenericList(owner)
+            || PersistenceSymbols.IsDefinition(owner, module.Type("System.Collections.Generic.IList`1"))))
+        {
+            return (call.Argument(1), null);
+        }
+
+        if (IsListRangeInsertion(method))
+        {
+            return (null, call.Argument("collection"));
+        }
+
+        if (name is "UnionWith" or "SymmetricExceptWith" && IsSet(owner))
+        {
+            return (null, call.Argument("other"));
+        }
+
+        if ((name == "SetValue" && owner.SpecialType == SpecialType.System_Array) || (name == "Fill" && IsWritableSpan(owner)))
+        {
+            return (call.Argument("value"), null);
+        }
+
+        return default;
     }
 
     internal bool IsQueueStackInsertion(IMethodSymbol method) => method.Parameters.Length == 1 && method.Name switch
@@ -1657,8 +1709,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsLinkedListNodeResult(IMethodSymbol method) => IsLinkedList(method.ContainingType) && IsLinkedListNode(method.ReturnType);
 
-    internal IArgumentOperation? WrittenDictionaryKey(InvocationTarget call) =>
-        call.Method is { Name: "Add" or "TryAdd", Parameters.Length: 2 } && IsDictionary(call.Method.ContainingType) ? call.Argument(0) : null;
+    internal IArgumentOperation? WrittenDictionaryKey(InvocationTarget call) => IsDictionaryInsertion(call.Method) ? call.Argument(0) : null;
+
+    private bool IsDictionaryInsertion(IMethodSymbol method) =>
+        method is { Name: "Add" or "TryAdd", Parameters.Length: 2 } && IsDictionary(method.ContainingType);
 
     internal bool IsMaterializedCollection(ITypeSymbol? type)
     {
@@ -1918,10 +1972,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 => call.Argument(0),
             _ when IsBulkSetOperation(call.Method) => call.Argument("other"),
-            _ when IsAsyncSequenceTerminal(call.Method) => call.Source,
-            _ when IsImmutableArrayMaterializer(call.Method) => call.Source,
-            _ when (s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
-                && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions))) => call.Source,
+            _ when IsAsyncSequenceTerminal(call.Method) || IsImmutableArrayMaterializer(call.Method)
+                || ((s_eagerSequenceOperators.Contains(name) || s_elementOperators.Contains(name))
+                    && (IsLinq(owner) || PersistenceSymbols.IsDefinition(owner, module.Type(EfQueryableExtensions)))) => call.Source,
             _ => null
         };
 
@@ -2150,16 +2203,29 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private int? KnownInvocationElementCount(InvocationTarget call)
     {
         var method = call.Method;
-        return method.Name switch
+        var type = method.ContainingType;
+        if (method.Name == "Empty" && (type.SpecialType == SpecialType.System_Array
+            || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))))
         {
-            "Empty" when method.ContainingType.SpecialType == SpecialType.System_Array
-                || PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) => 0,
-            "Repeat" when IsRepeat(method) => RepeatCount(call),
-            "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable" when IsLinq(method.ContainingType) => KnownElementCount(call.Source),
-            "AsSpan" when IsMemoryExtension(method) => method.Parameters.Length == 1
-                ? KnownElementCount(call.Source) : PersistenceOperations.IntConstant(call.Argument("length")?.Value),
-            _ => null
-        };
+            return 0;
+        }
+
+        if (IsRepeat(method))
+        {
+            return RepeatCount(call);
+        }
+
+        if (method.Name is "AsEnumerable" or "AsQueryable" or "ToAsyncEnumerable" && IsLinq(type))
+        {
+            return KnownElementCount(call.Source);
+        }
+
+        if (method.Name != "AsSpan" || !IsMemoryExtension(method))
+        {
+            return null;
+        }
+
+        return method.Parameters.Length == 1 ? KnownElementCount(call.Source) : PersistenceOperations.IntConstant(call.Argument("length")?.Value);
     }
 
     private static bool IsAggregate(IMethodSymbol method) => method.Name is "Aggregate" or "AggregateAsync";
@@ -2204,8 +2270,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal ImmutableArray<CallbackArgument> CallbackArguments(InvocationTarget call, IArgumentOperation argument, QueryState state)
     {
-        if (call.Parameter(argument)?.OriginalDefinition is not { } callbackParameter
-            || CallbackSignature(callbackParameter.Type) is not { } signature)
+        var callbackParameter = call.Parameter(argument)?.OriginalDefinition;
+        if (callbackParameter is null || CallbackSignature(callbackParameter.Type) is not { } signature)
         {
             return [];
         }
@@ -2326,7 +2392,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var count = KnownElementCount(call.Source);
         if (DefaultOrderingType(call, state, count) is { } orderedType)
         {
-            if (IsNongenericArrayOrdering(call.Method))
+            if (call.Method.ContainingType.SpecialType == SpecialType.System_Array && !call.Method.IsGenericMethod)
             {
                 if (SourceComparisonMethod(orderedType, nongenericOnly: true) is { } comparison)
                 {
@@ -2616,9 +2682,6 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return elementTypes.Length == 1 ? elementTypes[0] : null;
     }
 
-    private static bool IsNongenericArrayOrdering(IMethodSymbol method) =>
-        method is { ContainingType.SpecialType: SpecialType.System_Array, IsGenericMethod: false, Name: "Sort" or "BinarySearch" };
-
     private bool BinarySearchCanCompare(InvocationTarget call)
     {
         var length = call.Argument("count") ?? call.Argument("length");
@@ -2701,12 +2764,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 : PersistenceSymbols.Equal(contract, comparerContract));
             foreach (var member in contracts.SelectMany(contract => contract.GetMembers().OfType<IMethodSymbol>()))
             {
-                var applicable = member.Name switch
-                {
-                    "Compare" or "CompareTo" or "Equals" => !hashesOnly,
-                    "GetHashCode" => !comparesOnly,
-                    _ => false
-                };
+                var applicable = member.Name is "Compare" or "CompareTo" or "Equals" ? !hashesOnly
+                    : member.Name == "GetHashCode" && !comparesOnly;
                 if (applicable && type.FindImplementationForInterfaceMember(member) is IMethodSymbol implementation
                     && SourceHelper(implementation, dispatchResolved: true) is not null)
                 {
@@ -2840,13 +2899,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private IArgumentOperation? BackingCollection(IObjectCreationOperation creation)
     {
-        if (IsReadOnlyCollection(creation.Type))
-        {
-            return creation.Arguments.FirstOrDefault(argument =>
-                argument.Parameter is { Ordinal: 0, Type.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_IList_T });
-        }
-
-        if (IsLinkedListNode(creation.Type))
+        if (IsReadOnlyCollection(creation.Type) || IsLinkedListNode(creation.Type))
         {
             return creation.Arguments.FirstOrDefault();
         }

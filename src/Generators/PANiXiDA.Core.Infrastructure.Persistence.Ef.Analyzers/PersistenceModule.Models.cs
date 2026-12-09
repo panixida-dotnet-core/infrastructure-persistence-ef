@@ -24,7 +24,7 @@ internal sealed partial class PersistenceModule
 
     private ImmutableArray<INamedTypeSymbol> FindConcreteTypes() =>
         [.. PersistenceSymbols.Types(Compilation.Assembly.GlobalNamespace).Where(type =>
-            type is { TypeKind: TypeKind.Class, IsAbstract: false })];
+            type.TypeKind == TypeKind.Class && !type.IsAbstract)];
 
     private static IEnumerable<string> SourceDirectories(INamedTypeSymbol type) => type.DeclaringSyntaxReferences
         .Select(reference => reference.SyntaxTree.FilePath)

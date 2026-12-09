@@ -27,7 +27,10 @@ public sealed class QueryValueTests
     [InlineData("Enumerable.Empty<int>().ToAsyncEnumerable()", 0)]
     [InlineData("Enumerable.Repeat(42, 3)", 3)]
     [InlineData("Enumerable.Repeat(42, length)", null)]
+    [InlineData("AsyncEnumerable.Repeat(count: 3, element: 42)", 3)]
+    [InlineData("Lookup.Repeat(42, 3)", null)]
     [InlineData("values.AsSpan(0, 1)", 1)]
+    [InlineData("MemoryExtensions.AsSpan(length: 0, array: values, start: 0)", 0)]
     [InlineData("values.AsSpan(0, length)", null)]
     [InlineData("values.AsSpan(0)", null)]
     [InlineData("(ReadOnlySpan<int>)new int[4]", 4)]
@@ -142,17 +145,22 @@ public sealed class QueryValueTests
     [Fact(DisplayName = "Varargs do not bind to a formal positional or named parameter")]
     public void BoundVarargParameters()
     {
-        var (_, operation) = BindExpression("Lookup.Vararg(values, __arglist(1, new Element()))", discardResult: false);
+        var (evaluator, operation) = BindExpression("Lookup.Vararg(values, __arglist(1, new Element()))", discardResult: false);
         var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
         var call = new QueryValue.InvocationTarget(invocation);
         var first = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument("first"));
         var variadic = invocation.Arguments.Where(argument => argument.Parameter is null).ToArray();
+        var state = new QueryState();
 
         Assert.NotEmpty(variadic);
         Assert.Same(first, call.Argument(0));
         Assert.Same(invocation.TargetMethod.Parameters[0], call.Parameter(first));
         Assert.Null(call.Argument(1));
-        Assert.All(variadic, argument => Assert.Null(call.Parameter(argument)));
+        Assert.All(variadic, argument =>
+        {
+            Assert.Null(call.Parameter(argument));
+            Assert.Empty(evaluator.CallbackArguments(call, argument, state));
+        });
     }
 
     [Theory(DisplayName = "Direct awaiting follows task wrappers and their exception flags")]
@@ -1166,6 +1174,7 @@ public sealed class QueryValueTests
                 internal static void WriteLine(object? value) { }
                 internal static System.Text.CompositeFormat Parse(string value) => System.Text.CompositeFormat.Parse(value);
                 internal static T[] Empty<T>() => [];
+                internal static IEnumerable<T> Repeat<T>(T value, int count) => [];
                 internal static Span<int> EmptySpan => [];
                 internal static IEnumerable<int> AsEnumerable(int[] values) => values;
                 internal static Span<int> AsSpan(int[] values) => values.AsSpan();

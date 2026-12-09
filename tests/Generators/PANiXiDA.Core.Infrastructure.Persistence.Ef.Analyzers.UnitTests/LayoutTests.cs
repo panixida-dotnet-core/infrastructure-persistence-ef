@@ -462,6 +462,10 @@ public sealed class LayoutTests
             {
                 public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
             }
+            internal readonly struct ValueMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
+            {
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
+            }
             """)]);
         var trees = compilation.SyntaxTrees.ToArray();
         compilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(trees[0].WithFilePath(mapperPath), trees[1].WithFilePath(sortingPath));

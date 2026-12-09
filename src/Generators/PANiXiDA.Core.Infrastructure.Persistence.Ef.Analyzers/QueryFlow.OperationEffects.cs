@@ -162,8 +162,9 @@ internal sealed partial class QueryFlow
                 var conversion = (IConversionOperation)operation;
                 if (conversion.OperatorMethod is { } conversionOperator && !evaluator.IsStorageViewConversion(conversion))
                 {
-                    var lifted = PersistenceSymbols.IsNullable(conversion.Operand.Type)
-                        && conversionOperator.Parameters[0].Type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T };
+                    var operatorParameterType = conversionOperator.Parameters[0].Type;
+                    var lifted = PersistenceSymbols.IsNullable(conversion.Operand.Type) && operatorParameterType.IsValueType
+                        && !PersistenceSymbols.IsNullable(operatorParameterType);
                     ApplyOperator(conversion, conversionOperator, state, [conversion.Operand], lifted, exceptional);
                 }
                 else if (UsesDynamicConversion(conversion) && !evaluator.IsStandardDynamicConversion(conversion, state))
@@ -279,6 +280,17 @@ internal sealed partial class QueryFlow
             {
                 state.Assign(field, tupleEvidence, tupleOrigins);
             }
+            else if (QueryValue.TupleRestOffset(field.Field) is var offset && offset >= 0)
+            {
+                var tail = (INamedTypeSymbol)field.Field.Type;
+                for (var component = 0; component < tail.TupleElements.Length; component++)
+                {
+                    if (TryTupleElement(tuple, offset + component, state, out var evidence, out var origins))
+                    {
+                        state.Assign(((IOperation)field, component), evidence, origins);
+                    }
+                }
+            }
         }
         else if (field.Field.Type.IsReferenceType)
         {
@@ -379,8 +391,8 @@ internal sealed partial class QueryFlow
             return;
         }
 
-        if (invocation is { IsImplicit: true, Syntax: WithExpressionSyntax, Instance: { } source }
-            && method is { Name: "<Clone>$", ContainingType.IsRecord: true })
+        if (invocation.IsImplicit && invocation.Syntax is WithExpressionSyntax && invocation.Instance is { } source
+            && method.Name == "<Clone>$" && method.ContainingType.IsRecord)
         {
             ApplyRecordCopy(invocation, method, source, state, exceptional);
             return;
@@ -399,7 +411,7 @@ internal sealed partial class QueryFlow
             return;
         }
 
-        if (invocation is { IsVirtual: true, Instance: { } instanceReceiver }
+        if (invocation.IsVirtual && invocation.Instance is { } instanceReceiver
             && ApplyVirtualCall(invocation, instanceReceiver, state, exceptional))
         {
             return;
