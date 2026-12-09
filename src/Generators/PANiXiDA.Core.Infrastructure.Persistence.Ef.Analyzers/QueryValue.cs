@@ -1405,7 +1405,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         var target = (field.CorrespondingTupleField ?? field).Name;
         for (var index = 0; index < elements.Length; index++)
         {
-            if ((elements[index].CorrespondingTupleField ?? elements[index]).Name == target)
+            if (elements[index].CorrespondingTupleField!.Name == target)
             {
                 return index;
             }
@@ -1843,7 +1843,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 case IConversionOperation { OperatorMethod: null }:
                     current = parent;
                     break;
-                case IInvocationOperation wrapper when wrapper.Instance == current && IsAwaitable(wrapper.TargetMethod.ContainingType)
+                case IInvocationOperation wrapper when IsAwaitable(wrapper.TargetMethod.ContainingType)
                     && wrapper.TargetMethod.Name is "ConfigureAwait" or "AsTask":
                     if (MaySuppressTaskExceptions(new InvocationTarget(wrapper)))
                     {
@@ -1979,7 +1979,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             _ when IsListRangeInsertion(call.Method) => call.Argument("collection"),
             "ForEach" when IsSynchronousParallel(call.Method) => call.Argument("source"),
             "WhenAll" or "WhenAny" or "WaitAll" when PersistenceSymbols.IsDefinition(owner, module.Type("System.Threading.Tasks.Task"))
-                && call.Method.Parameters.FirstOrDefault()?.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                && call.Method.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
                 => call.Argument(0),
             _ when IsBulkSetOperation(call.Method) => call.Argument("other"),
             _ when IsAsyncSequenceTerminal(call.Method) || IsImmutableArrayMaterializer(call.Method)
@@ -2413,7 +2413,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         if (collectionType is not null && (PersistenceOperations.IntConstant(call.Argument("count")?.Value) == 0
-            || PersistenceOperations.IsNullConstant(call.SecondInput?.Value)))
+            || PersistenceOperations.IsNullConstant(call.SecondInput!.Value)))
         {
             yield break;
         }
@@ -2878,7 +2878,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool EnumeratesCallbackResult(InvocationTarget call, IArgumentOperation argument) =>
-        IsFlatteningProjection(call.Method) && call.Parameter(argument)?.Name is "selector" or "collectionSelector";
+        IsFlatteningProjection(call.Method) && call.Parameter(argument)!.Name is "selector" or "collectionSelector";
 
     private bool IsDictionaryExtension(IMethodSymbol method) =>
         PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Generic.CollectionExtensions"));

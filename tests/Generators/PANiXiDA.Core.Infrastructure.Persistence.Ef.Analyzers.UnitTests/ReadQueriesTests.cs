@@ -1336,6 +1336,8 @@ public sealed class ReadQueriesTests
     [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "left", "")]
     [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "left", "PANEF143")]
     [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "right", "")]
+    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "right", "PANEF143")]
+    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "left", "")]
     [InlineData("MemoryExtensions.SequenceEqual(items.AsSpan(), new[] { new HeroReadModel() }.AsSpan(), comparer)", "right", "")]
     public async Task DistinctComparerOperands(string comparison, string operand, string expected)
     {
@@ -2202,6 +2204,8 @@ public sealed class ReadQueriesTests
     [InlineData("(HeroReadModel, int)? value = null; _ = $\"{value}\";", "SortKey++;", "")]
     [InlineData("_ = string.Concat(\"tuple\", (items[0], 0));", "SortKey++;", "PANEF143")]
     [InlineData("_ = string.Format(\"{0}\", (items[0], 0));", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = "hero: " + (items[0], 0);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = "hero: " + (new HeroReadModel(), 0);""", "SortKey++;", "")]
     [InlineData("""_ = string.Join<(HeroReadModel, int)>(",", new[] { (items[0], 0) });""", "SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = string.Concat(new[] { (items[0], 0) });", "SortKey++;", "PANEF143")]
     [InlineData("""var values = new[] { ((items[0], 0), 1) }; _ = string.Join(',', values);""", "SortKey++;", "PANEF143")]
@@ -4132,6 +4136,69 @@ public sealed class ReadQueriesTests
                 where TContract : IHeroMapper =>
                     GetByIdAsync<HeroReadModel, TMapper>(id, default);
             """, "", "internal interface IHeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>;");
+    }
+
+    [Fact(DisplayName = "EF helper metadata with weaker constraints still requires matching mapper and sorter types")]
+    public async Task UnconstrainedHelperArguments()
+    {
+        var library = PersistenceWorkspace.CompileReference("Alternative.Ef.Persistence", """
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Application.Querying;
+            using PANiXiDA.Core.Application.Querying.Pagination;
+
+            namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Read
+            {
+                public abstract class EfReadRepository<TContext, TId, TDbModel>
+                {
+                    protected Task<TModel?> GetByIdAsync<TModel, TMapper>(TId id) where TModel : class => throw new System.NotImplementedException();
+                    protected Task<PaginationResult<TModel>> GetPagedResultAsync<TModel, TMapper, TSorter>() => throw new System.NotImplementedException();
+                }
+            }
+            namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping
+            {
+                public interface IReadModelMapper<TId, TDbModel, TModel> where TModel : IReadModel;
+            }
+            namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting
+            {
+                public interface IReadModelSorting<TModel>;
+            }
+            """);
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Repository.cs", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using PANiXiDA.Core.Application.Persistence;
+            using PANiXiDA.Core.Application.Querying;
+            using PANiXiDA.Core.Application.Querying.Pagination;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
+
+            namespace Sample.Game.Infrastructure;
+            internal sealed record HeroReadModel : IReadModel;
+            internal sealed record OtherReadModel : IReadModel;
+            internal sealed class HeroDbModel;
+            internal sealed class OtherDbModel;
+            internal sealed class HeroMapper : IReadModelMapper<int, HeroDbModel, HeroReadModel>;
+            internal sealed class WrongId : IReadModelMapper<long, HeroDbModel, HeroReadModel>;
+            internal sealed class WrongDb : IReadModelMapper<int, OtherDbModel, HeroReadModel>;
+            internal sealed class WrongResult : IReadModelMapper<int, HeroDbModel, OtherReadModel>;
+            internal sealed class OtherSorter : IReadModelSorting<OtherReadModel>;
+            internal sealed class Repository : EfReadRepository<object, int, HeroDbModel>, IReadRepository<int>
+            {
+                public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
+                public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
+                public Task<HeroReadModel?> ById() => GetByIdAsync<HeroReadModel, WrongId>(0);
+                public Task<HeroReadModel?> ByDatabaseModel() => GetByIdAsync<HeroReadModel, WrongDb>(0);
+                public Task<HeroReadModel?> ByResult() => GetByIdAsync<HeroReadModel, WrongResult>(0);
+                public Task<PaginationResult<HeroReadModel>> Page() => GetPagedResultAsync<HeroReadModel, HeroMapper, OtherSorter>();
+            }
+            """)]);
+        var runtime = Assert.Single(compilation.References, reference =>
+            Path.GetFileNameWithoutExtension(reference.Display) == "PANiXiDA.Core.Infrastructure.Persistence.Ef");
+        var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(compilation.RemoveReferences(runtime).AddReferences(library),
+            new PersistenceWorkspace.Configuration(["query"]), compile: true);
+
+        Assert.Equal(["PANEF143", "PANEF145", "PANEF145", "PANEF145"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Fact(DisplayName = "An unrelated same-named repository helper cannot establish projection")]
@@ -8115,6 +8182,24 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Fact(DisplayName = "Recursive query iterators cannot hide a reachable unmapped element")]
+    public async Task RecursiveIteratorEvidence()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(int depth)
+            {
+                IEnumerable<HeroReadModel> Traverse(int remaining)
+                {
+                    var source = remaining <= 0 ? new[] { new HeroReadModel() } : Traverse(remaining - 1);
+                    foreach (var item in source) yield return item;
+                }
+
+                _ = {{Sorted}}.ToArray();
+                return Traverse(depth).ToArray();
+            }
+            """, "PANEF143,PANEF145");
+    }
+
     [Fact(DisplayName = "An unused result combined from mapped collections cannot validate a different returned collection")]
     public async Task UnusedCombinedResult()
     {
@@ -9132,6 +9217,10 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143", "return Math.Max(0, _model.SortKey);")]
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
+        "if (_counted) { _model.SortKey++; throw new InvalidOperationException(); } _counted = true;", "")]
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
+        "", "_model.SortKey++; throw new InvalidOperationException();")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
         int size = 1, string enumerate = "")
     {
@@ -9157,6 +9246,7 @@ public sealed class ReadQueriesTests
             internal sealed class TouchList : IList<int>
             {
                 private readonly HeroReadModel _model;
+                private bool _counted;
                 public TouchList(HeroReadModel model) => _model = model;
                 int ICollection<int>.Count { get { {{count}} return {{size}}; } }
                 int IList<int>.this[int index] { get { {{indexer}} return 1; } set { } }

@@ -912,7 +912,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var implementation = member is IPropertySymbol property ? property.GetMethod : member as IMethodSymbol;
         if (implementation is { } candidate && evaluator.ExactReceiverType(receiver, state) is { } actual)
         {
-            implementation = QueryValue.VirtualImplementation(actual, candidate) ?? candidate;
+            implementation = QueryValue.VirtualImplementation(actual, candidate);
         }
 
         if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
@@ -2429,7 +2429,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         if (!TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: resolved))
         {
-            if (virtualDispatch && (!resolved || implementation?.AssociatedSymbol is not IPropertySymbol property || !evaluator.IsAutoProperty(property))
+            if (virtualDispatch && (!resolved || implementation!.AssociatedSymbol is not IPropertySymbol property || !evaluator.IsAutoProperty(property))
                 && evaluator.CanRepresentElement(receiver!.Type))
             {
                 InvalidateExposedValue(receiver, state);
