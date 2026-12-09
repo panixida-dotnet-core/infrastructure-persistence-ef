@@ -3253,6 +3253,7 @@ public sealed class ReadQueriesTests
     [InlineData("""try { _ = string.Format((string)null!, items[0]); } catch (ArgumentNullException) { }""", "SortKey++;", "")]
     [InlineData("""_ = string.Format("{0}", items[0]);""", "_ = SortKey;", "")]
     [InlineData("""_ = string.Format("{1}", new object?[] { null, items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format("{0}", new object?[1]);""", "SortKey++;", "")]
     [InlineData("""string format = "{0}"; _ = string.Format(format, items[0]);""", "SortKey++;", "PANEF143")]
     [InlineData("""string format = pattern.Length > 0 ? "{1}" : "{0}"; _ = string.Format(format, items[0], new HeroReadModel());""", "SortKey++;", "PANEF143")]
     [InlineData("""_ = string.Format("{{{0}}}", items[0]);""", "SortKey++;", "PANEF143")]
@@ -3475,6 +3476,45 @@ public sealed class ReadQueriesTests
                 public override string ToString() { {{effect}} throw new InvalidOperationException(); }
             }
             """);
+    }
+
+    [Theory(DisplayName = "An opaque formatter result can fall back to the actual supplied model")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task FormatterResultFromMetadata(string value, string expected)
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System;
+            namespace Sample.External;
+            public static class Formats
+            {
+                public static void Choose(ref string? output) => output = Environment.TickCount < 0 ? null : "custom";
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _ = string.Format(new Formatter(), "{0}", {{value}});
+                return items;
+            }
+            """, expected, """
+            internal sealed class Formatter : IFormatProvider, ICustomFormatter
+            {
+                public object GetFormat(Type? formatType) => this;
+                public string Format(string? format, object? argument, IFormatProvider? provider)
+                {
+                    string? output = "custom";
+                    Sample.External.Formats.Choose(ref output);
+                    return output!;
+                }
+            }
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public override string ToString() { SortKey++; return "hero"; }
+            }
+            """, references: reference);
     }
 
     [Theory(DisplayName = "An opaque custom formatter may change a shared element passed to it")]
@@ -7650,6 +7690,33 @@ public sealed class ReadQueriesTests
     public async Task CombinedDelegateEffects(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {body} return query.ToArray(); }}", expected);
+    }
+
+    [Theory(DisplayName = "Removing a delegate preserves effects of remaining known callbacks alongside an opaque target")]
+    [InlineData("", "")]
+    [InlineData("handler += () => query = " + Project + ";", "PANEF143")]
+    public async Task RemoveFromOpaqueDelegate(string addition, string expected)
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System;
+            namespace Sample.External;
+            public static class Delegates
+            {
+                public static void Replace(ref Action? handler) => handler = static () => { };
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{Sorted}};
+                Action? handler = null;
+                Sample.External.Delegates.Replace(ref handler);
+                {{addition}}
+                handler -= static () => { };
+                handler?.Invoke();
+                return query.ToArray();
+            }
+            """, expected, references: reference);
     }
 
     [Theory(DisplayName = "A combined delegate returns the result of its last target")]

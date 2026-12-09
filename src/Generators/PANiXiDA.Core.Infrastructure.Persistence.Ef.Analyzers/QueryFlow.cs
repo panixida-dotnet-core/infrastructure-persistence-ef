@@ -745,8 +745,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             IPropertyReferenceOperation property when (property.Property.Type.IsReferenceType || UsesValueMemberStorage(property.Property.Type))
                 && evaluator.IsAutoProperty(property.Property)
                 => (property.Property, property.Instance),
-            IEventReferenceOperation reference when evaluator.IsFieldLikeEvent(reference.Event)
-                => (reference.Event, reference.Instance),
+            IEventReferenceOperation reference => (evaluator.GetFieldLikeEvent(reference.Event), reference.Instance),
             _ => (null, null)
         };
         if (member is null)
@@ -1984,7 +1983,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        if (type.BaseType is { IsRecord: true } parent)
+        var parent = type.BaseType!;
+        if (parent.IsRecord)
         {
             ApplyRecordPrinting(parent, actualType, call, receiver, state, exceptional, element);
         }
@@ -2544,7 +2544,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             symbol = implementation;
         }
 
-        return evaluator.IsFieldLikeEvent(symbol) ? symbol : null;
+        return evaluator.GetFieldLikeEvent(symbol);
     }
 
     private void ApplyDynamicMemberRead(IDynamicMemberReferenceOperation operation, IOperation receiver, QueryState state, QueryState? exceptional)
@@ -4676,24 +4676,35 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             var localCallback = evaluator.IsDeferredCallbackApi(call.Method) && evaluator.ExecutesCallbacksLocally(call, state);
             var tupleSource = CapturesTupleInputs(call, state);
             var chunkSource = evaluator.IsChunk(call.Method) ? source : null;
-            if (localCallback || tupleSource || chunkSource is not null)
+            var visitInputsImmediately = localCallback || tupleSource;
+            if (visitInputsImmediately || chunkSource is not null)
             {
-                foreach (var input in evaluator.InputOrigins(source, state).Where(IsDeferredOrigin))
+                foreach (var input in evaluator.InputOrigins(source, state))
                 {
-                    VisitOperation(input);
+                    if (IsDeferredOrigin(input))
+                    {
+                        VisitOperation(input);
+                    }
                 }
             }
 
-            foreach (var input in evaluator.DeferredSecondarySources(call)
-                .SelectMany(source => evaluator.Origins(source, state)).Where(IsDeferredOrigin))
+            foreach (var argument in evaluator.DeferredSecondarySources(call))
             {
-                if (localCallback || tupleSource)
+                foreach (var input in evaluator.Origins(argument, state))
                 {
-                    VisitOperation(input);
-                }
-                else
-                {
-                    pending.Enqueue(input);
+                    if (!IsDeferredOrigin(input))
+                    {
+                        continue;
+                    }
+
+                    if (visitInputsImmediately)
+                    {
+                        VisitOperation(input);
+                    }
+                    else
+                    {
+                        pending.Enqueue(input);
+                    }
                 }
             }
 

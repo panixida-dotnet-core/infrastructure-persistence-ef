@@ -412,6 +412,88 @@ public sealed class QueryValueTests
         Assert.Empty(comparers);
     }
 
+    [Fact(DisplayName = "The implicit constructor of a source root type preserves an independent result")]
+    public void SourceRootConstruction()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Root.cs", """
+            namespace System
+            {
+                public class Object { }
+                public struct Void { }
+                public struct Boolean { }
+                public struct Int32 { }
+                public class ValueType { }
+            }
+
+            internal static class Reader
+            {
+                internal static object Read(object result)
+                {
+                    _ = new object();
+                    return result;
+                }
+            }
+            """)]).RemoveAllReferences();
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var declaration = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var model = compilation.GetSemanticModel(tree);
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(declaration, cancellation));
+        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(model.GetOperation(declaration, cancellation));
+        var constructor = Assert.Single(body.Descendants().OfType<IObjectCreationOperation>()).Constructor;
+        Assert.NotNull(constructor);
+        Assert.True(constructor.IsImplicitlyDeclared);
+        Assert.Null(constructor.ContainingType.BaseType);
+        var state = new QueryState();
+        state.Assign(Assert.Single(method.Parameters), QueryEvidence.Both, []);
+
+        var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
+
+        Assert.Equal(QueryEvidence.Both, evidence);
+    }
+
+    [Fact(DisplayName = "An extra storage field on a source tuple does not replace its declared components")]
+    public void ExtraTupleFieldPreservesComponentEvidence()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Tuple.cs", """
+            namespace System
+            {
+                public struct ValueTuple<T1, T2>
+                {
+                    public T1 Item1;
+                    public T2 Item2;
+                    public int Extra;
+                    public ValueTuple(T1 item1, T2 item2) { Item1 = item1; Item2 = item2; Extra = 0; }
+                }
+            }
+
+            internal static class Reader
+            {
+                internal static object[] Read(object[] result)
+                {
+                    var pair = (Items: result, Flag: 1);
+                    pair.Extra = 2;
+                    return pair.Items;
+                }
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var declaration = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var semantic = compilation.GetSemanticModel(tree);
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation));
+        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation));
+        var field = Assert.Single(body.Descendants().OfType<IFieldReferenceOperation>(), reference => reference.Field.Name == "Extra");
+        Assert.True(field.Field.ContainingType.IsTupleType);
+        var state = new QueryState();
+        state.Assign(Assert.Single(method.Parameters), QueryEvidence.Both, []);
+
+        var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
+
+        Assert.Equal(QueryEvidence.Both, evidence);
+    }
+
     [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
     [InlineData("$\"{values[0]}\"", true)]
     [InlineData("(object)$\"{values[0]}\"", true)]

@@ -95,7 +95,7 @@ internal sealed partial class QueryFlow
                 break;
             case OperationKind.EventReference:
                 var reference = (IEventReferenceOperation)operation;
-                if (ReadsMember(reference) && evaluator.IsFieldLikeEvent(reference.Event))
+                if (ReadsMember(reference) && evaluator.GetFieldLikeEvent(reference.Event) is not null)
                 {
                     ReadMember(reference, reference.Event, reference.Instance, state);
                 }

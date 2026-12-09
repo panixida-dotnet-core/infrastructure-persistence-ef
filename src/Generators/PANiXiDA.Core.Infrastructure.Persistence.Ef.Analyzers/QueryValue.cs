@@ -2136,9 +2136,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool DeferredReadsEnumeratedElements(IMethodSymbol method) => IsLinq(method.ContainingType)
         && s_deferredElementReaders.Contains(method.Name);
 
-    internal bool IsFieldLikeEvent(IEventSymbol symbol) => symbol.DeclaringSyntaxReferences.Any(reference =>
+    internal IEventSymbol? GetFieldLikeEvent(IEventSymbol symbol) => symbol.DeclaringSyntaxReferences.Any(reference =>
         module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree)
-        && reference.GetSyntax() is VariableDeclaratorSyntax { Parent.Parent: EventFieldDeclarationSyntax });
+        && reference.GetSyntax() is VariableDeclaratorSyntax { Parent.Parent: EventFieldDeclarationSyntax }) ? symbol : null;
 
     internal int? EagerCallbackCount(InvocationTarget call)
     {
@@ -2509,7 +2509,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         records = (records ?? ImmutableHashSet.Create<INamedTypeSymbol>(SymbolEqualityComparer.Default)).Add(type.OriginalDefinition);
-        if (type.BaseType is { IsRecord: true } parent)
+        var parent = type.BaseType!;
+        if (parent.IsRecord)
         {
             foreach (var callback in DefaultComponentComparers(parent, hashes, compares, ordered: false, components, records, isBaseCall: true))
             {
@@ -3009,9 +3010,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool HasDeferredSecondarySources(IMethodSymbol method) => IsDeferredLinqSequence(method)
         && method.OriginalDefinition.Parameters.Skip(1).Any(parameter => IsLinqSequence(parameter.Type));
 
-    internal IEnumerable<IArgumentOperation> DeferredSecondarySources(InvocationTarget call) => HasDeferredSecondarySources(call.Method)
-        ? call.Operation.Arguments.Where(argument => call.Parameter(argument) is { Ordinal: > 0 } parameter
-            && IsLinqSequence(parameter.OriginalDefinition.Type))
+    internal ImmutableArray<IArgumentOperation> DeferredSecondarySources(InvocationTarget call) => HasDeferredSecondarySources(call.Method)
+        ? [.. call.Operation.Arguments.Where(argument => call.Parameter(argument) is { Ordinal: > 0 } parameter
+            && IsLinqSequence(parameter.OriginalDefinition.Type))]
         : [];
 
     private bool IsLinqSequence(ITypeSymbol type) => type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
