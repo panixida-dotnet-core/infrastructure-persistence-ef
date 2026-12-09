@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
@@ -35,8 +36,52 @@ public sealed class QueryStateTests
 
         state.BindStorageTargets(reference, []);
 
+        Assert.False(state.HasStorageTargets(reference));
         Assert.Equal(QueryEvidence.None, state.Get(reference));
         Assert.Empty(state.GetOrigins(reference));
+    }
+
+    [Theory(DisplayName = "A local function inherits the nearest bound receiver or keeps an unbound receiver unknown")]
+    [InlineData(null)]
+    [InlineData("outer")]
+    [InlineData("local")]
+    public void ReceiverBindingInNestedScopes(string? scope)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create("QueryReceivers", [("Receiver.cs", """
+            internal sealed class Receiver
+            {
+                internal Receiver Read()
+                {
+                    Receiver Current() => this;
+                    return Current();
+                }
+            }
+            """)]);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var outer = ControlFlowGraph.Create(method, compilation.GetSemanticModel(tree), cancellation)!;
+        var nested = outer.GetLocalFunctionControlFlowGraph(Assert.Single(outer.LocalFunctions), cancellation);
+        var instance = Assert.Single(nested.Blocks.Where(block => block.BranchValue is not null)).BranchValue!;
+        var state = new QueryState();
+        state.UseScope(nested);
+        if (scope is not null)
+        {
+            state.AssignReceiver(outer, QueryEvidence.Mapped, [outer.OriginalOperation]);
+            if (scope == "local")
+            {
+                state.AssignReceiver(nested, QueryEvidence.Sorted, [nested.OriginalOperation]);
+            }
+        }
+
+        var expected = scope switch
+        {
+            "outer" => (QueryEvidence.Mapped, outer.OriginalOperation),
+            "local" => (QueryEvidence.Sorted, nested.OriginalOperation),
+            _ => (QueryEvidence.None, instance)
+        };
+        Assert.Equal(expected.Item1, state.ReceiverEvidence());
+        Assert.Same(expected.Item2, Assert.Single(state.ReceiverOrigins(instance)));
     }
 
     [Theory(DisplayName = "Fixed-point equality includes pending completion effects and ordered task groups")]

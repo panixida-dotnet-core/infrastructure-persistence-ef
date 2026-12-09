@@ -135,9 +135,7 @@ internal static class ReadQueries
         Location? declaration = null)
     {
         var graph = ControlFlowGraph.Create(body, token);
-        var initial = declaration is null ? null : new QueryState();
-        initial?.AssignReceiver(graph, QueryEvidence.None, [body]);
-        var evidence = QueryFlow.Analyze(graph, evaluator, token, initial);
+        var evidence = QueryFlow.Analyze(graph, evaluator, token);
         if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted) || !PreservesIteratorOrder(body, token)))
         {
             report(Diagnostic.Create(PersistenceRules.QuerySorting, location, declaration is null ? [] : [declaration], properties: null,

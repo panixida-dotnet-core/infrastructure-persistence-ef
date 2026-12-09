@@ -173,6 +173,87 @@ public sealed class QueryValueTests
         });
     }
 
+    [Theory(DisplayName = "List ranges copy elements while storage view slices and ordinary list calls do not")]
+    [InlineData("new List<int>(values).GetRange(0, 1)", true)]
+    [InlineData("new List<int>(values).Slice(0, 1)", true)]
+    [InlineData("new Memory<int>(values).Slice(0, 1)", false)]
+    [InlineData("new List<int>(values).FindAll(static value => value > 0)", false)]
+    public void ListRangeMethods(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.IsListSlice(invocation.TargetMethod));
+    }
+
+    [Theory(DisplayName = "List count recognition follows the declaring symbol")]
+    [InlineData("new List<int>(values).Count", true)]
+    [InlineData("new Queue<int>(values).Count", false)]
+    [InlineData("new Memory<int>(values).Length", false)]
+    public void ListCountProperties(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var property = Assert.IsAssignableFrom<IPropertyReferenceOperation>(operation);
+
+        Assert.Equal(expected, evaluator.IsListCount(property.Property));
+    }
+
+    [Theory(DisplayName = "Dictionary materialization follows the bound Enumerable overload")]
+    [InlineData("values.ToDictionary(static value => value)", true)]
+    [InlineData("values.ToDictionary(static value => value, static value => value.ToString())", true)]
+    [InlineData("Lookup.ToDictionary<int>(values)", false)]
+    [InlineData("Lookup.ToDictionary<int, string>(values)", false)]
+    public void DictionaryMaterializerOverloads(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.IsEnumerableToDictionary(invocation.TargetMethod));
+    }
+
+    [Theory(DisplayName = "Stored collection comparers run only for key and set operations that use them")]
+    [InlineData("new HashSet<int>().Add(0)", true)]
+    [InlineData("new HashSet<int>().UnionWith(values)", true)]
+    [InlineData("new HashSet<int>().EnsureCapacity(10)", false)]
+    [InlineData("new Dictionary<int, string>().ContainsKey(0)", true)]
+    [InlineData("new Dictionary<int, string>().ContainsValue(string.Empty)", false)]
+    [InlineData("new List<int>().Contains(0)", false)]
+    [InlineData("Enumerable.Contains(values, 0)", false)]
+    public void StoredComparerMethods(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.UsesStoredComparer(invocation.TargetMethod));
+    }
+
+    [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
+    [InlineData("$\"{values[0]}\"", true)]
+    [InlineData("(object)$\"{values[0]}\"", true)]
+    [InlineData("(IFormattable)$\"{values[0]}\"", false)]
+    [InlineData("(FormattableString)$\"{values[0]}\"", false)]
+    public void InterpolatedStringFormatting(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var interpolation = Assert.Single(operation.DescendantsAndSelf().OfType<IInterpolationOperation>());
+
+        Assert.Equal(expected, evaluator.FormatsInterpolation(interpolation));
+    }
+
+    [Theory(DisplayName = "Only a bound HashCode combination or accumulation hashes input elements")]
+    [InlineData("HashCode.Combine(new Element(), new Element())", true)]
+    [InlineData("new HashCode().Add(new Element())", true)]
+    [InlineData("new HashCode().Add(new Element(), EqualityComparer<Element>.Default)", true)]
+    [InlineData("new HashCode().ToHashCode()", false)]
+    [InlineData("Lookup.Combine(new Element(), new Element())", false)]
+    public void ArgumentHashingMethods(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression, discardResult: false);
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.HashesArguments(invocation.TargetMethod));
+    }
+
     [Theory(DisplayName = "Direct awaiting follows task wrappers and their exception flags")]
     [InlineData("await Work();", true)]
     [InlineData("await (Task)Work();", true)]
@@ -249,6 +330,8 @@ public sealed class QueryValueTests
     [InlineData("values.Clone()", true)]
     [InlineData("System.Runtime.CompilerServices.RuntimeHelpers.GetSubArray(values, 0..1)", true)]
     [InlineData("System.Collections.Immutable.ImmutableArray.CreateRange(values)", true)]
+    [InlineData("System.Collections.Immutable.ImmutableArray.ToImmutableArray((ReadOnlySpan<int>)values)", true)]
+    [InlineData("System.Collections.Immutable.ImmutableArray.CreateRange(System.Collections.Immutable.ImmutableArray.Create(1), static value => value.ToString())", false)]
     [InlineData("values.ToDictionary(static value => value)", true)]
     [InlineData("values.ToLookup(static value => value, static value => value + 1)", false)]
     [InlineData("new Lookup().ToArray()", false)]
@@ -607,6 +690,7 @@ public sealed class QueryValueTests
     [InlineData("new HashSet<int>().UnionWith(values)", "other")]
     [InlineData("new SortedSet<int>().IntersectWith(values)", "other")]
     [InlineData("Parallel.ForEach(values, static _ => { })", "source")]
+    [InlineData("Task.WaitAll((IEnumerable<Task>)new[] { Task.CompletedTask }, default)", "tasks")]
     [InlineData("Task.WhenAll((IEnumerable<Task>)new[] { Task.CompletedTask })", "tasks")]
     [InlineData("Task.WhenAll(new[] { Task.CompletedTask })", "")]
     [InlineData("Task.WhenAny((IEnumerable<Task>)new[] { Task.CompletedTask })", "tasks")]
@@ -1226,6 +1310,7 @@ public sealed class QueryValueTests
                 internal static IEnumerable<int> AsEnumerable(int[] values) => values;
                 internal static Span<int> AsSpan(int[] values) => values.AsSpan();
                 internal static T Identity<T>(T value) => value;
+                internal static int Combine<T>(T first, T second) => 0;
                 internal static void Vararg(int[] first, __arglist) { }
                 internal int[] ToArray() => [];
                 internal int[] FindAll(Predicate<int> predicate) => [];
@@ -1244,6 +1329,8 @@ public sealed class QueryValueTests
                 }
                 internal static int[] GetSubArray(int[] source, Range range) => [];
                 internal static T[] CreateRange<T>(T[] source) => [];
+                internal static T[] ToDictionary<T>(T[] source) => source;
+                internal static T[] ToDictionary<T, TValue>(T[] source) => source;
                 internal static KeyValuePair<int, string> Create(int key, string value) => new(key, value);
                 internal int Count => 0;
                 internal int this[int index] => index;

@@ -5061,6 +5061,25 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel? Read(HeroReadModel candidate) {{ {body} }}", expected);
     }
 
+    [Theory(DisplayName = "Set lookup writes projection evidence to a field or a reference property")]
+    [InlineData(Project, "_matched", "")]
+    [InlineData(Project, "Matched", "")]
+    [InlineData("new[] { candidate }.AsQueryable()", "_matched", "PANEF145")]
+    [InlineData("new[] { candidate }.AsQueryable()", "Matched", "PANEF145")]
+    public async Task SetLookupMemberOutput(string source, string output, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private HeroReadModel _matched = null!;
+            private ref HeroReadModel Matched => ref _matched;
+
+            public HeroReadModel? Read(HeroReadModel candidate)
+            {
+                var set = {{source}}.ToHashSet();
+                return set.TryGetValue(candidate, out {{output}}) ? _matched : null;
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "A collection expression targeting a set retains mapping without inheriting ordering")]
     [InlineData("SortedSet", Sorted, "PANEF143")]
     [InlineData("HashSet", Sorted, "PANEF143")]
@@ -5397,6 +5416,27 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "An array recovered into an instance field still has its original aliases")]
+    [InlineData("items", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[1]", "")]
+    public async Task RecoveredArraySegmentField(string backing, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private ArraySegment<HeroReadModel> _segment;
+
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                if (MemoryMarshal.TryGetArray<HeroReadModel>({{backing}}, out _segment))
+                {
+                    _segment.Array![0] = new();
+                }
+
+                return items;
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
     [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
     [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
@@ -5647,6 +5687,59 @@ public sealed class ReadQueriesTests
                 }
                 try { Update(); } catch (NullReferenceException) { }
                 return current.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Writing through a ref property executes its getter before the write")]
+    [InlineData("Reference = 0;", "PANEF143")]
+    [InlineData("Ordinary = 0;", "")]
+    public async Task ReferencePropertyGetterEffects(string statement, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private HeroReadModel[] _items = [];
+            private int _storage;
+
+            private ref int Reference
+            {
+                get { Array.Reverse(_items); return ref _storage; }
+            }
+
+            private int Ordinary
+            {
+                get { Array.Reverse(_items); return _storage; }
+                set { }
+            }
+
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _items = items;
+                {{statement}}
+                return items;
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "A ref property writes the evidence in the storage returned by its getter")]
+    [InlineData(Sorted, "Reference = " + Project + ";", "_stored", "PANEF143")]
+    [InlineData(Project, "Reference = " + Sorted + ";", "_stored", "")]
+    [InlineData(Sorted, "ref var alias = ref Reference; alias = " + Project + ";", "_stored", "PANEF143")]
+    [InlineData(Sorted, "", "ReadOnlyReference", "")]
+    [InlineData(Sorted, "", "_stored", "")]
+    [InlineData(Sorted, "", "this._stored", "")]
+    public async Task ReferencePropertyQueryStorage(string initial, string assignment, string returned, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private IQueryable<HeroReadModel> _stored = null!;
+            private ref IQueryable<HeroReadModel> Reference => ref _stored;
+            private ref readonly IQueryable<HeroReadModel> ReadOnlyReference => ref _stored;
+
+            public HeroReadModel[] Read()
+            {
+                _stored = {{initial}};
+                {{assignment}}
+                return {{returned}}.ToArray();
             }
             """, expected);
     }
@@ -8939,6 +9032,21 @@ public sealed class ReadQueriesTests
             {
                 var lazy = new Lazy<IQueryable<HeroReadModel>>(() => {{query}});
                 _ = lazy.Value;
+                return lazy.Value.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Every possible factory for a returned lazy query must supply evidence")]
+    [InlineData("factory", "PANEF143,PANEF145")]
+    [InlineData("() => " + Sorted, "")]
+    [InlineData("() => " + Project, "PANEF143")]
+    public async Task AlternativeLazyFactoryQuery(string alternative, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice, Func<IQueryable<HeroReadModel>> factory)
+            {
+                var lazy = new Lazy<IQueryable<HeroReadModel>>(choice ? () => {{Sorted}} : {{alternative}});
                 return lazy.Value.ToArray();
             }
             """, expected);

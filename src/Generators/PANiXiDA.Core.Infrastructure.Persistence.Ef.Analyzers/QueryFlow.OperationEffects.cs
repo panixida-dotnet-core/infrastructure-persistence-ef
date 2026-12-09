@@ -292,7 +292,7 @@ internal sealed partial class QueryFlow
                 }
             }
         }
-        else if (field.Field.Type.IsReferenceType)
+        else if (field.Field.Type.IsReferenceType || UsesValueMemberStorage(field.Type))
         {
             ReadMember(field, field.Field, field.Instance, state);
         }
@@ -456,7 +456,7 @@ internal sealed partial class QueryFlow
 
         if (evaluator.IsLazyType(creation.Type))
         {
-            var factories = evaluator.LazyFactory(creation) is { } factory ? evaluator.CallableOrigins(factory, state) : [];
+            var factories = QueryValue.LazyFactory(creation) is { } factory ? evaluator.CallableOrigins(factory, state) : [];
             state.Assign(new LazyFactory(creation), QueryEvidence.Both, factories);
             state.Forget(new LazyValue(creation));
             state.Forget(new LazyInitialized(creation));

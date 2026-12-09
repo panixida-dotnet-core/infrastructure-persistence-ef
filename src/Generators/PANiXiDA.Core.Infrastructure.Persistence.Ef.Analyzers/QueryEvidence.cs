@@ -145,7 +145,7 @@ internal sealed class QueryState
 
     internal (QueryEvidence Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
         operation is IAwaitOperation or IInvocationOperation or IPropertyReferenceOperation or IEventReferenceOperation or IDynamicMemberReferenceOperation
-            or IFieldReferenceOperation { Field.Type.IsReferenceType: true }
+            or IFieldReferenceOperation
             or ICollectionExpressionOperation { ConstructMethod.IsStatic: true }
             or IPatternOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
             or IConversionOperation { OperatorMethod: not null }
@@ -241,6 +241,8 @@ internal sealed class QueryState
     internal void UnbindStorage(object target) => _references.Remove(Key(target));
 
     internal void BindStorageTargets(object target, ImmutableHashSet<object> locations) => _references[Key(target)] = locations;
+
+    internal bool HasStorageTargets(object target) => _references.TryGetValue(Key(target), out var locations) && !locations.IsEmpty;
 
     internal void StoreElement(IOperation element, QueryEvidence evidence, ImmutableHashSet<IOperation> collections)
     {

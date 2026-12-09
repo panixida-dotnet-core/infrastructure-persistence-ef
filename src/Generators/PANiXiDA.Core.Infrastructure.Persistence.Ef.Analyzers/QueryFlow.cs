@@ -36,8 +36,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
     {
+        initial ??= new QueryState();
+        initial.AssignReceiver(graph, QueryEvidence.None, [graph.OriginalOperation]);
         return new QueryFlow(graph, evaluator, cancellationToken, new Functions())
-            .AnalyzeRegion(graph.Root, initial ?? new QueryState(), validateReturnedSequences: true).Returns
+            .AnalyzeRegion(graph.Root, initial, validateReturnedSequences: true).Returns
             ?? QueryEvidence.Both;
     }
 
@@ -195,7 +197,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 Assign(output, branch, value);
                 if (returnsReference)
                 {
-                    output.BindStorage(branch, Storage(value));
+                    output.BindStorageTargets(branch, StorageLocations(value, output));
                 }
             }
 
@@ -1224,7 +1226,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private ImmutableHashSet<object> StorageLocations(IOperation operation, QueryState state)
     {
-        if (Storage(operation) is { } storage)
+        if (ResolvedStorage(operation, state) is { } storage)
         {
             return state.StorageTargets(storage);
         }
@@ -1239,6 +1241,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             _ => []
         };
     }
+
+    private object? ResolvedStorage(IOperation operation, QueryState state) => Storage(operation)
+        ?? (operation is IPropertyReferenceOperation property && state.HasStorageTargets(property) ? property : null);
 
     private void BindStorage(QueryState state, object target, IOperation source, bool capturesReference = false)
     {
@@ -1265,13 +1270,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool WritesArgument(IArgumentOperation argument) => argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out;
 
-    private object? WrittenArgument(IArgumentOperation argument) => WritesArgument(argument) ? Storage(argument.Value) : null;
-
     private void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
     {
         foreach (var argument in arguments.Where(WritesArgument))
         {
-            if (Storage(argument.Value) is { } storage)
+            if (ResolvedStorage(argument.Value, state) is { } storage)
             {
                 state.ForgetStorage(storage);
             }
@@ -1389,7 +1392,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        var storage = Storage(target);
+        var storage = ResolvedStorage(target, input);
         if (storage is not null && UsesValueMemberStorage(target.Type))
         {
             CopyValueMembers(state.StorageTargets(storage), value, state, input, target.Type);
@@ -2867,16 +2870,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             evaluator.CaptureTupleInputs(call, state);
         }
 
-        if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory
-            && call.Argument(1) is { } segment && WrittenArgument(segment) is { } output)
+        if (evaluator.RecoversBackingArray(call.Method) && call.Argument(0) is { } memory && call.Argument(1) is { } segment)
         {
-            state.AssignStorage(output, evaluator.Evaluate(memory, state), evaluator.Origins(memory, state));
+            WriteFrameworkOutput(segment.Value, evaluator.Evaluate(memory, state), evaluator.Origins(memory, state), state);
         }
 
-        if (evaluator.CollectionLookupOutput(call) is { } actual && WrittenArgument(actual) is { } element)
+        if (evaluator.CollectionLookupOutput(call) is { } actual)
         {
             var origin = call.Receiver is IMethodReferenceOperation reference ? (IOperation)reference : call.Operation;
-            state.AssignStorage(element, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(origin));
+            WriteFrameworkOutput(actual.Value, evaluator.InputEvidence(call.Source, state) & QueryEvidence.Mapped, ImmutableHashSet.Create(origin), state);
         }
 
         if (evaluator.SetsListCount(call.Method) && call.Argument(0) is { } list && call.Argument(1) is { } requestedCount
@@ -3019,6 +3021,17 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         {
             state.RecordAsyncCallbacks(call.Operation);
         }
+    }
+
+    private void WriteFrameworkOutput(IOperation target, QueryEvidence evidence, ImmutableHashSet<IOperation> origins, QueryState state)
+    {
+        if (ResolvedStorage(target, state) is { } storage)
+        {
+            state.AssignStorage(storage, evidence, origins);
+            return;
+        }
+
+        AssignMemberSlots([.. StorageLocations(target, state).OfType<ObjectMember>()], evidence, origins, state);
     }
 
     private void ApplyDirectDefaultComparer(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
@@ -4423,17 +4436,25 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 (PersistenceOperations.IntConstant(conversion.Operand), false),
             IInvocationOperation factory when factory.TargetMethod.Name is "FromStart" or "FromEnd"
                 && evaluator.IsSystemIndex(factory.TargetMethod.ContainingType) =>
-                (PersistenceOperations.IntConstant(factory.Arguments.FirstOrDefault()?.Value), factory.TargetMethod.Name == "FromEnd"),
+                (PersistenceOperations.IntConstant(factory.Arguments[0].Value), factory.TargetMethod.Name == "FromEnd"),
             IPropertyReferenceOperation bound when bound.Property.Name is "Start" or "End"
                 && evaluator.IsSystemIndex(bound.Property.ContainingType) =>
                 (0, bound.Property.Name == "End"),
             _ => (null, null)
         };
 
-        static (int? Offset, bool? FromEnd) ConstructedIndex(IObjectCreationOperation creation) => creation.Arguments.IsEmpty
-            ? (0, false)
-            : (PersistenceOperations.IntConstant(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value),
-                PersistenceOperations.ConstantValue(creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "fromEnd")?.Value) as bool?);
+        static (int? Offset, bool? FromEnd) ConstructedIndex(IObjectCreationOperation creation)
+        {
+            if (creation.Arguments.IsEmpty)
+            {
+                return (0, false);
+            }
+
+            var first = creation.Arguments[0];
+            var second = creation.Arguments[1];
+            var (value, fromEnd) = first.Parameter!.Ordinal == 0 ? (first.Value, second.Value) : (second.Value, first.Value);
+            return (PersistenceOperations.IntConstant(value), PersistenceOperations.ConstantValue(fromEnd) as bool?);
+        }
     }
 
     private void ApplyLazyValue(IPropertyReferenceOperation property, IOperation receiver, QueryState state, QueryState? exceptional)
@@ -4466,10 +4487,10 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             {
                 var callback = new Callback([], enumeratesResult: false, returnsResult: true);
                 evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
-                    callback: callback, exceptional: exceptional)).OfType<QueryState>());
+                    callback: callback, exceptional: exceptional) ?? UnknownCallback(property, input, callback)));
             }
             else if (input.HasValue(factory) && origin is IObjectCreationOperation creation
-                && evaluator.LazyFactory(creation) is null
+                && QueryValue.LazyFactory(creation) is null
                 && evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
             {
                 evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);

@@ -915,6 +915,28 @@ public sealed class PersistenceCodeFixTests
         Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, repository.Identifier.GetLocation(), "PANEF091", "SealType", "true"));
     }
 
+    [Theory(DisplayName = "A source edit requires a compilable dependent project even without friend access")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeclinesUnvalidatedDependentProject(bool friend)
+    {
+        using var fallback = new AdhocWorkspace();
+        using var workspace = new AdhocWorkspace(new HostWithoutCompilation(fallback.Services, HostWithoutCompilation.PlainText));
+        var consumer = workspace.AddProject("Consumer", HostWithoutCompilation.PlainText);
+        var source = friend ? ReadRepository.Replace("namespace Sample", """
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Consumer")]
+            namespace Sample
+            """, StringComparison.Ordinal) : ReadRepository;
+        var repository = AddProject(consumer.Solution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
+        var solution = repository.Project.Solution.AddProjectReference(consumer.Id, new ProjectReference(repository.Project.Id));
+        var document = solution.GetDocument(repository.Id)!;
+        var cancellation = TestContext.Current.CancellationToken;
+
+        Assert.Null(await solution.GetProject(consumer.Id)!.GetCompilationAsync(cancellation));
+        Assert.NotNull(await document.GetSemanticModelAsync(cancellation));
+        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+    }
+
     private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, Location location, string id,
         string property, string value)
     {
@@ -999,10 +1021,11 @@ public sealed class PersistenceCodeFixTests
         {
             public override HostServices HostServices => host;
             public override Workspace Workspace => workspace;
-            public override IEnumerable<string> SupportedLanguages => [language];
-            public override bool IsSupported(string languageName) => languageName == language;
-            public override HostLanguageServices GetLanguageServices(string languageName) => new LanguageServices(this, languageName,
-                fallback.IsSupported(languageName) ? fallback.GetLanguageServices(languageName) : null);
+            public override IEnumerable<string> SupportedLanguages => fallback.SupportedLanguages.Append(language).Distinct();
+            public override bool IsSupported(string languageName) => languageName == language || fallback.IsSupported(languageName);
+            public override HostLanguageServices GetLanguageServices(string languageName) => languageName == language
+                ? new LanguageServices(this, languageName, fallback.IsSupported(languageName) ? fallback.GetLanguageServices(languageName) : null)
+                : fallback.GetLanguageServices(languageName);
             public override TWorkspaceService? GetService<TWorkspaceService>() where TWorkspaceService : default => fallback.GetService<TWorkspaceService>();
             public override IEnumerable<TLanguageService> FindLanguageServices<TLanguageService>(MetadataFilter filter) => [];
         }

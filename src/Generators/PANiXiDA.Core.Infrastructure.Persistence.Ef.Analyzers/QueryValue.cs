@@ -816,8 +816,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsHashDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"));
 
-    internal IArgumentOperation? LazyFactory(IObjectCreationOperation creation) => IsLazyType(creation.Type)
-        ? creation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "valueFactory") : null;
+    internal static IArgumentOperation? LazyFactory(IObjectCreationOperation creation) =>
+        creation.Arguments.FirstOrDefault(argument => argument.Parameter!.Name == "valueFactory");
 
     internal bool IsLazyValue(IPropertySymbol property) => property.Name == "Value" && IsLazyType(property.ContainingType);
 
