@@ -2088,8 +2088,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         if (UsesListElementFastPath(operation) || sequenceEqual)
         {
             var list = ConstructContract("System.Collections.Generic.IList`1", ResolveBoundType(element));
-            var indexer = list?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(property => property.IsIndexer)?.GetMethod;
-            var access = VirtualImplementation(type, indexer);
+            var access = VirtualImplementation(type, InterfaceGetter(list, WellKnownMemberNames.Indexer));
             return access is not null || sequenceEqual ? (count, access) : default;
         }
 

@@ -1545,6 +1545,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = object.Equals(unknown, unknown);", "SortKey++;", "")]
     [InlineData("_ = object.Equals(unknown, items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = object.Equals(0, items[0]);", "SortKey++;", "")]
+    [InlineData("_ = object.Equals(items[0], 0);", "SortKey++;", "PANEF143")]
+    [InlineData("var (left, _) = pair; _ = object.Equals(left, items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = object.Equals(new object(), items[0]);", "SortKey++;", "")]
     [InlineData("_ = object.ReferenceEquals(items[0], items[1]);", "SortKey++;", "")]
     [InlineData("try { _ = object.Equals(items[0], items[1]); } catch { }",
@@ -1556,7 +1558,7 @@ public sealed class ReadQueriesTests
     public async Task StaticObjectEqualityEffects(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(bool choice, object? unknown)
+            public HeroReadModel[] Read(bool choice, object? unknown, (object?, int) pair)
             {
                 var items = {{Sorted}}.ToArray();
                 {{operation}}
@@ -1769,6 +1771,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = items.Order().ToArray();", "PANEF143")]
     [InlineData("Array.Sort((Array)items.ToArray());", "PANEF143")]
     [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel());", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch((Array)new[] { items[0] }, new HeroReadModel());", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch((Array)Array.Empty<HeroReadModel>(), items[0]);", "")]
     [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "PANEF143")]
     [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel(), System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
     [InlineData("Array.Sort((Array)items.Cast<object>().ToArray());", "PANEF143")]
@@ -2200,6 +2204,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = $\"{(items[0], 0)}\";", "SortKey++;", "PANEF143")]
     [InlineData("_ = $\"{((items[0], 0), 1)}\";", "SortKey++;", "PANEF143")]
     [InlineData("var value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("_ = $\"{opaque}\";", "SortKey++;", "")]
     [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
     [InlineData("(HeroReadModel, int)? value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
     [InlineData("(HeroReadModel, int)? value = (new HeroReadModel(), 0); _ = $\"{value}\";", "SortKey++;", "")]
@@ -2223,7 +2228,7 @@ public sealed class ReadQueriesTests
     public async Task ValueTupleFormattingEffects(string operation, string formatter, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read((HeroReadModel, int) opaque)
             {
                 var items = {{Sorted}}.ToArray();
                 {{operation}}
@@ -2567,6 +2572,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new HashSet<Box>().Add(new Box(new HeroReadModel()));", "SortKey++;", "", "", "")]
     [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "_ = SortKey;", "", "", "")]
     [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "public override int GetHashCode() => 0;", "")]
+    [InlineData("Box.Static = items[0]; _ = new HashSet<Box>().Add(new Box(new HeroReadModel()));", "SortKey++;", "",
+        "public static HeroReadModel Static = null!;", "")]
     [InlineData("try { _ = new HashSet<Box>().Add(new Box(items[0])); } catch (InvalidOperationException) { }",
         "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
     public async Task SynthesizedRecordComparerEffects(string operation, string hash, string equals, string boxMethods, string expected)
@@ -2881,6 +2888,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "", "_model.SortKey++;", "")]
     [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount != 0) return 2;", "_model.SortKey++;", "PANEF143")]
     [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount != 0) return 3;", "_model.SortKey++;", "")]
+    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount >= 0) return Environment.TickCount;", "_model.SortKey++;", "PANEF143")]
     [InlineData("_ = new TouchList(items[0]) is [1, ..];", "return 1;", "", "_model.SortKey++;", "")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "", "", "")]
     [InlineData("_ = new TouchList(new HeroReadModel()) is [1];", "_model.SortKey++; return 1;", "_model.SortKey++;", "", "")]
@@ -3132,6 +3140,8 @@ public sealed class ReadQueriesTests
     [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "return new object();", "SortKey++;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", items[0]);", "return new object();", "SortKey++;", "")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "SortKey++; return new object();", "", "PANEF143")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidCastException) { }", "return formatType;", "", "")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidCastException) { }", "SortKey++; return formatType;", "", "PANEF143")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "if (arg is HeroReadModel model) model.SortKey++;", "PANEF143")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "_ = arg;", "")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return null;", "", "")]
@@ -4203,6 +4213,12 @@ public sealed class ReadQueriesTests
                 public Task<HeroReadModel?> ByDatabaseModel() => GetByIdAsync<HeroReadModel, WrongDb>(0);
                 public Task<HeroReadModel?> ByResult() => GetByIdAsync<HeroReadModel, WrongResult>(0);
                 public Task<PaginationResult<HeroReadModel>> Page() => GetPagedResultAsync<HeroReadModel, HeroMapper, OtherSorter>();
+                public Task<HeroReadModel?> ByRepeatedConstraint<TMapper, TFirst, TSecond, TContract>()
+                    where TMapper : TFirst, TSecond
+                    where TFirst : TContract
+                    where TSecond : TContract
+                    where TContract : IReadModelMapper<long, HeroDbModel, HeroReadModel> =>
+                        GetByIdAsync<HeroReadModel, TMapper>(0);
             }
             """)]);
         var runtime = Assert.Single(compilation.References, reference =>
@@ -4210,7 +4226,7 @@ public sealed class ReadQueriesTests
         var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(compilation.RemoveReferences(runtime).AddReferences(library),
             new PersistenceWorkspace.Configuration(["query"]), compile: true);
 
-        Assert.Equal(["PANEF143", "PANEF145", "PANEF145", "PANEF145"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PANEF143", "PANEF145", "PANEF145", "PANEF145", "PANEF145"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Fact(DisplayName = "An unrelated same-named repository helper cannot establish projection")]
@@ -4351,6 +4367,7 @@ public sealed class ReadQueriesTests
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel(), 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(new HeroReadModel[1], array, 0L); return array;", "")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(new HeroReadModel[1], array, 1L); return array;", "PANEF143,PANEF145")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.ConstrainedCopy(new HeroReadModel[1], 0, array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(array, 0, 0); return array;", "")]
@@ -7485,6 +7502,8 @@ public sealed class ReadQueriesTests
     [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => choice ? accumulator : item);", "")]
     [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => new HeroReadModel());", "PANEF145")]
     [InlineData("public HeroReadModel Read(bool choice) => new[] { " + Project + ".First() }.Aggregate((accumulator, item) => new HeroReadModel());", "")]
+    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel, HeroReadModel> combine) => new[] { " + Project + ".First(), " + Project + ".First() }.Aggregate(combine);", "PANEF145")]
+    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel, HeroReadModel> combine) => Array.Empty<HeroReadModel>().Aggregate(" + Project + ".First(), combine);", "")]
     [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => item);", "PANEF145")]
     [InlineData("public async Task<HeroReadModel> Read(bool choice) => await " + Project + ".AsAsyncEnumerable().AggregateAsync((accumulator, item) => accumulator);", "")]
     public async Task AggregateResults(string method, string expected)
@@ -8297,6 +8316,36 @@ public sealed class ReadQueriesTests
             """, "");
     }
 
+    [Theory(DisplayName = "Unknown tuple callbacks establish evidence only from the returned value")]
+    [InlineData("_ = callback(new HeroReadModel()); return items;", "")]
+    [InlineData("return items.Select(callback).ToArray();", "PANEF143,PANEF145")]
+    public async Task UnknownTupleCallback(string body, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read((Func<HeroReadModel, HeroReadModel>, int) input)
+            {
+                var items = {{Sorted}}.ToArray();
+                var (callback, _) = input;
+                {{body}}
+            }
+            """, expected);
+    }
+
+    [Fact(DisplayName = "A write to an untracked span reference preserves an independent returned collection")]
+    public async Task IndependentSpanReferenceArgument()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(Span<int> storage)
+            {
+                var result = {{Sorted}}.ToArray();
+                Reset(ref MemoryMarshal.GetReference(storage));
+                return result;
+            }
+
+            private static void Reset(ref int item) => item = 0;
+            """, "");
+    }
+
     [Theory(DisplayName = "A reduced method group captures its receiver without invoking stored callbacks")]
     [InlineData("return values;", "() => items[0].SortKey++", "")]
     [InlineData("callback(); return values;", "() => items[0].SortKey++", "PANEF143")]
@@ -8694,6 +8743,8 @@ public sealed class ReadQueriesTests
     [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); _ = new Touch(); Holder.Model = items[0]; _ = new Touch();", "")]
     [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = new Touch();", "")]
     [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch(); else Touch.Call();", "PANEF143")]
+    [InlineData("static Touch() { }", "", "if (choice) _ = new Touch(); else Touch.Call();", "")]
     [InlineData("static Touch() { }", "", "_ = new Touch();", "")]
     [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;", "_ = (int)(Touch?)null;", "PANEF143")]
     [InlineData("static Touch() { Mutate(); }", "public static Touch? operator +(Touch? left, Touch? right) => left;", "Touch? value = null; _ = value + value;", "PANEF143")]
@@ -9290,7 +9341,9 @@ public sealed class ReadQueriesTests
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
-        "if (_counted) { _model.SortKey++; throw new InvalidOperationException(); } _counted = true;", "")]
+        "if (_counted()) { _model.SortKey++; throw new InvalidOperationException(); } _counted = static () => true;", "")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143",
+        "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
         "", "_model.SortKey++; throw new InvalidOperationException();")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
@@ -9318,7 +9371,8 @@ public sealed class ReadQueriesTests
             internal sealed class TouchList : IList<int>
             {
                 private readonly HeroReadModel _model;
-                private bool _counted;
+                private Func<bool> _counted = static () => false;
+                private Func<int> _readCount = static () => 1;
                 public TouchList(HeroReadModel model) => _model = model;
                 int ICollection<int>.Count { get { {{count}} return {{size}}; } }
                 int IList<int>.this[int index] { get { {{indexer}} return 1; } set { } }

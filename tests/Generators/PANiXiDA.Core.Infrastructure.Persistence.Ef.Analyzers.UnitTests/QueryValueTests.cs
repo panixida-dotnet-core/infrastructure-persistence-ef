@@ -1142,6 +1142,8 @@ public sealed class QueryValueTests
     [InlineData("""string.Format("{2147483648}", 1)""", null, false)]
     [InlineData("""string.Format("{0,2147483648}", 1)""", null, false)]
     [InlineData("""string.Format((string)null!, 1)""", "", true)]
+    [InlineData("string.Format(pattern, 1)", null, false)]
+    [InlineData("string.Format(null, composite, 1)", null, false)]
     [InlineData("""string.Format(null, System.Text.CompositeFormat.Parse("{0,8:X}"), 1)""", "0:True", false)]
     [InlineData("""string.Format(null, Lookup.Parse("{0,8:X}"), 1)""", null, false)]
     [InlineData("""Console.WriteLine("plain text")""", null, false)]
@@ -1398,7 +1400,8 @@ public sealed class QueryValueTests
 
             internal static class Values
             {
-                internal static void Read(int length, int[] values, LinkedList<int> linked, LinkedListNode<int> node, Code code, double distance)
+                internal static void Read(int length, int[] values, LinkedList<int> linked, LinkedListNode<int> node, Code code, double distance,
+                    string pattern, System.Text.CompositeFormat composite)
                 {
                     {{statement}};
                 }
