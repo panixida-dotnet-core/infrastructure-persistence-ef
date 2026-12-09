@@ -685,6 +685,22 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Fact(DisplayName = "An incomplete direct assignment to a custom event leaves the independent query intact")]
+    public async Task IncompleteCustomEventAssignment()
+    {
+        await AnalyzeAsync($$"""
+            private static event Action Observed { add => value(); remove { } }
+
+            public HeroReadModel[] Read()
+            {
+                var sorted = {{Sorted}};
+                var query = sorted;
+                Observed = () => query = {{Project}};
+                return query.ToArray();
+            }
+            """, "", compile: false);
+    }
+
     [Theory(DisplayName = "Source deconstruction uses the original receiver and its assigned outputs")]
     [InlineData("var (key, previous) = items[0]; return items;", "PANEF143")]
     [InlineData("var ((key, previous), _) = (items[0], 1); return items;", "PANEF143")]
@@ -1226,11 +1242,12 @@ public sealed class ReadQueriesTests
     [InlineData("_ = Enumerable.Contains(set, 1, comparer: null);", "", "")]
     [InlineData("_ = Enumerable.Contains(set, 1, EqualityComparer<int>.Default);", "", "")]
     [InlineData("_ = Enumerable.Contains(new[] { 1 }, 1);", "", "")]
+    [InlineData("_ = Enumerable.Contains(external, 1);", "", "")]
     [InlineData("try { _ = Enumerable.Contains(set, 1); } catch { }", "throw new Exception();", "PANEF143")]
     public async Task EnumerableContainsStoredComparer(string statement, string afterWrite, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(bool choice)
+            public HeroReadModel[] Read(bool choice, ISet<int> external)
             {
                 var items = {{Sorted}}.ToArray();
                 var comparer = EqualityComparer<int>.Create((left, right) =>
@@ -2253,6 +2270,8 @@ public sealed class ReadQueriesTests
     [InlineData("var value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
     [InlineData("_ = $\"{opaque}\";", "SortKey++;", "")]
     [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("(IEnumerable<HeroReadModel>, int) value = (items, 0); _ = $\"{value}\";", "SortKey++;", "")]
+    [InlineData("_ = $\"{(Array: (Array)items, Number: 0)}\";", "SortKey++;", "")]
     [InlineData("(HeroReadModel, int)? value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
     [InlineData("(HeroReadModel, int)? value = (new HeroReadModel(), 0); _ = $\"{value}\";", "SortKey++;", "")]
     [InlineData("(HeroReadModel, int)? value = null; _ = $\"{value}\";", "SortKey++;", "")]
@@ -3346,6 +3365,7 @@ public sealed class ReadQueriesTests
     [InlineData("return \"custom\";", "")]
     [InlineData("if (arg is HeroReadModel model) model.SortKey++; return \"custom\";", "PANEF143")]
     [InlineData("return null!;", "PANEF143")]
+    [InlineData("return Environment.TickCount >= 0 ? \"custom\" : null!;", "PANEF143")]
     [InlineData("throw new InvalidOperationException();", "")]
     [InlineData("return \"custom\";", "PANEF143", "_model.SortKey++; throw new InvalidOperationException();")]
     [InlineData("return \"custom\";", "", "throw new InvalidOperationException();")]
@@ -3517,6 +3537,7 @@ public sealed class ReadQueriesTests
     [InlineData("sealed partial record", "public int Display { get { SortKey++; return SortKey; } }", "Array.Empty<HeroReadModel>().AsEnumerable()", "")]
     [InlineData("sealed partial class", "", "items.Select(static item => DayOfWeek.Monday)", "")]
     [InlineData("sealed partial class", "", "new object[] { new object() }", "")]
+    [InlineData("sealed partial class", "public override string ToString() { SortKey++; return string.Empty; }", "new[] { items }", "")]
     public async Task EnumeratedTextOrigins(string model, string conversion, string source, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4200,6 +4221,39 @@ public sealed class ReadQueriesTests
             private static HeroReadModel[] ReadRef(ref (IQueryable<HeroReadModel> Query, int Marker) value, int ignored) => value.Query.ToArray();
             private static HeroReadModel[] ReadIn(in (IQueryable<HeroReadModel> Query, int Marker) value, int ignored) => value.Query.ToArray();
             """, expected);
+    }
+
+    [Fact(DisplayName = "A converted readonly argument uses its evaluated temporary before later writes")]
+    public async Task ConvertedReadOnlyArgumentKeepsItsSnapshot()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{Sorted}};
+                int Replace() { query = {{Project}}; return 0; }
+                return ReadEnumerable(query, Replace());
+            }
+            private static HeroReadModel[] ReadEnumerable(in IEnumerable<HeroReadModel> value, int ignored) => value.ToArray();
+            """, "");
+    }
+
+    [Theory(DisplayName = "A source helper can mutate its model when a scalar ref has no tracked storage")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task SourceHelperWithRefScalarField(string value, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private static int _counter;
+
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Update(ref _counter, {{value}});
+                return items;
+            }
+
+            private static void Update(ref int count, HeroReadModel model) { count++; model.SortKey++; }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Using statements preserve the actual receiver of source disposal")]
@@ -6871,9 +6925,31 @@ public sealed class ReadQueriesTests
             """, expected);
     }
 
+    [Fact(DisplayName = "Tuple deconstruction from metadata clears the previous proof for replaced storage")]
+    public async Task OpaqueDeconstructionReplacesTuple()
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            namespace Sample.External;
+            public sealed class Selection<T>(T value)
+            {
+                public void Deconstruct(out (T Query, int Marker) selection, out bool found)
+                { selection = (value, 1); found = true; }
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var tuple = (Query: {{Sorted}}, Marker: 0);
+                (tuple, _) = new Sample.External.Selection<IQueryable<HeroReadModel>>({{Project}});
+                return tuple.Query.ToArray();
+            }
+            """, "PANEF143,PANEF145", references: reference);
+    }
+
     [Theory(DisplayName = "An incomplete tuple member access does not fail query analysis")]
     [InlineData("_ = ValueTuple<int, int, int, int, int, int, int, ValueTuple<HeroReadModel>>.Rest.Item1;")]
     [InlineData("ValueTuple<int, int, int, int, int, int, int, ValueTuple<HeroReadModel>>.Rest.Item1 = new();")]
+    [InlineData("ValueTuple<int, int, int, int, int, int, int, ValueTuple<HeroReadModel>>.Rest = new();")]
     public async Task IncompleteTupleMember(string access)
     {
         await AnalyzeAsync($$"""
@@ -9087,6 +9163,26 @@ public sealed class ReadQueriesTests
             """, expected, $"internal static class Touch {{ {definition} }}");
     }
 
+    [Theory(DisplayName = "Static initialization follows the closed generic type and its dependencies")]
+    [InlineData("_ = Observer<int>.Value; Holder.Model = items[0]; _ = Observer<string>.Value;", "PANEF143")]
+    [InlineData("_ = Observer<int>.Value; Holder.Model = items[0]; _ = Observer<int>.Value;", "")]
+    public async Task ClosedTypeInitializers(string operations, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operations}}
+                return items;
+            }
+            """, expected, """
+            internal static class Holder { internal static HeroReadModel Model = new(); }
+            internal static class Dependency<T> { internal static int Touch = ++Holder.Model.SortKey; }
+            internal static class Observer<T> { internal static int Value = Dependency<T>.Touch; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            """);
+    }
+
     [Theory(DisplayName = "Source enumerable consumption observes its actual receiver and deferred body")]
     [InlineData("_ = input.Count();", "_model.SortKey = int.MaxValue;", "PANEF143")]
     [InlineData("_ = input.First();", "_model.SortKey = int.MaxValue;", "PANEF143")]
@@ -9573,6 +9669,10 @@ public sealed class ReadQueriesTests
         "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
     [InlineData("_ = input.SequenceEqual(new TouchList(new HeroReadModel()));", "PANEF143",
         "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143",
+        "var initial = _initialCount; _initialCount = null; if (initial is null) return Environment.ProcessorCount; return 1;")]
+    [InlineData("try { _ = input.SequenceEqual(Array.Empty<int>()); } catch (ArgumentOutOfRangeException) { }", "PANEF143",
+        "var initial = _initialCount; _initialCount = null; if (initial is null) return Environment.ProcessorCount; return 0;")]
     [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
         "", "_model.SortKey++; throw new InvalidOperationException();")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
@@ -9602,6 +9702,7 @@ public sealed class ReadQueriesTests
                 private readonly HeroReadModel _model;
                 private Func<bool> _counted = static () => false;
                 private Func<int> _readCount = static () => 1;
+                private string? _initialCount = "known";
                 public TouchList(HeroReadModel model) => _model = model;
                 int ICollection<int>.Count { get { {{count}} return {{size}}; } }
                 int IList<int>.this[int index] { get { {{indexer}} return 1; } set { } }

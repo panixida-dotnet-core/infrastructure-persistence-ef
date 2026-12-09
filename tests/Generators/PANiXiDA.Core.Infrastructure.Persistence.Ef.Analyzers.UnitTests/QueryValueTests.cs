@@ -386,6 +386,32 @@ public sealed class QueryValueTests
         Assert.False(evaluator.UsesComparer(call, null));
     }
 
+    [Fact(DisplayName = "Incomplete references do not establish framework collection or comparison callbacks")]
+    public void MissingFrameworkCallbackContracts()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("References.cs", """
+            internal sealed class Candidate
+            {
+                internal static Candidate Read(Candidate candidate) => Search<Candidate>(candidate, candidate);
+                private static T Search<T>(T source, T comparable) => source;
+            }
+            """)]).RemoveAllReferences();
+        Assert.Contains(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Id == "CS0518");
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<InvocationExpressionSyntax>());
+        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+        var call = new QueryValue.InvocationTarget(invocation);
+        var evaluator = CreateEvaluator(compilation);
+        var state = new QueryState();
+
+        var access = evaluator.CollectionFastPath(call.Argument(0)!, call.Method, state);
+        var comparers = evaluator.SpanComparableCallbacks(call, call.Argument("comparable")!, state);
+
+        Assert.Equal(default, access);
+        Assert.Empty(comparers);
+    }
+
     [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
     [InlineData("$\"{values[0]}\"", true)]
     [InlineData("(object)$\"{values[0]}\"", true)]
@@ -555,6 +581,7 @@ public sealed class QueryValueTests
     [InlineData("Lookup.GetValueRefOrNullRef(new Dictionary<int, int>(), 0)", null, null)]
     [InlineData("Lookup.GetValueRefOrAddDefault(new Dictionary<int, int>(), 0)", null, null)]
     [InlineData("Lookup.GetValueRefOrAddDefault(new Dictionary<int, int>(), 0, out _)", null, null)]
+    [InlineData("Lookup.GetValueRefOrThrow(new Dictionary<int, int>(), 0)", null, null)]
     public void MarshalStorageViews(string expression, string? collection, string? dictionary)
     {
         var (evaluator, operation) = BindExpression(expression);
@@ -622,6 +649,9 @@ public sealed class QueryValueTests
 
     [Theory(DisplayName = "A dictionary key is bound to the framework key-value pair constructor or factory")]
     [InlineData("new KeyValuePair<int, string>(key: 1, value: string.Empty)", 1)]
+    [InlineData("new KeyValuePair<int, string>(value: string.Empty, key: 4)", 4)]
+    [InlineData("new KeyValuePair<int, string>()", null)]
+    [InlineData("new Lookup()", null)]
     [InlineData("KeyValuePair.Create(value: string.Empty, key: 2)", 2)]
     [InlineData("Lookup.Create(key: 3, value: string.Empty)", null)]
     public void BoundPairKey(string expression, int? expected)
@@ -910,6 +940,7 @@ public sealed class QueryValueTests
     [InlineData("new HashSet<int>().UnionWith(values)", "other")]
     [InlineData("new SortedSet<int>().IntersectWith(values)", "other")]
     [InlineData("Parallel.ForEach(values, static _ => { })", "source")]
+    [InlineData("Lookup.ForEach(values, static _ => { })", "")]
     [InlineData("Task.WaitAll((IEnumerable<Task>)new[] { Task.CompletedTask }, default)", "tasks")]
     [InlineData("Task.WhenAll((IEnumerable<Task>)new[] { Task.CompletedTask })", "tasks")]
     [InlineData("Task.WhenAll(new[] { Task.CompletedTask })", "")]
@@ -971,6 +1002,8 @@ public sealed class QueryValueTests
     [InlineData("new List<Element> { new() }.LastIndexOf(new Element(), 0, 0)", "")]
     [InlineData("new Queue<Element>().Contains(new Element())", "Equals")]
     [InlineData("new LinkedList<Element>().Find(new Element())", "Equals")]
+    [InlineData("new LinkedList<Element>().FindLast(new Element())", "Equals")]
+    [InlineData("new LinkedList<Element>().Remove(new Element())", "Equals")]
     [InlineData("((ReadOnlySpan<Element>)new Element[2]).IndexOf(new Element())", "Equals")]
     [InlineData("Array.Empty<Element>().ToDictionary(static value => value)", "")]
     public void DefaultComparisonContracts(string expression, string expected)
@@ -1594,6 +1627,7 @@ public sealed class QueryValueTests
                 internal static T[] Select<T>(T[] source, Func<T, T> selector) => source;
                 internal static T[] ConvertAll<T>(T[] source, Converter<T, T> converter) => source;
                 internal static Task ForEachAsync<T>(T[] source, Action<T> action) => Task.CompletedTask;
+                internal static void ForEach<T>(T[] source, Action<T> action) { }
                 internal static int For(int fromInclusive, int toExclusive, Action<int> body) => 0;
                 internal static int Combine<T>(T first, T second) => 0;
                 internal int Combine<T>(T value) => 0;
@@ -1608,6 +1642,8 @@ public sealed class QueryValueTests
                 internal static ref int GetReference(int[] values) => ref values[0];
                 internal static ref TValue GetValueRefOrNullRef<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key) where TKey : notnull =>
                     ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
+                internal static ref TValue GetValueRefOrThrow<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key) where TKey : notnull =>
+                    throw new KeyNotFoundException();
                 internal static ref TValue GetValueRefOrAddDefault<TValue>(Dictionary<int, TValue> dictionary, int key) =>
                     ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
                 internal static TValue? GetValueRefOrAddDefault<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key, out bool exists)

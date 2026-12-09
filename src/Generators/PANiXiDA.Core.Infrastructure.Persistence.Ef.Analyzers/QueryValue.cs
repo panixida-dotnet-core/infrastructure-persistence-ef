@@ -1447,12 +1447,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         && call.Source is { } source && InputOrigins(source, state).Any(origin => origin is IInvocationOperation invocation && IsChunk(invocation.TargetMethod))
         ? source : null;
 
-    internal static object? TupleVariable(IOperation? operation) => operation switch
+    internal static object? TupleVariable(IOperation? operation) => PersistenceOperations.UnwrapBuiltInConversions(operation) switch
     {
         ILocalReferenceOperation local => local.Local,
         IParameterReferenceOperation parameter => parameter.Parameter,
         IFlowCaptureReferenceOperation capture => capture.Id,
-        IConversionOperation { OperatorMethod: null } conversion => TupleVariable(conversion.Operand),
         _ => null
     };
 
@@ -2638,7 +2637,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             var origins = InputOrigins(comparer, state);
             if (comparer is null || origins.Any(origin => PersistenceOperations.IsNullConstant(origin) || IsLegacyDefaultComparer(origin)))
             {
-                var minimumCount = name == "BinarySearch" ? 1 : 2;
+                var minimumCount = name == "Sort" ? 2 : 1;
                 var types = InputOrigins(call.Source, state).Where(origin => (KnownElementCount(origin) ?? minimumCount) >= minimumCount)
                     .SelectMany(origin => state.CopiedElementOrigins(origin).Prepend(origin))
                     .Select(origin => origin.Type).OfType<IArrayTypeSymbol>()

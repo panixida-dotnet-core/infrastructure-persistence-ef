@@ -1289,9 +1289,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private static bool WritesArgument(IArgumentOperation argument) => argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out;
 
-    private static bool CanBindArgumentStorage(IArgumentOperation argument) => argument.Parameter is { RefKind: not RefKind.None } parameter
-        && (WritesArgument(argument) || (PersistenceSymbols.Equal(parameter.Type, argument.Value.Type)
-            && argument.Value is not IConversionOperation { Conversion.IsIdentity: false }));
+    private static bool CanBindArgumentStorage(IArgumentOperation argument, RefKind kind) => kind != RefKind.None
+        && (kind is RefKind.Ref or RefKind.Out || argument.Value is not IConversionOperation { Conversion.IsIdentity: false });
 
     private void ForgetReferenceArguments(IEnumerable<IArgumentOperation> arguments, QueryState state)
     {
@@ -1894,7 +1893,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         bool formatting = false, bool allowsSpan = true, IOperation? provider = null)
     {
         var value = PersistenceOperations.UnwrapBuiltInConversions(operand)!;
-        if (PersistenceSymbols.IsSpecialType(value.Type, SpecialType.System_String) || PersistenceOperations.IsNullConstant(value))
+        if (value.Type is IArrayTypeSymbol or { SpecialType: SpecialType.System_Array or SpecialType.System_String }
+            || PersistenceOperations.IsNullConstant(value))
         {
             return;
         }
@@ -4120,7 +4120,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 {
                     entry.Assign(parameter, state.Get((call, parameter)), state.GetOrigins((call, parameter)));
                 }
-                else if (CanBindArgumentStorage(argument) && StorageLocations(argument.Value, state) is var locations && !locations.IsEmpty)
+                else if (CanBindArgumentStorage(argument, parameter.RefKind) && StorageLocations(argument.Value, state) is var locations && !locations.IsEmpty)
                 {
                     entry.BindStorageTargets(parameter, locations);
                 }
@@ -4133,8 +4133,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                         continue;
                     }
 
-                    Assign(entry, parameter, parameter.RefKind == RefKind.Ref ? argument.Value : argument);
-                    if (parameter.RefKind != RefKind.Ref && UsesValueMemberStorage(parameter.Type))
+                    if (parameter.RefKind == RefKind.Ref)
+                    {
+                        Assign(entry, parameter, argument.Value);
+                        continue;
+                    }
+
+                    Assign(entry, parameter, argument);
+                    if (UsesValueMemberStorage(parameter.Type))
                     {
                         entry.CopyMemberValues([argument], parameter, state);
                     }
@@ -4303,7 +4309,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 if ((leftItem is not null || leftArray) && (rightItem is not null || rightArray))
                 {
                     var indexed = ReadCount(leftCount, left, counted, out var indexedSize);
-                    return indexed is null ? counted : CompareByIndex(left, right, leftItem, rightItem, indexed, indexedSize ?? leftSize ?? rightSize);
+                    var size = leftArray ? indexedSize ?? rightSize : indexedSize;
+                    return indexed is null ? counted : CompareByIndex(left, right, leftItem, rightItem, indexed, size);
                 }
 
                 input = counted;
