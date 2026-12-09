@@ -1534,6 +1534,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = object.Equals(items[0], null);", "SortKey++;", "")]
     [InlineData("_ = object.Equals(null, items[0]);", "SortKey++;", "")]
     [InlineData("object first = items[0]; object alias = first; _ = object.Equals(first, alias);", "SortKey++;", "")]
+    [InlineData("object first = choice ? items[0] : items[1]; _ = object.Equals(first, first);", "SortKey++;", "")]
+    [InlineData("object first = choice ? items[0] : items[1]; _ = object.Equals(first, items[0]);", "SortKey++;", "PANEF143")]
     [InlineData("_ = object.Equals(0, items[0]);", "SortKey++;", "")]
     [InlineData("_ = object.Equals(new object(), items[0]);", "SortKey++;", "")]
     [InlineData("_ = object.ReferenceEquals(items[0], items[1]);", "SortKey++;", "")]
@@ -1546,7 +1548,7 @@ public sealed class ReadQueriesTests
     public async Task StaticObjectEqualityEffects(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(bool choice)
             {
                 var items = {{Sorted}}.ToArray();
                 {{operation}}
@@ -1560,6 +1562,32 @@ public sealed class ReadQueriesTests
                 public override int GetHashCode() => 0;
             }
             """, modelDeclaration: "sealed partial class");
+    }
+
+    [Theory(DisplayName = "Static object equality distinguishes separate boxes from repeated reads of one reference")]
+    [InlineData("_ = object.Equals(value, value);", "PANEF143")]
+    [InlineData("object first = value; object second = value; _ = object.Equals(first, second);", "PANEF143")]
+    [InlineData("object first = value; _ = object.Equals(first, first);", "")]
+    public async Task StaticObjectEqualityBoxing(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private static HeroReadModel _model = null!;
+
+            private readonly struct Boxed
+            {
+                public override bool Equals(object? other) { _model.SortKey++; return other is Boxed; }
+                public override int GetHashCode() => 0;
+            }
+
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                _model = items[0];
+                var value = new Boxed();
+                {{operation}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Fact(DisplayName = "Static object equality follows the record bridge to a source equality implementation")]
@@ -5079,6 +5107,23 @@ public sealed class ReadQueriesTests
             {
                 var set = {{source}}.ToHashSet();
                 return set.TryGetValue(candidate, out {{output}}) ? _matched : null;
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "A bound set lookup invoked through a delegate preserves its projected output")]
+    [InlineData(Project, "")]
+    [InlineData("new[] { candidate }.AsQueryable()", "PANEF145")]
+    public async Task SetLookupThroughDelegate(string source, string expected)
+    {
+        await AnalyzeAsync($$"""
+            private delegate bool Lookup(HeroReadModel equalValue, out HeroReadModel match);
+
+            public HeroReadModel? Read(HeroReadModel candidate)
+            {
+                var set = {{source}}.ToHashSet();
+                Lookup find = set.TryGetValue;
+                return find(candidate, out var matched) ? matched : null;
             }
             """, expected);
     }
@@ -9205,10 +9250,12 @@ public sealed class ReadQueriesTests
     [InlineData("external.Changed += Change; signal.Raise();", "")]
     [InlineData("external.Changed += Change; external.Raise();", "PANEF143")]
     [InlineData("var alias = external; alias.Changed += Change; external.Raise();", "PANEF143")]
+    [InlineData("source.Changed += Change; signal.Raise();", "")]
+    [InlineData("try { ((IEventSource)(object)new object()).Changed += Change; } catch (InvalidCastException) { } signal.Raise();", "")]
     public async Task FieldLikeEventEffects(string statement, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(bool choice, Signal external)
+            public HeroReadModel[] Read(bool choice, Signal external, IEventSource source)
             {
                 var sorted = {{Sorted}};
                 var query = sorted;
@@ -9233,7 +9280,33 @@ public sealed class ReadQueriesTests
                 public void RaiseDerived() => Changed?.Invoke();
                 public void SubscribeBase(Action handler) => base.Changed += handler;
             }
+            internal interface IEventSource
+            {
+                event Action? Changed { add { } remove { } }
+            }
             """);
+    }
+
+    [Fact(DisplayName = "A field-like event defined in another compilation does not imply source callback effects")]
+    public async Task FieldLikeEventFromAnotherCompilation()
+    {
+        var source = PersistenceWorkspace.Create("Sample.External", [("Signal.cs", """
+            using System;
+            namespace Sample.External;
+            public sealed class Signal
+            {
+                public event Action? Changed;
+                public void Raise() => Changed?.Invoke();
+            }
+            """)]).ToMetadataReference();
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(Sample.External.Signal signal)
+            {
+                var query = {{Sorted}};
+                signal.Changed += () => query = {{Project}};
+                return query.ToArray();
+            }
+            """, "", references: source);
     }
 
     [Theory(DisplayName = "Creating an unused iterator does not apply its captured writes")]

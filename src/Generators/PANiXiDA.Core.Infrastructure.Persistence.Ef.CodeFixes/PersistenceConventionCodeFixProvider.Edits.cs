@@ -146,7 +146,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
             foreach (var id in project.GetChangedDocuments())
             {
                 var root = await candidate.GetDocument(id)!.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
-                if (root?.GetAnnotatedNodesAndTokens(ConflictAnnotation.Kind).Any() == true)
+                if (root!.GetAnnotatedNodesAndTokens(ConflictAnnotation.Kind).Any())
                 {
                     return null;
                 }

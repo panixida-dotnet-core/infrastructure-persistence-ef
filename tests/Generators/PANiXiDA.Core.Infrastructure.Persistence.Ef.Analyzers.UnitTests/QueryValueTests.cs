@@ -100,6 +100,8 @@ public sealed class QueryValueTests
     [InlineData("Parallel.For(2L, 3L, static _ => { })", 1)]
     [InlineData("Parallel.For(2L, 4L, static _ => { })", null)]
     [InlineData("Parallel.For(0, length, static _ => { })", null)]
+    [InlineData("Parallel.For(length, 3, static _ => { })", null)]
+    [InlineData("Lookup.For(0, 1, static _ => { })", null)]
     [InlineData("new[] { 1, 2 }.Aggregate(static (left, right) => left + right)", 1)]
     [InlineData("new[] { 1, 2 }.Aggregate(0, static (left, right) => left + right)", 2)]
     [InlineData("Array.Empty<int>().Aggregate(0, static (left, right) => left + right)", 0)]
@@ -678,6 +680,7 @@ public sealed class QueryValueTests
     [InlineData("Func<IEnumerable<int>>", "values.Reverse", true)]
     [InlineData("Func<IEnumerable<int>, IEnumerable<int>>", "Enumerable.Reverse", false)]
     [InlineData("Func<IEnumerable<int>, IEnumerable<int>>", "Reverse", false)]
+    [InlineData("Func<IEnumerator<int>>", "values.GetEnumerator", false)]
     public void ExtensionMethodGroupReceiver(string delegateType, string expression, bool reduced)
     {
         var cancellation = TestContext.Current.CancellationToken;
@@ -1468,6 +1471,7 @@ public sealed class QueryValueTests
                 internal static T[] Select<T>(T[] source, Func<T, T> selector) => source;
                 internal static T[] ConvertAll<T>(T[] source, Converter<T, T> converter) => source;
                 internal static Task ForEachAsync<T>(T[] source, Action<T> action) => Task.CompletedTask;
+                internal static int For(int fromInclusive, int toExclusive, Action<int> body) => 0;
                 internal static int Combine<T>(T first, T second) => 0;
                 internal static void Vararg(int[] first, __arglist) { }
                 internal int[] ToArray() => [];

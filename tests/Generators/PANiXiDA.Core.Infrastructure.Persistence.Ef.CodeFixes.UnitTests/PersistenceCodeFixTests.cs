@@ -635,6 +635,27 @@ public sealed class PersistenceCodeFixTests
         Assert.Empty(await GetActionsAsync(document, "PANEF073"));
     }
 
+    [Fact(DisplayName = "A rename is declined when a source generator still refers to the original type name")]
+    public async Task RenameWithGeneratedReference()
+    {
+        using var workspace = new AdhocWorkspace();
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        using var generator = new GeneratedPartialFixture("""
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal static class Registration
+            {
+                internal static System.Type Registered => typeof(OldRepository);
+            }
+            """);
+        var project = original.Project.AddAnalyzerReference(generator.Reference);
+        var document = project.GetDocument(original.Id)!;
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = (await project.GetCompilationAsync(cancellation))!;
+        Assert.DoesNotContain(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
     [Fact(DisplayName = "Sealing a handwritten partial declaration also seals the generated part in the compilation")]
     public async Task SealsWithGeneratedPartialDeclaration()
     {
@@ -1046,21 +1067,22 @@ public sealed class PersistenceCodeFixTests
 
         internal AnalyzerReference Reference { get; }
 
-        internal GeneratedPartialFixture()
+        internal GeneratedPartialFixture(string source = """
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal partial class OldRepository;
+            """)
         {
-            var compilation = PersistenceWorkspace.Create("GeneratedPartial", [("Generator.cs", """"
+            var code = Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(source, quote: true);
+            var compilation = PersistenceWorkspace.Create("GeneratedPartial", [("Generator.cs", $$"""
                 using Microsoft.CodeAnalysis;
 
                 [Generator(LanguageNames.CSharp)]
                 public sealed class GeneratedPartial : IIncrementalGenerator
                 {
                     public void Initialize(IncrementalGeneratorInitializationContext context) =>
-                        context.RegisterPostInitializationOutput(static output => output.AddSource("HeroesRepository.cs", """
-                            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
-                            internal partial class OldRepository;
-                            """));
+                        context.RegisterPostInitializationOutput(static output => output.AddSource("HeroesRepository.cs", {{code}}));
                 }
-                """")]);
+                """)]);
             using var stream = new MemoryStream();
             var emitted = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));

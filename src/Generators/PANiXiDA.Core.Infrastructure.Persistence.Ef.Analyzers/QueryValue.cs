@@ -107,6 +107,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
     private const string CollectionsMarshal = "System.Runtime.InteropServices.CollectionsMarshal";
+    private const int SuppressTaskExceptionsFlag = 2;
 
     private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
     {
@@ -390,12 +391,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return false;
         }
 
-        return conversion.Syntax.Ancestors().FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax) switch
-        {
-            CheckedExpressionSyntax expression => expression.IsKind(SyntaxKind.CheckedExpression),
-            CheckedStatementSyntax statement => statement.IsKind(SyntaxKind.CheckedStatement),
-            _ => module.Compilation.Options is CSharpCompilationOptions { CheckOverflow: true }
-        };
+        var arithmeticContext = conversion.Syntax.Ancestors().FirstOrDefault(node => node is CheckedExpressionSyntax or CheckedStatementSyntax);
+        return arithmeticContext is null ? module.Compilation.Options.CheckOverflow
+            : arithmeticContext.IsKind(SyntaxKind.CheckedExpression) || arithmeticContext.IsKind(SyntaxKind.CheckedStatement);
     }
 
     internal static IMethodSymbol? VirtualImplementation(INamedTypeSymbol type, IMethodSymbol? target)
@@ -493,10 +491,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool FormatsInterpolation(IInterpolationOperation operation) =>
-        operation.Parent is IInterpolatedStringOperation text && PersistenceSymbols.IsSpecialType(text.Type, SpecialType.System_String)
-        && (text.Parent is not IConversionOperation conversion
-            || (!PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.FormattableString"))
-                && !PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.IFormattable"))));
+        operation.Parent!.Parent is not IConversionOperation conversion
+        || (!PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.FormattableString"))
+            && !PersistenceSymbols.IsDefinition(conversion.Type, module.Type("System.IFormattable")));
 
     internal IMethodSymbol? FormattingMethod(INamedTypeSymbol type, bool allowsSpan)
     {
@@ -1521,7 +1518,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             {
                 Enqueue(state.GetOrigins(field));
             }
-            else if (GetBufferedInput(origin, state) is { IsEmpty: false } buffered)
+            else if (GetBufferedInput(origin, state) is var buffered && !buffered.IsEmpty)
             {
                 Enqueue(buffered);
             }
@@ -1572,7 +1569,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
                 continue;
             }
 
-            if (GetBufferedInput(origin, state) is { IsEmpty: false } buffered)
+            var buffered = GetBufferedInput(origin, state);
+            if (!buffered.IsEmpty)
             {
                 foreach (var input in buffered)
                 {
@@ -1874,8 +1872,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
         return call.Argument("options") is { Parameter.Type: INamedTypeSymbol type } argument
             && PersistenceSymbols.IsDefinition(type, module.Type("System.Threading.Tasks.ConfigureAwaitOptions"))
-            && (PersistenceOperations.ConstantValue(argument.Value) is not int flags
-                || type.GetMembers("SuppressThrowing").FirstOrDefault() is IFieldSymbol { ConstantValue: int mask } && (flags & mask) != 0);
+            && (PersistenceOperations.ConstantValue(argument.Value) is not int flags || (flags & SuppressTaskExceptionsFlag) != 0);
     }
 
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Enumerable"))
@@ -2149,7 +2146,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal int? EagerCallbackCount(InvocationTarget call)
     {
         if (call.Method.Name == "For" && IsSynchronousParallel(call.Method)
-            && Bound(call.Argument("fromInclusive")) is { } first && Bound(call.Argument("toExclusive")) is { } last)
+            && Bound(call.Argument("fromInclusive")!.Value) is { } first && Bound(call.Argument("toExclusive")!.Value) is { } last)
         {
             return first >= last ? 0 : first + 1 == last ? 1 : null;
         }
@@ -2163,7 +2160,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return count is { } length && IsAggregate(call.Method) && call.Argument("seed") is null
             ? Math.Max(0, length - 1) : count;
 
-        static long? Bound(IArgumentOperation? argument) => PersistenceOperations.ConstantValue(argument?.Value) switch
+        static long? Bound(IOperation operation) => PersistenceOperations.ConstantValue(operation) switch
         {
             int value => value,
             long value => value,
@@ -2473,8 +2470,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal IEnumerable<DefaultComparerCallback> ArgumentHashMethods(IArgumentOperation argument, QueryState state)
     {
-        var type = ExactReceiverType(argument.Value, state)
-            ?? (argument.Value.Type is { } declared ? ResolveTypeParameter(declared) as INamedTypeSymbol : null);
+        var type = ExactReceiverType(argument.Value, state) ?? ResolveTypeParameter(argument.Value.Type!) as INamedTypeSymbol;
         return type is null ? [] : DefaultComponentComparers(type, hashes: true, compares: false, ordered: false);
     }
 
