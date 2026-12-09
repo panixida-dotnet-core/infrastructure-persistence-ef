@@ -1245,6 +1245,29 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Enumerable.Contains observes comparison on a set built by a collection expression")]
+    [InlineData("items[0]", "PANEF143")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task CollectionExpressionContains(string element, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                HashSet<HeroReadModel> set = [{{element}}];
+                _ = Enumerable.Contains(set, new HeroReadModel());
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other) { SortKey++; return false; }
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Set and dictionary operations follow their implicit default comparer")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]);", "SortKey = int.MaxValue;", "", "", "PANEF143")]
     [InlineData("var set = new HashSet<HeroReadModel>(comparer: null); set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
@@ -1302,6 +1325,9 @@ public sealed class ReadQueriesTests
     [InlineData("var set = new SortedSet<(HeroReadModel, int)>(); set.Add((new HeroReadModel(), 0)); set.Add((items[0], 0));", "", "", "SortKey++;", "PANEF143")]
     [InlineData("new HashSet<(HeroReadModel, int)>().Add((new HeroReadModel(), 0));", "SortKey++;", "", "", "")]
     [InlineData("var comparer = EqualityComparer<(HeroReadModel, int)>.Create((_, _) => false, _ => 0); new HashSet<(HeroReadModel, int)>(comparer).Add((items[0], 0));", "SortKey++;", "", "", "")]
+    [InlineData("_ = new HashSet<HeroReadModel[]>().Add(items);", "SortKey++;", "", "", "")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel[]>.Create((_, _) => false, value => ++value[0].SortKey); _ = new HashSet<HeroReadModel[]>(comparer).Add(items);",
+        "", "", "", "PANEF143")]
     public async Task DefaultTupleComparerCallbacks(string operation, string hash, string equals, string compare, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2031,6 +2057,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = ((dynamic)items[0]).Touch;", "_ = SortKey;", "")]
     [InlineData("_ = ((dynamic)items[0]).SortKey;", "SortKey++;", "")]
     [InlineData("_ = ((dynamic)items[0]).Label;", "SortKey++;", "")]
+    [InlineData("dynamic text = new System.Text.StringBuilder(16); _ = text.Length;", "SortKey++;", "")]
     [InlineData("_ = ((dynamic)new HeroReadModel()).Touch;", "SortKey++;", "")]
     [InlineData("try { _ = ((dynamic)items[0]).Touch; } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
     public async Task DynamicGetterEffects(string statement, string effect, string expected)
@@ -2331,6 +2358,9 @@ public sealed class ReadQueriesTests
     [InlineData("_ = $\"{items[0]}\";", "private int Hidden => ++SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown { private get => ++SortKey; set { } }", "PANEF143")]
     [InlineData("_ = $\"{items[0]}\";", "public int this[int key] => ++SortKey;", "")]
+    [InlineData("_ = $\"{items[0]}\";", "public int WriteOnly { set { SortKey++; } }", "")]
+    [InlineData("HeroReadModel.GlobalModel = items[0]; _ = $\"{items[0]}\";",
+        "public static HeroReadModel GlobalModel { get; set; } = null!; public static int Global => ++GlobalModel.SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey; public override string ToString() => \"hero\";", "")]
     [InlineData("_ = $\"{items[0]}\";", "private bool PrintMembers(System.Text.StringBuilder builder) { SortKey++; return false; }", "PANEF143")]
     [InlineData("try { _ = $\"{items[0]}\"; } catch (InvalidOperationException) { }",
@@ -3979,6 +4009,28 @@ public sealed class ReadQueriesTests
                 return first.Query.ToArray();
             }
             """, expected, "internal struct Holder { public IQueryable<HeroReadModel> Query; }");
+    }
+
+    [Theory(DisplayName = "Struct member assignments preserve the original value across possible receivers")]
+    [InlineData("selected.Payload = first.Payload;", "")]
+    [InlineData("selected.Payload = second.Payload;", "PANEF143")]
+    [InlineData("(selected.Payload, choice) = (first.Payload, false);", "")]
+    [InlineData("(selected.Payload, choice) = (second.Payload, false);", "PANEF143")]
+    public async Task ConditionalStructFieldReceivers(string assignment, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var first = new Box { Payload = new Holder { Query = {{Sorted}} } };
+                var second = new Box { Payload = new Holder { Query = {{Project}} } };
+                var selected = choice ? first : second;
+                {{assignment}}
+                return first.Payload.Query.ToArray();
+            }
+            """, expected, """
+            internal sealed class Box { public Holder Payload; }
+            internal struct Holder { public IQueryable<HeroReadModel> Query; }
+            """);
     }
 
     [Theory(DisplayName = "Assignments through a conditional tuple reference merge each possible component")]
@@ -9076,6 +9128,8 @@ public sealed class ReadQueriesTests
     [InlineData("_ = Enumerable.Contains(choice ? Array.Empty<int>() : input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
+        "_model.SortKey++; throw new InvalidOperationException();")]
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
     [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
     [InlineData("_ = Enumerable.SequenceEqual(second: input, first: Array.Empty<int>());", "PANEF143")]

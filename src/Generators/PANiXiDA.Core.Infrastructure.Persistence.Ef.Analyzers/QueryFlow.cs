@@ -1174,7 +1174,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         var pending = state.Get(call.Operation);
         var origins = state.GetOrigins(call.Operation);
-        if (ApplyCallbackEffects(call, state, count: 1, exceptional) && evaluator.HasTaskCallbackResult(call.Method))
+        ApplyCallbackEffects(call, state, count: 1, exceptional);
+        if (evaluator.HasTaskCallbackResult(call.Method))
         {
             state.Assign(call.Operation, pending & state.Get(call.Operation), origins.Union(state.GetOrigins(call.Operation)));
         }
@@ -1827,7 +1828,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 .AnalyzeRegion(initializer.Root, entry, captureExceptions: exceptional is not null);
             if (result.EscapedException is { } escaped)
             {
-                exceptional?.Intersect(escaped);
+                exceptional!.Intersect(escaped);
             }
 
             if (result.Completed is not { } completed)
@@ -3139,11 +3140,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         var leftValue = PersistenceOperations.UnwrapBuiltInConversions(left.Value);
         var rightValue = PersistenceOperations.UnwrapBuiltInConversions(right.Value);
-        if (leftValue!.Type is { IsReferenceType: true } && rightValue!.Type is { IsReferenceType: true })
+        if (PersistenceSymbols.IsReferenceType(leftValue!.Type) && PersistenceSymbols.IsReferenceType(rightValue!.Type))
         {
             var storage = QueryValue.TupleVariable(leftValue);
             if ((storage is not null && Equals(storage, QueryValue.TupleVariable(rightValue)))
-                || (leftOrigins.Count == 1 && leftOrigins.SetEquals(rightOrigins) && leftOrigins.Single().Type is { IsReferenceType: true }))
+                || (leftOrigins.Count == 1 && leftOrigins.SetEquals(rightOrigins) && PersistenceSymbols.IsReferenceType(leftOrigins.Single().Type)))
             {
                 return;
             }
@@ -3398,7 +3399,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         var comparers = call.Operation.Arguments.Where(argument => evaluator.UsesComparer(call, call.Parameter(argument))).ToArray();
         var defaultMethods = evaluator.DefaultComparerMethods(call, state).ToArray();
-        if (comparers.Length == 0 && defaultMethods.Length == 0)
+        var source = selectedSource ?? call.Source;
+        if ((comparers.Length == 0 && defaultMethods.Length == 0) || source is null)
         {
             return false;
         }
@@ -3406,8 +3408,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var arguments = comparedValues.IsDefault ? [] : comparedValues;
         var compareSpanHead = false;
         var compareSpanTail = true;
-        var comparisonSource = selectedSource ?? call.Source;
-        if (comparedValues.IsDefault && comparisonSource is { } source)
+        if (comparedValues.IsDefault)
         {
             if (evaluator.KeyedEqualityType(call) is not null)
             {
@@ -3525,16 +3526,16 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var callback = new Callback(arguments, enumeratesResult: false, returnsResult: false);
         var targets = comparers.SelectMany(argument => evaluator.ComparerCallbacks(call, argument, state))
             .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
-        if (arguments.Length == 2 && comparisonSource is { } receiver)
+        if (arguments.Length == 2)
         {
             if (compareSpanHead)
             {
-                targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[1], arguments[0], state));
+                targets = targets.Concat(DefaultComparerTargets(source, defaultMethods, arguments[1], arguments[0], state));
             }
 
             if (compareSpanTail)
             {
-                targets = targets.Concat(DefaultComparerTargets(receiver, defaultMethods, arguments[0], arguments[1], state));
+                targets = targets.Concat(DefaultComparerTargets(source, defaultMethods, arguments[0], arguments[1], state));
             }
         }
 

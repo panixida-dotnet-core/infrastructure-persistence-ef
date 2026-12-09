@@ -10,6 +10,46 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed class QueryValueTests
 {
+    [Theory(DisplayName = "A callback from the original bound tree preserves evidence only when its writes allow it")]
+    [InlineData("good = unrelated", false)]
+    [InlineData("good = choice ? unrelated : good", false)]
+    [InlineData("choice = choice && other", true)]
+    [InlineData("choice = choice || other", true)]
+    [InlineData("index = index + 1", true)]
+    public void UnloweredCallbackEffects(string expression, bool preservesEvidence)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [("Callback.cs", $$"""
+            using System;
+
+            internal static class Callback
+            {
+                internal static object[] Read(Action callback, object[] good, object[] unrelated, bool choice, bool other, int index)
+                {
+                    Action source = () => {{expression}};
+                    callback();
+                    return good;
+                }
+            }
+            """)]);
+        Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var root = tree.GetRoot(cancellation);
+        var semantic = compilation.GetSemanticModel(tree);
+        var declaration = Assert.Single(root.DescendantNodes().OfType<MethodDeclarationSyntax>());
+        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation));
+        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation));
+        var lambda = Assert.Single(root.DescendantNodes().OfType<LambdaExpressionSyntax>());
+        var original = Assert.IsAssignableFrom<IAnonymousFunctionOperation>(semantic.GetOperation(lambda, cancellation));
+        var state = new QueryState();
+        state.Assign(method.Parameters[0], QueryEvidence.None, [original]);
+        state.Assign(method.Parameters[1], QueryEvidence.Both, []);
+
+        var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
+
+        Assert.Equal(preservesEvidence ? QueryEvidence.Both : QueryEvidence.None, evidence);
+    }
+
     [Theory(DisplayName = "Known sequence sizes follow bound overloads and constant arguments")]
     [InlineData("new int[3]", 3)]
     [InlineData("new int[length]", null)]
