@@ -723,6 +723,7 @@ public sealed class LayoutTests
     [Theory(DisplayName = "EF convention-builder length arguments are checked even when the source annotation argument is omitted")]
     [InlineData("40", "PANEF129")]
     [InlineData("HeroName.MaxLength", "")]
+    [InlineData("null", "PANEF129")]
     [InlineData("fromDataAnnotation: true, maxLength: 40", "PANEF129")]
     [InlineData("fromDataAnnotation: true, maxLength: HeroName.MaxLength", "")]
     public async Task ConventionPropertyLength(string arguments, string expected)
@@ -744,6 +745,59 @@ public sealed class LayoutTests
             """)], ["ef_mapping"], references: s_domain.Value);
 
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "An incomplete EF length call does not supply a bound length argument")]
+    [InlineData("HasMaxLength()")]
+    [InlineData("HasMaxLength(length: 40)")]
+    [InlineData("HasMaxLength(Missing)")]
+    public async Task IncompleteMaxLengthCall(string call)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Configuration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder) => builder.Property<string>("Name").{{call}};
+            }
+            """)], ["ef_mapping"], compile: false, references: s_domain.Value);
+
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "An assembly with the EF name but a different identity cannot supply EF mapping methods")]
+    [InlineData("Microsoft.EntityFrameworkCore")]
+    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
+    public async Task EntityFrameworkAssemblyLookalike(string assemblyName)
+    {
+        var lookalike = PersistenceWorkspace.CompileReference(assemblyName, """
+            namespace Lookalike;
+            public static class Configuration
+            {
+                public static void ToTable(string name) { }
+                public static void HasMaxLength(int maxLength) { }
+            }
+            """);
+        var aliased = lookalike.WithProperties(lookalike.Properties.WithAliases(["LookalikeEf"]));
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", """
+            extern alias LookalikeEf;
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure;
+            internal sealed class Configuration : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder)
+                {
+                    LookalikeEf::Lookalike.Configuration.ToTable("fake");
+                    LookalikeEf::Lookalike.Configuration.HasMaxLength(40);
+                }
+            }
+            """)], ["ef_mapping"], references: [s_domain.Value, aliased]);
+
+        Assert.Empty(diagnostics);
     }
 
     [Theory(DisplayName = "An intra-module aggregate foreign key requires nullable and inverse navigations")]

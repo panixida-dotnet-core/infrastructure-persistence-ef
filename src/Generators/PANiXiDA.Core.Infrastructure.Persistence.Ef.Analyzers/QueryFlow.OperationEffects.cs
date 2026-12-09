@@ -134,7 +134,7 @@ internal sealed partial class QueryFlow
                 break;
             case OperationKind.TypeParameterObjectCreation:
                 var creation = (ITypeParameterObjectCreationOperation)operation;
-                if (creation.Type is { } type && evaluator.ResolveTypeParameter(type) is INamedTypeSymbol constructedType)
+                if (evaluator.ResolveTypeParameter(creation.Type!) is INamedTypeSymbol constructedType)
                 {
                     state.ReplaceWith(AnalyzeDefaultConstruction(constructedType, creation, state.Copy(), exceptional) ?? UnknownCallEffects(creation, state));
                 }

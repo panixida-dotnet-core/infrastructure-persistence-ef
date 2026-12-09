@@ -338,6 +338,7 @@ public sealed class QueryValueTests
     [InlineData("new Lookup().FindAll(static value => value != 0)", false)]
     [InlineData("Lookup.GetSubArray(values, 0..1)", false)]
     [InlineData("Lookup.CreateRange(values)", false)]
+    [InlineData("Lookup.CreateRange(values, 1)", false)]
     public void CollectionCopyInputs(string expression, bool copiesInput)
     {
         var (evaluator, operation) = BindExpression(expression);
@@ -731,6 +732,10 @@ public sealed class QueryValueTests
     [InlineData("new Element[2].Min(Comparer<Element>.Default)", "CompareTo")]
     [InlineData("new Element[2].ToAsyncEnumerable().MinAsync()", "CompareTo")]
     [InlineData("Array.Sort((Array)new Element[2])", "CompareTo")]
+    [InlineData("Array.Sort((Array)new Element[2], System.Collections.Comparer.DefaultInvariant)", "CompareTo")]
+    [InlineData("Array.Sort((Array)new Element[2], Lookup.Default)", "")]
+    [InlineData("Array.Sort((Array)new Element[2], Lookup.OtherComparer)", "")]
+    [InlineData("Array.Sort((Array)new Element[2], new Lookup().DefaultInvariant)", "")]
     [InlineData("Array.Sort((Array)new Element[1])", "")]
     [InlineData("Array.Sort((Array)new Element[2, 2])", "")]
     [InlineData("new List<Element> { new(), new() }.Sort()", "CompareTo")]
@@ -1067,6 +1072,33 @@ public sealed class QueryValueTests
         Assert.Equal(expected, evaluator.WritesFormattedText(call, new QueryState()));
     }
 
+    [Theory(DisplayName = "Object conversion formatting is bound only to the object overloads of System.Convert")]
+    [InlineData("Convert.ToString((object)new Element())", true)]
+    [InlineData("Convert.ToString((object)new Element(), null)", true)]
+    [InlineData("Convert.ToString(1)", false)]
+    [InlineData("Lookup.ToString()", false)]
+    public void ObjectConversionFormatting(string expression, bool expected)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+
+        Assert.Equal(expected, evaluator.ConvertsObjectToString(call.TargetMethod));
+    }
+
+    [Theory(DisplayName = "Object equality on a record can dispatch to its explicitly implemented typed equality")]
+    [InlineData("new DefaultRecord(1)", true, "Object")]
+    [InlineData("new CustomRecord(1)", false, "CustomRecord")]
+    public void RecordObjectEquality(string expression, bool compilerGenerated, string parameterType)
+    {
+        var (evaluator, operation) = BindExpression(expression);
+        var type = Assert.IsAssignableFrom<INamedTypeSymbol>(operation.Type);
+
+        var equality = Assert.IsAssignableFrom<IMethodSymbol>(evaluator.ObjectEquals(type));
+
+        Assert.Equal(compilerGenerated, equality.IsImplicitlyDeclared);
+        Assert.Equal(parameterType, Assert.Single(equality.Parameters).Type.Name);
+    }
+
     [Fact(DisplayName = "Generic callback bindings compare the original type parameter symbols and assigned types")]
     public void MethodBindingsCompareSymbolsAndArguments()
     {
@@ -1197,6 +1229,7 @@ public sealed class QueryValueTests
     [InlineData("Asynchronous", "System.Collections.Generic.IAsyncEnumerator`1", "MoveNextAsync", "DisposeAsync", "get_Current")]
     [InlineData("Plain", "System.Collections.IEnumerator", null, null, null)]
     [InlineData("Synchronous", null, "MoveNext", "Dispose", null)]
+    [InlineData("Synchronous", "System.IDisposable", "MoveNext", "Dispose", null)]
     public void EnumeratorAccessors(string receiver, string? contract, string? expectedAdvance, string? expectedDispose, string? expectedCurrent)
     {
         var cancellation = TestContext.Current.CancellationToken;
@@ -1291,6 +1324,12 @@ public sealed class QueryValueTests
                 public override int GetHashCode() => 0;
             }
             internal sealed class InheritedEquality : ObjectEquality;
+            internal sealed record DefaultRecord(int Value);
+            internal sealed record CustomRecord(int Value)
+            {
+                public bool Equals(CustomRecord? other) => other?.Value == Value;
+                public override int GetHashCode() => Value;
+            }
             internal sealed class Lookup
             {
                 internal bool TryGetValue(int key, out string? value) { value = null; return false; }
@@ -1301,6 +1340,9 @@ public sealed class QueryValueTests
                 internal bool Fetch(out string? value) => TryGetValue(0, out value);
                 internal int Compare(Element first, Element second) => 0;
                 internal static Comparer<Element> CaseComparer => Comparer<Element>.Create(static (_, _) => 0);
+                internal static readonly System.Collections.IComparer Default = Comparer<Element>.Create(static (_, _) => 0);
+                internal static readonly System.Collections.IComparer OtherComparer = Default;
+                internal readonly System.Collections.IComparer DefaultInvariant = Default;
                 internal static readonly System.IO.TextWriter Null = new System.IO.StringWriter();
                 internal static void WriteLine(object? value) { }
                 internal static System.Text.CompositeFormat Parse(string value) => System.Text.CompositeFormat.Parse(value);
@@ -1329,6 +1371,8 @@ public sealed class QueryValueTests
                 }
                 internal static int[] GetSubArray(int[] source, Range range) => [];
                 internal static T[] CreateRange<T>(T[] source) => [];
+                internal static T[] CreateRange<T>(T[] source, int count) => [];
+                internal static new string ToString() => "lookup";
                 internal static T[] ToDictionary<T>(T[] source) => source;
                 internal static T[] ToDictionary<T, TValue>(T[] source) => source;
                 internal static KeyValuePair<int, string> Create(int key, string value) => new(key, value);

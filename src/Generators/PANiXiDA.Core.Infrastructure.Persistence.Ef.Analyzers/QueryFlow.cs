@@ -34,10 +34,21 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         OperationKind.Throw, OperationKind.Await
     ];
 
-    internal static QueryEvidence Analyze(ControlFlowGraph graph, QueryValue evaluator, CancellationToken cancellationToken, QueryState? initial = null)
+    internal static QueryEvidence Analyze(ControlFlowGraph graph, IMethodSymbol method, QueryValue evaluator, CancellationToken cancellationToken,
+        QueryState? initial = null)
     {
         initial ??= new QueryState();
         initial.AssignReceiver(graph, QueryEvidence.None, [graph.OriginalOperation]);
+        foreach (var reference in graph.OriginalOperation.Descendants().OfType<IParameterReferenceOperation>())
+        {
+            var parameter = reference.Parameter;
+            if (parameter is { RefKind: not RefKind.Out, Type.IsReferenceType: true }
+                && PersistenceSymbols.Equal(parameter.ContainingSymbol, method) && !initial.HasValue(parameter))
+            {
+                initial.Assign(parameter, QueryEvidence.None, [reference]);
+            }
+        }
+
         return new QueryFlow(graph, evaluator, cancellationToken, new Functions())
             .AnalyzeRegion(graph.Root, initial, validateReturnedSequences: true).Returns
             ?? QueryEvidence.Both;
@@ -3984,7 +3995,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         var boundEvaluator = evaluator.WithMethodBinding(constructedMethod);
         var declaration = function.OriginalOperation.Syntax;
-        var deferred = call is IInvocationOperation && IsIteratorBody(declaration);
+        var invocation = call as IInvocationOperation;
+        var deferred = invocation is not null && IsIteratorBody(declaration);
         var arguments = bindArguments ? BoundArguments(method, call) : [];
         var receiverSlot = (call, InstanceReferenceKind.ContainingTypeInstance);
         if (callback.BoundReceiver is { } boundReceiver)
@@ -3999,7 +4011,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         enumerate |= deferred && callback.EnumeratesResult;
-        if (deferred && !enumerate && call is IInvocationOperation invocation)
+        if (deferred && !enumerate)
         {
             var captured = state.Copy();
             if (!bindArguments)
@@ -4007,7 +4019,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 return captured;
             }
 
-            functions.RegisterIterator(invocation, function, method, boundEvaluator);
+            functions.RegisterIterator(invocation!, function, method, boundEvaluator);
             captured.Assign(call, QueryEvidence.Both, ImmutableHashSet.Create<IOperation>(call));
             foreach (var (parameter, argument) in arguments)
             {
@@ -4489,14 +4501,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 evaluated = Merge(targets.Select(target => AnalyzeDelegateTarget(target, property, input, bindArguments: false,
                     callback: callback, exceptional: exceptional) ?? UnknownCallback(property, input, callback)));
             }
-            else if (input.HasValue(factory) && origin is IObjectCreationOperation creation
-                && QueryValue.LazyFactory(creation) is null
-                && evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
+            else if (input.HasValue(factory))
             {
-                evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);
-                if (evaluated is not null)
+                var creation = (IObjectCreationOperation)origin;
+                if (QueryValue.LazyFactory(creation) is null
+                    && evaluator.ResolveBoundNamedType(creation.Constructor!.ContainingType).TypeArguments[0] is INamedTypeSymbol activated)
                 {
-                    evaluated.Assign(property, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(property));
+                    evaluated = AnalyzeDefaultConstruction(activated, property, input, exceptional);
+                    evaluated?.Assign(property, QueryEvidence.None, ImmutableHashSet.Create<IOperation>(property));
                 }
             }
 
@@ -4869,13 +4881,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         else if (name is "Replace" or "ReplaceAny" or "ReplaceAnyExcept" && evaluator.IsMemoryExtension(method))
         {
             var replacement = call.Argument("newValue");
-            var span = call.Argument("span");
-            if (span is not null && evaluator.IsWritableSpan(call.Parameter(span)?.Type))
+            if (call.Argument("destination") is { } destination)
             {
-                Write(span, QueryEvidence.Both, replacement);
+                Write(destination, QueryEvidence.Both, replacement, call.Source);
             }
-
-            Write(call.Argument("destination"), QueryEvidence.Both, replacement, call.Source);
+            else
+            {
+                Write(call.Source, QueryEvidence.Both, replacement);
+            }
         }
         else if (name is "Write" or "TryWrite" && method.IsStatic && evaluator.IsMemoryMarshal(method))
         {
@@ -4922,7 +4935,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         bool HasExtent() =>
             PersistenceOperations.ConstantValue((call.Argument("length") ?? call.Argument("count"))?.Value) is not (0 or 0L);
 
-        void Write(IArgumentOperation? destination, QueryEvidence evidence, IOperation? element = null, IOperation? sequence = null)
+        void Write(IOperation? destination, QueryEvidence evidence, IOperation? element = null, IOperation? sequence = null)
         {
             if (destination is null)
             {

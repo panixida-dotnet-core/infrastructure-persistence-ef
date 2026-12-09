@@ -802,9 +802,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var dictionary = IsDictionary(creation.Type);
         var collection = dictionary || IsList(creation.Type) || IsSet(creation.Type) || IsSequentialCollection(creation.Type);
-        return collection ? creation.Arguments.FirstOrDefault(argument => argument.Parameter is { } parameter
-            && ((parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
-                || (dictionary && IsDictionary(parameter.Type)))) : null;
+        return collection ? creation.Arguments.FirstOrDefault(argument =>
+        {
+            var parameterType = argument.Parameter!.Type;
+            return parameterType.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T
+                || (dictionary && IsDictionary(parameterType));
+        }) : null;
     }
 
     internal bool UsesCollectionConstructorFastPath(IObjectCreationOperation creation) => IsList(creation.Type) || IsQueue(creation.Type)
@@ -1089,12 +1092,13 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             }
 
             var result = MatchesMapper(method.TypeArguments[1]) ? QueryEvidence.Mapped : QueryEvidence.None;
-            if (name == "GetPagedResultAsync" && MatchesSorter(method.TypeArguments[2]))
+            if (name == "GetPagedResultAsync")
             {
-                result |= QueryEvidence.Sorted;
+                var sorting = MatchesSorter(method.TypeArguments[2]) ? QueryEvidence.Sorted : QueryEvidence.None;
+                return (result | sorting) & pagination;
             }
 
-            return name == "GetPagedResultAsync" ? result & pagination : result;
+            return result;
         }
 
         if (name == "ProjectTo" && MatchesMapper(type, method))
@@ -1234,8 +1238,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsTaskValueTaskWrapper(IObjectCreationOperation creation) =>
         PersistenceSymbols.IsDefinition(creation.Type, module.Type("System.Threading.Tasks.ValueTask"))
-        && creation.Arguments.Length == 1 && creation.Arguments[0].Parameter?.Type is { } parameter
-        && PersistenceSymbols.IsDefinition(parameter, module.Type("System.Threading.Tasks.Task"));
+        && creation.Arguments.Length == 1
+        && PersistenceSymbols.IsDefinition(creation.Arguments[0].Parameter!.Type, module.Type("System.Threading.Tasks.Task"));
 
     private static bool HasUnmappedDefault(ITypeSymbol? type) => type is { IsValueType: true } && !PersistenceSymbols.IsNullable(type);
 
@@ -1884,7 +1888,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool IsRepeat(IMethodSymbol method) => method.IsStatic && method.Name == "Repeat" && method.Parameters.Length == 2
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Linq.Enumerable")) || IsAsyncLinq(method.ContainingType));
 
-    private static int? RepeatCount(InvocationTarget call) => PersistenceOperations.IntConstant(call.Argument("count")?.Value);
+    private static int? RepeatCount(InvocationTarget call) => PersistenceOperations.IntConstant(call.Argument("count")!.Value);
 
     private bool IsEfAsyncAction(IMethodSymbol method) => method.Name == "ForEachAsync"
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EfQueryableExtensions));
@@ -2291,8 +2295,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [.. signature.Parameters.Select(parameter =>
             {
                 var input = continuation && parameter.Ordinal == 0 ? call.Receiver : call.Argument("state");
-                return input is null ? new CallbackArgument(QueryEvidence.None, [])
-                    : new CallbackArgument(InputEvidence(input, state), InputOrigins(input, state));
+                return new CallbackArgument(InputEvidence(input, state), InputOrigins(input, state));
             })];
         }
 

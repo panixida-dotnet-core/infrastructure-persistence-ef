@@ -609,10 +609,42 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var source = WriteRepository.Replace("internal class OldRepository", "internal partial class OldRepository", StringComparison.Ordinal);
         var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
-        var project = original.Project.AddAnalyzerReference(new GeneratedPartialReference());
+        using var generator = new GeneratedPartialFixture();
+        var project = original.Project.AddAnalyzerReference(generator.Reference);
         var document = project.GetDocument(original.Id)!;
 
         Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
+        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+    }
+
+    [Fact(DisplayName = "Sealing a handwritten partial declaration also seals the generated part in the compilation")]
+    public async Task SealsWithGeneratedPartialDeclaration()
+    {
+        using var workspace = new AdhocWorkspace();
+        var source = WriteRepository.Replace("internal class OldRepository", "internal partial class OldRepository", StringComparison.Ordinal);
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
+        using var generator = new GeneratedPartialFixture();
+        var project = original.Project.AddAnalyzerReference(generator.Reference);
+        var document = project.GetDocument(original.Id)!;
+        var cancellation = TestContext.Current.CancellationToken;
+        Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
+
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF091")));
+        var updated = solution.GetProject(project.Id)!;
+        var compilation = (await updated.GetCompilationAsync(cancellation))!;
+
+        Assert.True(compilation.GetTypeByMetadataName("Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository")!.IsSealed);
+        Assert.DoesNotContain(await DiagnosticsAsync(updated), diagnostic => diagnostic.Id == "PANEF091");
+    }
+
+    [Fact(DisplayName = "An untitled source document cannot satisfy the file convention through a rename")]
+    public async Task RenameDeclinesUntitledRepository()
+    {
+        using var workspace = new AdhocWorkspace();
+        var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", WriteRepository);
+        var document = original.WithFilePath(null);
+
+        Assert.Null(document.FilePath);
         Assert.Empty(await GetActionsAsync(document, "PANEF073"));
     }
 
@@ -990,25 +1022,45 @@ public sealed class PersistenceCodeFixTests
             new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["layout", "ilike"]))).GetAnalyzerDiagnosticsAsync();
     }
 
-    private sealed class GeneratedPartialReference : AnalyzerReference
+    private sealed class GeneratedPartialFixture : IDisposable
     {
-        public override string? FullPath => null;
-        public override object Id { get; } = new();
+        private readonly DirectoryInfo _directory;
 
-        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [];
+        internal AnalyzerReference Reference { get; }
 
-        public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => [];
+        internal GeneratedPartialFixture()
+        {
+            var compilation = PersistenceWorkspace.Create("GeneratedPartial", [("Generator.cs", """"
+                using Microsoft.CodeAnalysis;
 
-        public override ImmutableArray<ISourceGenerator> GetGenerators(string language) => [new GeneratedPartial().AsSourceGenerator()];
-    }
+                [Generator(LanguageNames.CSharp)]
+                public sealed class GeneratedPartial : IIncrementalGenerator
+                {
+                    public void Initialize(IncrementalGeneratorInitializationContext context) =>
+                        context.RegisterPostInitializationOutput(static output => output.AddSource("RepositoryPart.g.cs", """
+                            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+                            internal partial class OldRepository;
+                            """));
+                }
+                """")]);
+            using var stream = new MemoryStream();
+            var emitted = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
 
-    private sealed class GeneratedPartial : IIncrementalGenerator
-    {
-        public void Initialize(IncrementalGeneratorInitializationContext context) =>
-            context.RegisterPostInitializationOutput(static output => output.AddSource("RepositoryPart.g.cs", """
-                namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
-                internal partial class OldRepository;
-                """));
+            _directory = Directory.CreateTempSubdirectory("GeneratedPartial");
+            var path = Path.Combine(_directory.FullName, "GeneratedPartial.dll");
+            File.WriteAllBytes(path, stream.ToArray());
+            Reference = new AnalyzerFileReference(path, new TestAnalyzerAssemblyLoader());
+        }
+
+        public void Dispose() => _directory.Delete(recursive: true);
+
+        private sealed class TestAnalyzerAssemblyLoader : IAnalyzerAssemblyLoader
+        {
+            public void AddDependencyLocation(string fullPath) { }
+
+            public System.Reflection.Assembly LoadFromPath(string fullPath) => System.Reflection.Assembly.Load(File.ReadAllBytes(fullPath));
+        }
     }
 
     private sealed class HostWithoutCompilation(HostWorkspaceServices fallback, string language) : HostServices

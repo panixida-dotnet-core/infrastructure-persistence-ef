@@ -41,7 +41,7 @@ internal static class ILikeConventions
         }
     }
 
-    private static bool IsNamed(IArgumentOperation argument) => argument.Syntax is ArgumentSyntax { NameColon: not null };
+    private static bool IsNamed(IArgumentOperation argument) => ((ArgumentSyntax)argument.Syntax).NameColon is not null;
 
     private static bool IsSubstring(IOperation? value)
     {

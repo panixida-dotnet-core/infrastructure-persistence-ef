@@ -35,7 +35,7 @@ internal static class ReadQueries
         var (pagination, basePagination) = PaginationEvidence(method.ContainingType, repository, module, context.CancellationToken);
         var location = ((MethodDeclarationSyntax)body.Syntax).Identifier.GetLocation();
         var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination, basePagination);
-        AnalyzeBody(body, evaluator, result, repository, $"'{method.Name}'", location, context.ReportDiagnostic, context.CancellationToken);
+        AnalyzeBody(body, method, evaluator, result, repository, $"'{method.Name}'", location, context.ReportDiagnostic, context.CancellationToken);
     }
 
     internal static void AnalyzeInherited(SymbolAnalysisContext context, PersistenceModule module)
@@ -61,8 +61,9 @@ internal static class ReadQueries
             foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(IsQueryMethod))
             {
                 var definition = method.OriginalDefinition;
+                var implementation = definition.PartialImplementationPart ?? definition;
                 if (ResultModel(method.ReturnType, module) is not { } result || (repository is null && result.SortModel is null)
-                    || (definition.PartialImplementationPart ?? definition).DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
+                    || implementation.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference
                     || !module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) || !module.Options.IsAuthorSource(reference.SyntaxTree)
                     || !IsExposed(owner, type, method, module.Compilation))
                 {
@@ -87,7 +88,7 @@ internal static class ReadQueries
                     var receiver = new QueryValue.RepositoryReceiver(body, owner);
                     var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination.Current, inheritedPagination, receiver)
                         .WithMethodBinding(method);
-                    AnalyzeBody(body, evaluator, result, repository, $"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
+                    AnalyzeBody(body, implementation, evaluator, result, repository, $"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
                         context.ReportDiagnostic, token, declaration.GetLocation());
                 }
             }
@@ -130,12 +131,12 @@ internal static class ReadQueries
         && (method.DeclaredAccessibility == Accessibility.Public || !method.ExplicitInterfaceImplementations.IsEmpty)
         && method.MethodKind is MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation;
 
-    private static void AnalyzeBody(IMethodBodyOperation body, QueryValue evaluator, (ITypeSymbol Model, ITypeSymbol? SortModel) result,
+    private static void AnalyzeBody(IMethodBodyOperation body, IMethodSymbol method, QueryValue evaluator, (ITypeSymbol Model, ITypeSymbol? SortModel) result,
         INamedTypeSymbol? repository, string description, Location location, Action<Diagnostic> report, CancellationToken token,
         Location? declaration = null)
     {
         var graph = ControlFlowGraph.Create(body, token);
-        var evidence = QueryFlow.Analyze(graph, evaluator, token);
+        var evidence = QueryFlow.Analyze(graph, method, evaluator, token);
         if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted) || !PreservesIteratorOrder(body, token)))
         {
             report(Diagnostic.Create(PersistenceRules.QuerySorting, location, declaration is null ? [] : [declaration], properties: null,
@@ -194,7 +195,7 @@ internal static class ReadQueries
         var evaluator = new QueryValue(module, model, model, repository, QueryEvidence.None, inherited);
         var initial = new QueryState();
         initial.Assign(symbol.Parameters[0], QueryEvidence.Both, []);
-        return (QueryFlow.Analyze(graph, evaluator, cancellationToken, initial), inherited);
+        return (QueryFlow.Analyze(graph, symbol, evaluator, cancellationToken, initial), inherited);
     }
 
     internal static bool PreservesIteratorOrder(IOperation body, CancellationToken cancellationToken)

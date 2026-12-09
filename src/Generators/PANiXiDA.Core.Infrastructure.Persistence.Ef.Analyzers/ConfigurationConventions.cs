@@ -18,8 +18,9 @@ internal static class ConfigurationConventions
         }
 
         var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
-        var assembly = method.ContainingAssembly.Name;
-        if (assembly is not ("Microsoft.EntityFrameworkCore" or "Microsoft.EntityFrameworkCore.Relational"))
+        var assembly = method.ContainingAssembly.Identity;
+        if (assembly.Name is not ("Microsoft.EntityFrameworkCore" or "Microsoft.EntityFrameworkCore.Relational")
+            || !assembly.PublicKeyToken.AsSpan().SequenceEqual<byte>([0xad, 0xb9, 0x79, 0x38, 0x29, 0xdd, 0xae, 0x60]))
         {
             return;
         }
@@ -34,7 +35,7 @@ internal static class ConfigurationConventions
         if (method.Name is "ToTable" or "ToView" or "HasColumnName")
         {
             if (call.Arguments.Any(argument => !argument.IsImplicit
-                && argument.Parameter?.Name == "name"
+                && argument.Parameter!.Name == "name"
                 && !PersistenceOperations.IsNullConstant(argument.Value)))
             {
                 var rule = module.BaseType(configuration, PersistenceSymbols.AuditableConfiguration) is null
@@ -46,12 +47,14 @@ internal static class ConfigurationConventions
             return;
         }
 
-        if (method.Name == "HasMaxLength"
-            && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "maxLength") is { } length
-            && !IsDomainLength(length.Value, module))
+        if (method.Name == "HasMaxLength")
         {
-            context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
-                $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
+            var length = call.Arguments.First(argument => argument.Parameter!.Name == "maxLength");
+            if (!IsDomainLength(length.Value, module))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
+                    $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
+            }
         }
     }
 

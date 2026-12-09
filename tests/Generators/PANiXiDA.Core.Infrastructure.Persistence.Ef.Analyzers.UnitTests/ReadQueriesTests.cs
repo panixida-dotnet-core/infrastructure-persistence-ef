@@ -5417,24 +5417,31 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An array recovered into an instance field still has its original aliases")]
-    [InlineData("items", "PANEF143,PANEF145")]
-    [InlineData("new HeroReadModel[1]", "")]
-    public async Task RecoveredArraySegmentField(string backing, string expected)
+    [InlineData("items", "_segment", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[1]", "_segment", "")]
+    [InlineData("items", "holder.Segment", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[1]", "holder.Segment", "")]
+    public async Task RecoveredArraySegmentField(string backing, string storage, string expected)
     {
         await AnalyzeAsync($$"""
             private ArraySegment<HeroReadModel> _segment;
 
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(Holder holder)
             {
                 var items = {{Sorted}}.ToArray();
-                if (MemoryMarshal.TryGetArray<HeroReadModel>({{backing}}, out _segment))
+                if (MemoryMarshal.TryGetArray<HeroReadModel>({{backing}}, out {{storage}}))
                 {
-                    _segment.Array![0] = new();
+                    {{storage}}.Array![0] = new();
                 }
 
                 return items;
             }
-            """, expected);
+            """, expected, """
+            internal sealed class Holder
+            {
+                internal ArraySegment<HeroReadModel> Segment;
+            }
+            """);
     }
 
     [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
@@ -8193,6 +8200,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Generic construction executes the bound type's constructor and its initializers")]
     [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { public Touch() => throw new InvalidOperationException(); }",
+        "try { Make<Touch>(); } catch (Exception) { }", "")]
     [InlineData("internal sealed class Touch { private readonly int _state = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
     [InlineData("internal sealed class Touch { public int State { get; } = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
     [InlineData("internal class Parent { public Parent() { Holder.Mutate(); } } internal sealed class Touch : Parent;", "Make<Touch>();", "PANEF143")]
@@ -9127,10 +9136,15 @@ public sealed class ReadQueriesTests
     [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.Set(null); child.RaiseDerived();", "PANEF143")]
     [InlineData("var child = new DerivedSignal(); child.Set(Change); child.Raise();", "PANEF143")]
     [InlineData("var child = new DerivedSignal(); child.Set(Change); child.RaiseDerived();", "")]
+    [InlineData("var child = new DerivedSignal(); child.SubscribeBase(Change); child.Raise();", "PANEF143")]
+    [InlineData("var child = new DerivedSignal(); child.SubscribeBase(Change); child.RaiseDerived();", "")]
+    [InlineData("external.Changed += Change; signal.Raise();", "")]
+    [InlineData("external.Changed += Change; external.Raise();", "PANEF143")]
+    [InlineData("var alias = external; alias.Changed += Change; external.Raise();", "PANEF143")]
     public async Task FieldLikeEventEffects(string statement, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(bool choice)
+            public HeroReadModel[] Read(bool choice, Signal external)
             {
                 var sorted = {{Sorted}};
                 var query = sorted;
@@ -9153,6 +9167,7 @@ public sealed class ReadQueriesTests
             {
                 public override event Action? Changed;
                 public void RaiseDerived() => Changed?.Invoke();
+                public void SubscribeBase(Action handler) => base.Changed += handler;
             }
             """);
     }

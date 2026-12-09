@@ -23,13 +23,13 @@ public sealed partial class PersistenceConventionCodeFixProvider
             return null;
         }
 
-        if (edit.Kind == EditKind.Arguments && node is InvocationExpressionSyntax invocation)
+        if (edit.Kind == EditKind.Arguments)
         {
-            return await NameArgumentsAsync(document, model, invocation, cancellation).ConfigureAwait(false);
+            return await NameArgumentsAsync(document, model, (InvocationExpressionSyntax)node, cancellation).ConfigureAwait(false);
         }
 
-        if (node is not TypeDeclarationSyntax declaration
-            || model.GetDeclaredSymbol(declaration, cancellation) is not INamedTypeSymbol
+        var declaration = (TypeDeclarationSyntax)node;
+        if (model.GetDeclaredSymbol(declaration, cancellation) is not INamedTypeSymbol
             {
                 TypeKind: TypeKind.Class, IsAbstract: false, DeclaredAccessibility: Accessibility.Internal, ContainingType: null, IsFileLocal: false
             } type
@@ -205,10 +205,11 @@ public sealed partial class PersistenceConventionCodeFixProvider
         }
 
         var arguments = call.Arguments
-            .Where(argument => argument.Parameter?.Name is "matchExpression" or "pattern")
-            .Where(argument => argument.Syntax is ArgumentSyntax { NameColon: null })
-            .ToDictionary(argument => (ArgumentSyntax)argument.Syntax, argument => argument.Parameter!.Name);
-        if (arguments.Count == 0 || call.Arguments.Any(argument => argument.Parameter?.Name == "escapeCharacter"))
+            .Where(argument => argument.Parameter!.Name is "matchExpression" or "pattern")
+            .Select(argument => (Syntax: (ArgumentSyntax)argument.Syntax, Name: argument.Parameter!.Name))
+            .Where(argument => argument.Syntax.NameColon is null)
+            .ToDictionary(argument => argument.Syntax, argument => argument.Name);
+        if (arguments.Count == 0 || call.Arguments.Any(argument => argument.Parameter!.Name == "escapeCharacter"))
         {
             return null;
         }
@@ -234,8 +235,8 @@ public sealed partial class PersistenceConventionCodeFixProvider
         return updated.Project.Solution;
     }
 
-    private static IEnumerable<string?> ArgumentOrder(IInvocationOperation call) => call.Arguments
-        .OrderBy(argument => argument.Syntax.SpanStart).Select(argument => argument.Parameter?.Name);
+    private static IEnumerable<string> ArgumentOrder(IInvocationOperation call) => call.Arguments
+        .OrderBy(argument => argument.Syntax.SpanStart).Select(argument => argument.Parameter!.Name);
 
     private static bool IsILike(IInvocationOperation call)
     {
