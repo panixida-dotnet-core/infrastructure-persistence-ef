@@ -58,6 +58,6 @@ internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
         }
 
         var segments = SplitPath(file.Substring(root.Length));
-        return segments.Take(segments.Length - 1).ToArray();
+        return [.. segments.Take(segments.Length - 1)];
     }
 }

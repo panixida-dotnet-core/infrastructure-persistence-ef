@@ -10,6 +10,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext context, PersistenceModule module)
 {
+    private const string PersistenceSegment = "Persistence";
     private readonly INamedTypeSymbol _type = (INamedTypeSymbol)context.Symbol;
 
     internal static void Analyze(SymbolAnalysisContext context, PersistenceModule module)
@@ -35,41 +36,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
         if (_type.TypeKind != TypeKind.Interface)
         {
-            var mappers = module.Contracts(_type, PersistenceSymbols.Mapper).ToArray();
-            var sorters = module.Contracts(_type, PersistenceSymbols.Sorting).ToArray();
-            var layoutDeclarations = authorDeclarations.Where(UsesLayout).ToArray();
-            foreach (var declaration in layoutDeclarations)
-            {
-                CheckComponents(declaration, mappers, sorters, concrete);
-                if (concrete)
-                {
-                    CheckRepository(declaration);
-                    CheckContext(declaration);
-                    if (module.Contracts(_type, PersistenceSymbols.Configuration).Any())
-                    {
-                        CheckAggregateLocation(declaration,
-                            module.BaseType(_type, PersistenceSymbols.AuditableConfiguration) is null
-                                ? PersistenceRules.ConfigurationLocation : PersistenceRules.AuditableConfigurationLocation,
-                            "Write");
-                    }
-
-                    if (module.BaseType(_type, PersistenceSymbols.ReadDbModel) is not null)
-                    {
-                        if (!_type.Name.EndsWith(PersistenceSymbols.ReadDbModelSuffix, StringComparison.Ordinal))
-                        {
-                            Report(PersistenceRules.DbModelName, declaration,
-                                $"'{_type.Name}' must end with '{PersistenceSymbols.ReadDbModelSuffix}'.");
-                        }
-
-                        CheckAggregateLocation(declaration, PersistenceRules.DbModelLocation, "Read", "DbModels");
-                    }
-                }
-            }
-
-            if (concrete && layoutDeclarations.FirstOrDefault() is { } firstDeclaration)
-            {
-                CheckSortingLocations(firstDeclaration, sorters);
-            }
+            CheckLayout(authorDeclarations, concrete);
         }
 
         if (!concrete)
@@ -85,6 +52,51 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
         }
     }
 
+    private void CheckLayout(TypeDeclarationSyntax[] declarations, bool concrete)
+    {
+        var mappers = module.Contracts(_type, PersistenceSymbols.Mapper).ToArray();
+        var sorters = module.Contracts(_type, PersistenceSymbols.Sorting).ToArray();
+        var layoutDeclarations = declarations.Where(UsesLayout).ToArray();
+        foreach (var declaration in layoutDeclarations)
+        {
+            CheckComponents(declaration, mappers, sorters, concrete);
+            if (concrete)
+            {
+                CheckConcreteLayout(declaration);
+            }
+        }
+
+        if (concrete && layoutDeclarations.FirstOrDefault() is { } firstDeclaration)
+        {
+            CheckSortingLocations(firstDeclaration, sorters);
+        }
+    }
+
+    private void CheckConcreteLayout(TypeDeclarationSyntax declaration)
+    {
+        CheckRepository(declaration);
+        CheckContext(declaration);
+        if (module.Contracts(_type, PersistenceSymbols.Configuration).Any())
+        {
+            CheckAggregateLocation(declaration,
+                module.BaseType(_type, PersistenceSymbols.AuditableConfiguration) is null
+                    ? PersistenceRules.ConfigurationLocation : PersistenceRules.AuditableConfigurationLocation, "Write");
+        }
+
+        if (module.BaseType(_type, PersistenceSymbols.ReadDbModel) is null)
+        {
+            return;
+        }
+
+        if (!_type.Name.EndsWith(PersistenceSymbols.ReadDbModelSuffix, StringComparison.Ordinal))
+        {
+            Report(PersistenceRules.DbModelName, declaration,
+                $"'{_type.Name}' must end with '{PersistenceSymbols.ReadDbModelSuffix}'.");
+        }
+
+        CheckAggregateLocation(declaration, PersistenceRules.DbModelLocation, "Read", "DbModels");
+    }
+
     private IEnumerable<TypeDeclarationSyntax> Declarations() => _type.DeclaringSyntaxReferences
         .Select(reference => reference.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>();
 
@@ -93,7 +105,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
         foreach (var declaration in Declarations().Where(UsesLayout).Where(declaration =>
             !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(PersistenceOptions.IsBuildOutputSegment)))
         {
-            CheckLocation(declaration, PersistenceRules.MigrationLocation, [["Persistence", "Core", "Migrations"]]);
+            CheckLocation(declaration, PersistenceRules.MigrationLocation, [[PersistenceSegment, "Core", "Migrations"]]);
         }
     }
 
@@ -124,7 +136,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
     private void CheckAggregateLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, params string[] suffix)
     {
-        if (!module.Aggregates.IsDefault)
+        if (module.HasDomain)
         {
             string[][] candidates = [.. module.Aggregates.Select(type => Feature(PersistenceModule.Pluralize(type.Name), suffix))];
             CheckLocation(declaration, rule, candidates);
@@ -146,20 +158,20 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
         }
     }
 
-    private static string[] Feature(string feature, params string[] suffix) => ["Persistence", "Features", feature, .. suffix];
+    private static string[] Feature(string feature, params string[] suffix) => [PersistenceSegment, "Features", feature, .. suffix];
 
     private void CheckContext(TypeDeclarationSyntax declaration)
     {
         if (module.BaseType(_type, PersistenceSymbols.ReadContext) is not null)
         {
             CheckName(declaration, PersistenceRules.ReadContext, module.ShortName + "ReadDbContext", checkFile: false, canRename: false);
-            CheckLocation(declaration, PersistenceRules.ReadContext, [["Persistence", "Core"]]);
+            CheckLocation(declaration, PersistenceRules.ReadContext, [[PersistenceSegment, "Core"]]);
         }
 
         if (module.BaseType(_type, PersistenceSymbols.WriteContext) is not null)
         {
             CheckName(declaration, PersistenceRules.WriteContext, module.ShortName + "WriteDbContext", checkFile: false, canRename: false);
-            CheckLocation(declaration, PersistenceRules.WriteContext, [["Persistence", "Core"]]);
+            CheckLocation(declaration, PersistenceRules.WriteContext, [[PersistenceSegment, "Core"]]);
         }
     }
 
@@ -181,7 +193,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
             CheckLocation(declaration, PersistenceRules.WriteRepositoryLocation, [Feature(feature, "Write")]);
         }
 
-        if (reads.Length != 0 && !module.Aggregates.IsDefault)
+        if (reads.Length != 0 && module.HasDomain)
         {
             var feature = GetReadFeature();
             if (feature is null)

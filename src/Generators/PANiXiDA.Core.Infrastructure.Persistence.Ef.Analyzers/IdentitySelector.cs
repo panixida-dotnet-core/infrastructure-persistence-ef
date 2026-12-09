@@ -32,29 +32,16 @@ internal static class IdentitySelector
 
         var assignments = new Dictionary<object, List<IOperation>>();
         var blocks = graph.Blocks.Where(block => block.IsReachable).ToArray();
+        return CollectAssignments(blocks, assignments) && ReturnsAssignedElement(blocks, element, assignments, tupleItem);
+    }
+
+    private static bool CollectAssignments(BasicBlock[] blocks, Dictionary<object, List<IOperation>> assignments)
+    {
         foreach (var block in blocks)
         {
-            foreach (var statement in block.Operations)
+            if (block.Operations.Any(statement => !CollectAssignment(statement, assignments)))
             {
-                var operation = statement is IExpressionStatementOperation expression ? expression.Operation : statement;
-                var (storage, value) = operation switch
-                {
-                    IFlowCaptureOperation capture => ((object?)capture.Id, capture.Value),
-                    ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation local } assignment => (local.Local, assignment.Value),
-                    _ => (null, null)
-                };
-                if (storage is null || value is null || !IsPure(value))
-                {
-                    return false;
-                }
-
-                if (!assignments.TryGetValue(storage, out var assigned))
-                {
-                    assigned = [];
-                    assignments.Add(storage, assigned);
-                }
-
-                assigned.Add(value);
+                return false;
             }
 
             if (block.ConditionKind != ControlFlowConditionKind.None && !IsPure(block.BranchValue))
@@ -63,6 +50,36 @@ internal static class IdentitySelector
             }
         }
 
+        return true;
+    }
+
+    private static bool CollectAssignment(IOperation statement, Dictionary<object, List<IOperation>> assignments)
+    {
+        var operation = statement is IExpressionStatementOperation expression ? expression.Operation : statement;
+        var (storage, value) = operation switch
+        {
+            IFlowCaptureOperation capture => ((object?)capture.Id, capture.Value),
+            ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation local } assignment => (local.Local, assignment.Value),
+            _ => (null, null)
+        };
+        if (storage is null || value is null || !IsPure(value))
+        {
+            return false;
+        }
+
+        if (!assignments.TryGetValue(storage, out var assigned))
+        {
+            assigned = [];
+            assignments.Add(storage, assigned);
+        }
+
+        assigned.Add(value);
+        return true;
+    }
+
+    private static bool ReturnsAssignedElement(BasicBlock[] blocks, IParameterSymbol element,
+        Dictionary<object, List<IOperation>> assignments, int? tupleItem)
+    {
         var returns = blocks.Where(block => block.FallThroughSuccessor?.Semantics == ControlFlowBranchSemantics.Return
             || block.ConditionalSuccessor?.Semantics == ControlFlowBranchSemantics.Return).ToArray();
         var active = new HashSet<object>();

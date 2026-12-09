@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 

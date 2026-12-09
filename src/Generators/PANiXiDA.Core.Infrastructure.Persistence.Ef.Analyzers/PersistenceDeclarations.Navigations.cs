@@ -9,7 +9,7 @@ internal sealed partial class PersistenceDeclarations
 {
     private void CheckNavigations(TypeDeclarationSyntax declaration)
     {
-        if (module.Aggregates.IsDefault)
+        if (!module.HasDomain)
         {
             return;
         }

@@ -34,16 +34,7 @@ internal static class ConfigurationConventions
 
         if (method.Name is "ToTable" or "ToView" or "HasColumnName")
         {
-            if (call.Arguments.Any(argument => !argument.IsImplicit
-                && argument.Parameter!.Name == "name"
-                && !PersistenceOperations.IsNullConstant(argument.Value)))
-            {
-                var rule = module.BaseType(configuration, PersistenceSymbols.AuditableConfiguration) is null
-                    ? PersistenceRules.StoreName : PersistenceRules.AuditableStoreName;
-                context.ReportDiagnostic(Diagnostic.Create(rule, call.Syntax.GetLocation(),
-                    $"'{configuration.Name}' explicitly sets a store name with '{method.Name}'."));
-            }
-
+            CheckStoreName(context, module, configuration, call, method.Name);
             return;
         }
 
@@ -55,6 +46,19 @@ internal static class ConfigurationConventions
                 context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
                     $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
             }
+        }
+    }
+
+    private static void CheckStoreName(OperationAnalysisContext context, PersistenceModule module, INamedTypeSymbol configuration,
+        IInvocationOperation call, string method)
+    {
+        if (call.Arguments.Any(argument => !argument.IsImplicit
+            && argument.Parameter!.Name == "name" && !PersistenceOperations.IsNullConstant(argument.Value)))
+        {
+            var rule = module.BaseType(configuration, PersistenceSymbols.AuditableConfiguration) is null
+                ? PersistenceRules.StoreName : PersistenceRules.AuditableStoreName;
+            context.ReportDiagnostic(Diagnostic.Create(rule, call.Syntax.GetLocation(),
+                $"'{configuration.Name}' explicitly sets a store name with '{method}'."));
         }
     }
 

@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Text;
 using Microsoft.CodeAnalysis.VisualBasic;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
 
@@ -202,7 +202,7 @@ public sealed class PersistenceCodeFixTests
         }
         else
         {
-            Assert.Equal("LocalExtensions", Assert.IsAssignableFrom<IMethodSymbol>(target.Symbol).ContainingType.Name);
+            Assert.Equal("LocalExtensions", Assert.IsType<IMethodSymbol>(target.Symbol, exactMatch: false).ContainingType.Name);
         }
         Assert.Empty(await GetActionsAsync(document, "PANEF146"));
     }
@@ -410,7 +410,7 @@ public sealed class PersistenceCodeFixTests
         {
             var changed = await ApplyAsync(Assert.Single(actions));
             var final = await changed.GetProject(document.Project.Id)!.GetCompilationAsync(TestContext.Current.CancellationToken);
-            var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(final!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")));
+            var field = Assert.IsType<IFieldSymbol>(Assert.Single(final!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")), exactMatch: false);
             Assert.Equal(expression switch
             {
                 "nameof(RepositoryAlias)" => "RepositoryAlias",
@@ -462,7 +462,7 @@ public sealed class PersistenceCodeFixTests
             var provider = new PersistenceConventionCodeFixProvider();
             var context = new FixAllContext(current.Project, provider, FixAllScope.Solution, null, provider.FixableDiagnosticIds,
                 new DiagnosticProvider(), cancellation);
-            var mixed = await ApplyAsync(Assert.IsAssignableFrom<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context)));
+            var mixed = await ApplyAsync(Assert.IsType<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context), exactMatch: false));
             var diagnostics = await DiagnosticsAsync(mixed.GetProject(current.Project.Id)!);
             Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF073");
             Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PANEF091");
@@ -480,7 +480,7 @@ public sealed class PersistenceCodeFixTests
 
         var changed = await ApplyAsync(Assert.Single(actions));
         var after = await changed.GetProject(project)!.GetCompilationAsync(cancellation);
-        var field = Assert.IsAssignableFrom<IFieldSymbol>(Assert.Single(after!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")));
+        var field = Assert.IsType<IFieldSymbol>(Assert.Single(after!.GetTypeByMetadataName("Contract")!.GetMembers("Adapter")), exactMatch: false);
         Assert.Equal(retainedName, field.ConstantValue);
     }
 
@@ -952,7 +952,7 @@ public sealed class PersistenceCodeFixTests
         var context = new FixAllContext(document.Project, provider, FixAllScope.Solution, null, provider.FixableDiagnosticIds,
             new DiagnosticProvider([staleTree, staleSpan, current]), token);
 
-        var solution = await ApplyAsync(Assert.IsAssignableFrom<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context)));
+        var solution = await ApplyAsync(Assert.IsType<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context), exactMatch: false));
 
         Assert.Contains("internal sealed class Adapter", (await solution.GetDocument(document.Id)!.GetTextAsync(token)).ToString());
     }

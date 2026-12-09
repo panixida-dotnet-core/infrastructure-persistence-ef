@@ -4,7 +4,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
@@ -44,7 +43,7 @@ public sealed class IdentitySelectorTests
         var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
         var model = compilation.GetSemanticModel(tree);
         var method = model.GetDeclaredSymbol(syntax, cancellation)!;
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(model.GetOperation(syntax, cancellation));
+        var body = Assert.IsType<IMethodBodyOperation>(model.GetOperation(syntax, cancellation), exactMatch: false);
 
         var matches = IdentitySelector.ReturnsElement(ControlFlowGraph.Create(body, cancellation), method, component);
 
@@ -70,7 +69,7 @@ public sealed class IdentitySelectorTests
         var root = tree.GetRoot(cancellation);
         var declaration = Assert.Single(root.DescendantNodes().OfType<MethodDeclarationSyntax>());
         var model = compilation.GetSemanticModel(tree);
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(model.GetOperation(declaration, cancellation));
+        var body = Assert.IsType<IMethodBodyOperation>(model.GetOperation(declaration, cancellation), exactMatch: false);
         var graph = ControlFlowGraph.Create(body, cancellation);
         var local = Assert.Single(graph.LocalFunctions);
 

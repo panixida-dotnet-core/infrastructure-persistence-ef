@@ -4,7 +4,6 @@ using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Tests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
@@ -40,17 +39,17 @@ public sealed class QueryValueTests
         var root = tree.GetRoot(cancellation);
         var semantic = compilation.GetSemanticModel(tree);
         var declaration = Assert.Single(root.DescendantNodes().OfType<MethodDeclarationSyntax>());
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation));
+        var body = Assert.IsType<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation), exactMatch: false);
+        var method = Assert.IsType<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation), exactMatch: false);
         var lambda = Assert.Single(root.DescendantNodes().OfType<LambdaExpressionSyntax>());
-        var original = Assert.IsAssignableFrom<IAnonymousFunctionOperation>(semantic.GetOperation(lambda, cancellation));
+        var original = Assert.IsType<IAnonymousFunctionOperation>(semantic.GetOperation(lambda, cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(method.Parameters[0], QueryEvidence.None, [original]);
-        state.Assign(method.Parameters[1], QueryEvidence.Both, []);
+        state.Assign(method.Parameters[0], QueryEvidenceFlags.None, [original]);
+        state.Assign(method.Parameters[1], QueryEvidenceFlags.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(preservesEvidence ? QueryEvidence.Both : QueryEvidence.None, evidence);
+        Assert.Equal(preservesEvidence ? QueryEvidenceFlags.Both : QueryEvidenceFlags.None, evidence);
     }
 
     [Theory(DisplayName = "A selector from a separate control-flow graph cannot establish returned query evidence")]
@@ -73,27 +72,27 @@ public sealed class QueryValueTests
         var tree = Assert.Single(compilation.SyntaxTrees);
         var semantic = compilation.GetSemanticModel(tree);
         var methods = tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
-        var factory = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(methods[0], cancellation));
+        var factory = Assert.IsType<IMethodBodyOperation>(semantic.GetOperation(methods[0], cancellation), exactMatch: false);
         var factoryGraph = ControlFlowGraph.Create(factory, cancellation);
         var returned = Assert.Single(factoryGraph.Blocks.Select(block => block.BranchValue).OfType<IDelegateCreationOperation>());
         if (lambda)
         {
-            Assert.IsAssignableFrom<IFlowAnonymousFunctionOperation>(returned.Target);
+            Assert.IsType<IFlowAnonymousFunctionOperation>(returned.Target, exactMatch: false);
         }
         else
         {
-            Assert.IsAssignableFrom<IMethodReferenceOperation>(returned.Target);
+            Assert.IsType<IMethodReferenceOperation>(returned.Target, exactMatch: false);
         }
 
-        var reader = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(methods[1], cancellation));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(methods[1], cancellation));
+        var reader = Assert.IsType<IMethodBodyOperation>(semantic.GetOperation(methods[1], cancellation), exactMatch: false);
+        var method = Assert.IsType<IMethodSymbol>(semantic.GetDeclaredSymbol(methods[1], cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(method.Parameters[0], QueryEvidence.None, [returned.Target]);
-        state.Assign(method.Parameters[1], QueryEvidence.Both, []);
+        state.Assign(method.Parameters[0], QueryEvidenceFlags.None, [returned.Target]);
+        state.Assign(method.Parameters[1], QueryEvidenceFlags.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(reader, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidence.None, evidence);
+        Assert.Equal(QueryEvidenceFlags.None, evidence);
     }
 
     [Theory(DisplayName = "Known sequence sizes follow bound overloads and constant arguments")]
@@ -148,7 +147,7 @@ public sealed class QueryValueTests
     {
         var (evaluator, operation) = BindExpression("new System.Text.StringBuilder().Append($\"{values[0]}\")");
         var handler = Assert.Single(operation.DescendantsAndSelf().OfType<IInterpolatedStringHandlerCreationOperation>());
-        var creation = Assert.IsAssignableFrom<IObjectCreationOperation>(handler.HandlerCreation);
+        var creation = Assert.IsType<IObjectCreationOperation>(handler.HandlerCreation, exactMatch: false);
 
         Assert.Null(evaluator.KnownElementCount(creation));
     }
@@ -172,9 +171,9 @@ public sealed class QueryValueTests
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         var tree = Assert.Single(compilation.SyntaxTrees);
         var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation));
+        var body = Assert.IsType<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation), exactMatch: false);
         var graph = ControlFlowGraph.Create(body, cancellation);
-        var value = Assert.IsAssignableFrom<IOperation>(graph.Blocks.Single(block => block.BranchValue is not null).BranchValue);
+        var value = Assert.IsType<IOperation>(graph.Blocks.Single(block => block.BranchValue is not null).BranchValue, exactMatch: false);
 
         Assert.Equal(expected, CreateEvaluator(compilation).KnownElementCount(value));
     }
@@ -197,7 +196,7 @@ public sealed class QueryValueTests
     public void SynchronousCallbackCounts(string expression, int? expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.EagerCallbackCount(new QueryValue.InvocationTarget(invocation)));
     }
@@ -229,12 +228,12 @@ public sealed class QueryValueTests
     public void CallbackInputs(string expression, string argumentName, string expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
-        var argument = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument(argumentName));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
+        var argument = Assert.IsType<IArgumentOperation>(call.Argument(argumentName), exactMatch: false);
         var state = new QueryState();
         if (call.Source is { } source)
         {
-            state.StoreEvaluation(source, QueryEvidence.Both, [source]);
+            state.StoreEvaluation(source, QueryEvidenceFlags.Both, [source]);
         }
 
         var bindings = evaluator.CallbackArguments(call, argument, state);
@@ -249,12 +248,12 @@ public sealed class QueryValueTests
     public void CallableInvocationEvidence(bool hasResult, bool hasOpaqueAlternative)
     {
         var (evaluator, operation) = BindExpression("Lookup.Identity<Action>(static () => { })");
-        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var call = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
         var state = new QueryState();
         var target = Assert.Single(evaluator.CallableOrigins(Assert.Single(call.Arguments).Value, state));
         if (hasResult)
         {
-            state.Assign(call, QueryEvidence.None, hasOpaqueAlternative ? [target, call] : [target]);
+            state.Assign(call, QueryEvidenceFlags.None, hasOpaqueAlternative ? [target, call] : [target]);
         }
 
         var origins = evaluator.CallableOrigins(call, state);
@@ -267,9 +266,9 @@ public sealed class QueryValueTests
     public void BoundVarargParameters()
     {
         var (evaluator, operation) = BindExpression("Lookup.Vararg(values, __arglist(1, new Element()))", discardResult: false);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
         var call = new QueryValue.InvocationTarget(invocation);
-        var first = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument("first"));
+        var first = Assert.IsType<IArgumentOperation>(call.Argument("first"), exactMatch: false);
         var variadic = invocation.Arguments.Where(argument => argument.Parameter is null).ToArray();
         var state = new QueryState();
 
@@ -281,7 +280,7 @@ public sealed class QueryValueTests
         Assert.Null(evaluator.KnownElementCount(missing));
         Assert.False(evaluator.IsTaskExpression(missing));
         var element = evaluator.ElementArgument(missing, state);
-        Assert.Equal(QueryEvidence.None, element.Evidence);
+        Assert.Equal(QueryEvidenceFlags.None, element.Evidence);
         Assert.Empty(element.Origins);
         Assert.All(variadic, argument =>
         {
@@ -301,7 +300,7 @@ public sealed class QueryValueTests
     public void ListRangeMethods(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.IsListSlice(invocation.TargetMethod));
     }
@@ -313,7 +312,7 @@ public sealed class QueryValueTests
     public void ListCountProperties(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var property = Assert.IsAssignableFrom<IPropertyReferenceOperation>(operation);
+        var property = Assert.IsType<IPropertyReferenceOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.IsListCount(property.Property));
     }
@@ -326,7 +325,7 @@ public sealed class QueryValueTests
     public void DictionaryMaterializerOverloads(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.IsEnumerableToDictionary(invocation.TargetMethod));
     }
@@ -345,7 +344,7 @@ public sealed class QueryValueTests
     public void QueryCallbackMethods(string expression, string? selector, bool asynchronousTerminal)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         Assert.Equal(selector, evaluator.Selector(call)?.Parameter?.Name);
         Assert.Equal(asynchronousTerminal, evaluator.IsAsyncSequenceTerminal(call.Method));
@@ -362,7 +361,7 @@ public sealed class QueryValueTests
     public void StoredComparerMethods(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.UsesStoredComparer(invocation.TargetMethod));
     }
@@ -379,8 +378,8 @@ public sealed class QueryValueTests
     public void ComparerParameterBinding(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
-        var comparer = Assert.IsAssignableFrom<IArgumentOperation>(call.Argument("comparer"));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
+        var comparer = Assert.IsType<IArgumentOperation>(call.Argument("comparer"), exactMatch: false);
 
         Assert.Equal(expected, evaluator.UsesComparer(call, call.Parameter(comparer)));
         Assert.False(evaluator.UsesComparer(call, null));
@@ -400,7 +399,7 @@ public sealed class QueryValueTests
         Assert.Contains(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Id == "CS0518");
         var tree = Assert.Single(compilation.SyntaxTrees);
         var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<InvocationExpressionSyntax>());
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+        var invocation = Assert.IsType<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation), exactMatch: false);
         var call = new QueryValue.InvocationTarget(invocation);
         var evaluator = CreateEvaluator(compilation);
         var state = new QueryState();
@@ -438,18 +437,18 @@ public sealed class QueryValueTests
         var tree = Assert.Single(compilation.SyntaxTrees);
         var declaration = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
         var model = compilation.GetSemanticModel(tree);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(declaration, cancellation));
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(model.GetOperation(declaration, cancellation));
+        var method = Assert.IsType<IMethodSymbol>(model.GetDeclaredSymbol(declaration, cancellation), exactMatch: false);
+        var body = Assert.IsType<IMethodBodyOperation>(model.GetOperation(declaration, cancellation), exactMatch: false);
         var constructor = Assert.Single(body.Descendants().OfType<IObjectCreationOperation>()).Constructor;
         Assert.NotNull(constructor);
         Assert.True(constructor.IsImplicitlyDeclared);
         Assert.Null(constructor.ContainingType.BaseType);
         var state = new QueryState();
-        state.Assign(Assert.Single(method.Parameters), QueryEvidence.Both, []);
+        state.Assign(Assert.Single(method.Parameters), QueryEvidenceFlags.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidence.Both, evidence);
+        Assert.Equal(QueryEvidenceFlags.Both, evidence);
     }
 
     [Fact(DisplayName = "An extra storage field on a source tuple does not replace its declared components")]
@@ -482,16 +481,16 @@ public sealed class QueryValueTests
         var tree = Assert.Single(compilation.SyntaxTrees);
         var declaration = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
         var semantic = compilation.GetSemanticModel(tree);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation));
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation));
+        var method = Assert.IsType<IMethodSymbol>(semantic.GetDeclaredSymbol(declaration, cancellation), exactMatch: false);
+        var body = Assert.IsType<IMethodBodyOperation>(semantic.GetOperation(declaration, cancellation), exactMatch: false);
         var field = Assert.Single(body.Descendants().OfType<IFieldReferenceOperation>(), reference => reference.Field.Name == "Extra");
         Assert.True(field.Field.ContainingType.IsTupleType);
         var state = new QueryState();
-        state.Assign(Assert.Single(method.Parameters), QueryEvidence.Both, []);
+        state.Assign(Assert.Single(method.Parameters), QueryEvidenceFlags.Both, []);
 
         var evidence = QueryFlow.Analyze(ControlFlowGraph.Create(body, cancellation), method, CreateEvaluator(compilation), cancellation, state);
 
-        Assert.Equal(QueryEvidence.Both, evidence);
+        Assert.Equal(QueryEvidenceFlags.Both, evidence);
     }
 
     [Theory(DisplayName = "Immediate string interpolation differs from a deferred formatting object")]
@@ -532,7 +531,7 @@ public sealed class QueryValueTests
     public void ArgumentHashingMethods(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var invocation = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.HashesArguments(invocation.TargetMethod));
     }
@@ -568,7 +567,7 @@ public sealed class QueryValueTests
         var tree = Assert.Single(compilation.SyntaxTrees);
         var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<InvocationExpressionSyntax>(),
             invocation => invocation.Expression is IdentifierNameSyntax { Identifier.ValueText: "Work" or "WorkValue" });
-        var work = Assert.IsAssignableFrom<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+        var work = Assert.IsType<IInvocationOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation), exactMatch: false);
 
         Assert.Equal(expected, CreateEvaluator(compilation).IsAwaited(work));
     }
@@ -591,12 +590,12 @@ public sealed class QueryValueTests
     public void CollectionWrites(string expression, string? element, string? sequence)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var invocation = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
-        var write = evaluator.WrittenElements(invocation);
+        var (Element, Sequence) = evaluator.WrittenElements(invocation);
 
-        Assert.Equal(element, write.Element is { } item ? invocation.Parameter(item)?.Name : null);
-        Assert.Equal(sequence, write.Sequence is { } items ? invocation.Parameter(items)?.Name : null);
+        Assert.Equal(element, Element is { } item ? invocation.Parameter(item)?.Name : null);
+        Assert.Equal(sequence, Sequence is { } items ? invocation.Parameter(items)?.Name : null);
     }
 
     [Theory(DisplayName = "Collection copies preserve aliases through the actual materializer")]
@@ -625,7 +624,7 @@ public sealed class QueryValueTests
     public void CollectionCopyInputs(string expression, bool copiesInput)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         Assert.Same(copiesInput ? call.Source : null, evaluator.CopiedCollectionSource(call));
     }
@@ -646,7 +645,7 @@ public sealed class QueryValueTests
     public void CollectionCopyOutputs(string expression, string? expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var call = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
         var destination = evaluator.CopiesToCollection(call.TargetMethod)
             ? Assert.Single(call.Arguments, argument => evaluator.IsCopyDestination(call.TargetMethod, argument.Parameter)) : null;
 
@@ -667,7 +666,7 @@ public sealed class QueryValueTests
     public void MarshalStorageViews(string expression, string? collection, string? dictionary)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         var collectionSource = evaluator.ReferencedCollection(call) as IArgumentOperation;
         var dictionarySource = evaluator.ReferencedDictionary(call);
@@ -684,7 +683,7 @@ public sealed class QueryValueTests
     public void StorageViewConversionOperators(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var conversion = Assert.IsAssignableFrom<IConversionOperation>(operation);
+        var conversion = Assert.IsType<IConversionOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.IsStorageViewConversion(conversion));
     }
@@ -710,7 +709,7 @@ public sealed class QueryValueTests
     public void CollectionLookupOutput(string expression, string? expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var invocation = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         var output = evaluator.CollectionLookupOutput(invocation);
 
@@ -724,7 +723,7 @@ public sealed class QueryValueTests
     public void ImplicitCollectionIndexers(string expression, bool fromCollection)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var indexer = Assert.IsAssignableFrom<IImplicitIndexerReferenceOperation>(operation);
+        var indexer = Assert.IsType<IImplicitIndexerReferenceOperation>(operation, exactMatch: false);
 
         Assert.Same(fromCollection ? indexer.Instance : null, evaluator.ElementSource(indexer));
     }
@@ -764,7 +763,7 @@ public sealed class QueryValueTests
         for (var index = 0; index < tuples.Length; index++)
         {
             var tuple = tuples[index];
-            var evidence = fullyMapped || index == 0 ? QueryEvidence.Mapped : QueryEvidence.None;
+            var evidence = fullyMapped || index == 0 ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None;
             state.Assign(((IOperation)tuple, 1), evidence, [tuple.Elements[1]]);
         }
 
@@ -776,7 +775,7 @@ public sealed class QueryValueTests
         var found = evaluator.TryTupleElement(operation, 1, state, out var result, out var origins);
 
         Assert.Equal(expected, found);
-        Assert.Equal(fullyMapped ? QueryEvidence.Mapped : QueryEvidence.None, result);
+        Assert.Equal(fullyMapped ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None, result);
         Assert.True(origins.SetEquals(tuples.Select(tuple => tuple.Elements[1])));
     }
 
@@ -786,19 +785,19 @@ public sealed class QueryValueTests
     public void TupleElementCopies(bool assigned)
     {
         var (evaluator, operation) = BindExpression("(new (int, int)[1], new (int, int)[1], (1, 2))");
-        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
-        var array = Assert.IsAssignableFrom<IArrayCreationOperation>(tuple.Elements[0]);
-        var copy = Assert.IsAssignableFrom<IArrayCreationOperation>(tuple.Elements[1]);
-        var value = Assert.IsAssignableFrom<ITupleOperation>(tuple.Elements[2]);
+        var tuple = Assert.IsType<ITupleOperation>(operation, exactMatch: false);
+        var array = Assert.IsType<IArrayCreationOperation>(tuple.Elements[0], exactMatch: false);
+        var copy = Assert.IsType<IArrayCreationOperation>(tuple.Elements[1], exactMatch: false);
+        var value = Assert.IsType<ITupleOperation>(tuple.Elements[2], exactMatch: false);
         var state = new QueryState();
         state.RecordCopiedElements(array, [copy]);
         state.RecordCopiedElements(copy, assigned ? [array, value] : [array]);
-        state.Assign(((IOperation)value, 0), QueryEvidence.Mapped, [value.Elements[0]]);
+        state.Assign(((IOperation)value, 0), QueryEvidenceFlags.Mapped, [value.Elements[0]]);
 
         var found = evaluator.TryTupleElement(copy, 0, state, out var evidence, out var origins);
 
         Assert.Equal(assigned, found);
-        Assert.Equal(assigned ? QueryEvidence.Mapped : QueryEvidence.Both, evidence);
+        Assert.Equal(assigned ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.Both, evidence);
         Assert.Equal(assigned ? [value.Elements[0]] : [], origins);
     }
 
@@ -806,15 +805,15 @@ public sealed class QueryValueTests
     public void CyclicLinkedListAliases()
     {
         var (evaluator, operation) = BindExpression("(new LinkedList<int>(), node.Next, node.Previous, linked.First)");
-        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
+        var tuple = Assert.IsType<ITupleOperation>(operation, exactMatch: false);
         var collection = tuple.Elements[0];
-        var next = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[1]);
-        var previous = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[2]);
-        var first = Assert.IsAssignableFrom<IPropertyReferenceOperation>(tuple.Elements[3]);
+        var next = Assert.IsType<IPropertyReferenceOperation>(tuple.Elements[1], exactMatch: false);
+        var previous = Assert.IsType<IPropertyReferenceOperation>(tuple.Elements[2], exactMatch: false);
+        var first = Assert.IsType<IPropertyReferenceOperation>(tuple.Elements[3], exactMatch: false);
         var state = new QueryState();
-        state.StoreEvaluation(next.Instance!, QueryEvidence.None, [previous, first]);
-        state.StoreEvaluation(previous.Instance!, QueryEvidence.None, [next, first]);
-        state.StoreEvaluation(first.Instance!, QueryEvidence.Both, [collection]);
+        state.StoreEvaluation(next.Instance!, QueryEvidenceFlags.None, [previous, first]);
+        state.StoreEvaluation(previous.Instance!, QueryEvidenceFlags.None, [next, first]);
+        state.StoreEvaluation(first.Instance!, QueryEvidenceFlags.Both, [collection]);
 
         var origins = evaluator.ElementCollectionOrigins([next], state);
 
@@ -825,7 +824,7 @@ public sealed class QueryValueTests
     public void BoundCollectionArgumentOrigins()
     {
         var (evaluator, operation) = BindExpression("Array.Copy(new[] { 1 }, new int[1], 1)", discardResult: false);
-        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var call = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
         var collection = call.Arguments[0];
         var scalar = call.Arguments[2];
         var state = new QueryState();
@@ -839,12 +838,12 @@ public sealed class QueryValueTests
     public void BoundCollectionReceiverOrigins()
     {
         var (evaluator, operation) = BindExpression("(new Action(new List<int>().Reverse), new Action(GC.Collect))");
-        var tuple = Assert.IsAssignableFrom<ITupleOperation>(operation);
-        var bound = Assert.IsAssignableFrom<IMethodReferenceOperation>(Assert.IsAssignableFrom<IDelegateCreationOperation>(tuple.Elements[0]).Target);
-        var staticMethod = Assert.IsAssignableFrom<IMethodReferenceOperation>(Assert.IsAssignableFrom<IDelegateCreationOperation>(tuple.Elements[1]).Target);
-        var receiver = Assert.IsAssignableFrom<IObjectCreationOperation>(bound.Instance);
+        var tuple = Assert.IsType<ITupleOperation>(operation, exactMatch: false);
+        var bound = Assert.IsType<IMethodReferenceOperation>(Assert.IsType<IDelegateCreationOperation>(tuple.Elements[0], exactMatch: false).Target, exactMatch: false);
+        var staticMethod = Assert.IsType<IMethodReferenceOperation>(Assert.IsType<IDelegateCreationOperation>(tuple.Elements[1], exactMatch: false).Target, exactMatch: false);
+        var receiver = Assert.IsType<IObjectCreationOperation>(bound.Instance, exactMatch: false);
         var state = new QueryState();
-        state.Assign(bound, QueryEvidence.Both, [receiver]);
+        state.Assign(bound, QueryEvidenceFlags.Both, [receiver]);
 
         var origins = evaluator.ElementCollectionOrigins([staticMethod, bound], state);
 
@@ -857,20 +856,20 @@ public sealed class QueryValueTests
     public void NestedTupleFieldEvidence(bool tracked)
     {
         var (evaluator, operation) = BindExpression("(Pair: (1, 2), Flag: 0).Pair");
-        var field = Assert.IsAssignableFrom<IFieldReferenceOperation>(operation);
-        var outer = Assert.IsAssignableFrom<ITupleOperation>(field.Instance);
-        var tuple = Assert.IsAssignableFrom<ITupleOperation>(outer.Elements[0]);
+        var field = Assert.IsType<IFieldReferenceOperation>(operation, exactMatch: false);
+        var outer = Assert.IsType<ITupleOperation>(field.Instance, exactMatch: false);
+        var tuple = Assert.IsType<ITupleOperation>(outer.Elements[0], exactMatch: false);
         var state = new QueryState();
-        state.Assign(((IOperation)tuple, 1), QueryEvidence.Mapped, [tuple.Elements[1]]);
+        state.Assign(((IOperation)tuple, 1), QueryEvidenceFlags.Mapped, [tuple.Elements[1]]);
         if (tracked)
         {
-            state.Assign(field, QueryEvidence.None, [tuple]);
+            state.Assign(field, QueryEvidenceFlags.None, [tuple]);
         }
 
         var found = evaluator.TryTupleElement(field, 1, state, out var evidence, out var origins);
 
         Assert.Equal(tracked, found);
-        Assert.Equal(tracked ? QueryEvidence.Mapped : QueryEvidence.None, evidence);
+        Assert.Equal(tracked ? QueryEvidenceFlags.Mapped : QueryEvidenceFlags.None, evidence);
         Assert.True(origins.SetEquals(tracked ? [tuple.Elements[1]] : []));
     }
 
@@ -881,7 +880,7 @@ public sealed class QueryValueTests
     public void LongTupleElementIndex(string expression, int expected)
     {
         var (_, operation) = BindExpression(expression);
-        var field = Assert.IsAssignableFrom<IFieldReferenceOperation>(operation);
+        var field = Assert.IsType<IFieldReferenceOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, QueryValue.TupleElementIndex(field.Field));
     }
@@ -898,14 +897,14 @@ public sealed class QueryValueTests
             """)]);
         var tree = Assert.Single(compilation.SyntaxTrees);
         var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>());
-        var input = Assert.IsAssignableFrom<IParameterReferenceOperation>(compilation.GetSemanticModel(tree).GetOperation(method.ExpressionBody!.Expression, cancellation));
+        var input = Assert.IsType<IParameterReferenceOperation>(compilation.GetSemanticModel(tree).GetOperation(method.ExpressionBody!.Expression, cancellation), exactMatch: false);
         var state = new QueryState();
-        state.Assign(state.TupleStorage(input.Parameter, 1), QueryEvidence.Mapped, [input]);
+        state.Assign(state.TupleStorage(input.Parameter, 1), QueryEvidenceFlags.Mapped, [input]);
 
         var found = CreateEvaluator(compilation).TryTupleElement(input, 1, state, out var evidence, out var origins);
 
         Assert.True(found);
-        Assert.Equal(QueryEvidence.Mapped, evidence);
+        Assert.Equal(QueryEvidenceFlags.Mapped, evidence);
         Assert.Same(input, Assert.Single(origins));
     }
 
@@ -930,14 +929,14 @@ public sealed class QueryValueTests
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         var tree = Assert.Single(compilation.SyntaxTrees);
         var method = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<MethodDeclarationSyntax>(), declaration => declaration.Identifier.ValueText == "Read");
-        var body = Assert.IsAssignableFrom<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation));
+        var body = Assert.IsType<IMethodBodyOperation>(compilation.GetSemanticModel(tree).GetOperation(method, cancellation), exactMatch: false);
         var reference = Assert.Single(body.Descendants().OfType<IMethodReferenceOperation>());
 
         var receiver = CreateEvaluator(compilation).ReducedMethodReceiver(reference, cancellation);
 
         if (reduced)
         {
-            Assert.Equal("values", Assert.IsAssignableFrom<IParameterReferenceOperation>(receiver).Parameter.Name);
+            Assert.Equal("values", Assert.IsType<IParameterReferenceOperation>(receiver, exactMatch: false).Parameter.Name);
         }
         else
         {
@@ -985,12 +984,12 @@ public sealed class QueryValueTests
         var (evaluator, operation) = BindExpression(expression);
         var (source, method) = operation is IObjectCreationOperation creation
             ? (evaluator.CollectionConstructorSource(creation), creation.Constructor!)
-            : BoundCall(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+            : BoundCall(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
-        var actual = evaluator.CollectionFastPath(source!, method, new QueryState());
+        var (Count, Access) = evaluator.CollectionFastPath(source!, method, new QueryState());
 
-        Assert.Equal(count, actual.Count?.Name);
-        Assert.Equal(access, actual.Access?.Name);
+        Assert.Equal(count, Count?.Name);
+        Assert.Equal(access, Access?.Name);
 
         static (IOperation? Source, IMethodSymbol Method) BoundCall(IInvocationOperation call)
         {
@@ -1008,7 +1007,7 @@ public sealed class QueryValueTests
     public void CollectionContainsBinding(string expression, string? declaringType)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         var implementation = evaluator.CollectionContainsImplementation(call.Source!, call.Method, new QueryState());
 
@@ -1040,7 +1039,7 @@ public sealed class QueryValueTests
     public void EnumerationInputs(string expression, string expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var invocation = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         var names = evaluator.EnumerationSources(invocation)
             .Select(source => source is IArgumentOperation argument ? argument.Parameter!.Name : "receiver");
@@ -1094,7 +1093,7 @@ public sealed class QueryValueTests
     public void DefaultComparisonContracts(string expression, string expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var invocation = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         var methods = evaluator.DefaultComparerMethods(invocation, new QueryState()).Select(callback => callback.Method.Name.Split('.').Last());
 
@@ -1118,7 +1117,7 @@ public sealed class QueryValueTests
     public void DirectDefaultComparison(string expression, string expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
         var first = call.Operation.Arguments[0];
 
         var methods = evaluator.DirectDefaultComparerMethods(call, first, new QueryState()).Select(callback => callback.Method.Name.Split('.').Last());
@@ -1133,21 +1132,21 @@ public sealed class QueryValueTests
     public void ArgumentValueOrigins(string expression, OperationKind kind, bool vacuous)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var argument = Assert.Single(Assert.IsAssignableFrom<IInvocationOperation>(operation).Arguments);
+        var argument = Assert.Single(Assert.IsType<IInvocationOperation>(operation, exactMatch: false).Arguments);
         var state = new QueryState();
 
         var origins = evaluator.Origins(argument, state);
         var evidence = evaluator.Evaluate(argument, state);
 
         Assert.Equal(kind, Assert.Single(origins).Kind);
-        Assert.Equal(vacuous ? QueryEvidence.Both : QueryEvidence.None, evidence);
+        Assert.Equal(vacuous ? QueryEvidenceFlags.Both : QueryEvidenceFlags.None, evidence);
     }
 
     [Fact(DisplayName = "Roslyn distinguishes a typeless null from a nullable value type or a delegate")]
     public void TypelessNullDoesNotClassifyAsNullableOrDelegate()
     {
         var (_, expression) = BindExpression("(object?)null");
-        var literal = Assert.IsAssignableFrom<IConversionOperation>(expression).Operand;
+        var literal = Assert.IsType<IConversionOperation>(expression, exactMatch: false).Operand;
         Assert.Null(literal.Type);
 
         Assert.True(PersistenceOperations.IsNullConstant(literal));
@@ -1173,7 +1172,7 @@ public sealed class QueryValueTests
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         var tree = Assert.Single(compilation.SyntaxTrees);
         var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<CatchClauseSyntax>());
-        var operation = Assert.IsAssignableFrom<ICatchClauseOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+        var operation = Assert.IsType<ICatchClauseOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation), exactMatch: false);
 
         Assert.Equal(expected, CreateEvaluator(compilation).CatchesAllExceptions(operation.ExceptionType));
     }
@@ -1189,7 +1188,7 @@ public sealed class QueryValueTests
     public void EnumConversionContexts(string expression, bool defaultChecked, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression, checkOverflow: defaultChecked);
-        var actual = Assert.IsAssignableFrom<IConversionOperation>(operation);
+        var actual = Assert.IsType<IConversionOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.CanOverflowLiftedOrEnumConversion(actual, actual.Operand.Type, actual.Type));
     }
@@ -1301,8 +1300,8 @@ public sealed class QueryValueTests
         var initializers = evaluator.MemberInitializers(helper, isStatic: true, cancellation).ToArray();
 
         Assert.Collection(initializers,
-            field => Assert.IsAssignableFrom<IFieldInitializerOperation>(field.OriginalOperation),
-            property => Assert.IsAssignableFrom<IPropertyInitializerOperation>(property.OriginalOperation));
+            field => Assert.IsType<IFieldInitializerOperation>(field.OriginalOperation, exactMatch: false),
+            property => Assert.IsType<IPropertyInitializerOperation>(property.OriginalOperation, exactMatch: false));
     }
 
     [Theory(DisplayName = "Virtual methods resolve to the matching override or interface implementation")]
@@ -1388,7 +1387,7 @@ public sealed class QueryValueTests
 
         var tree = Assert.Single(compilation.SyntaxTrees);
         var syntax = Assert.Single(tree.GetRoot(cancellation).DescendantNodes().OfType<CollectionExpressionSyntax>());
-        var collection = Assert.IsAssignableFrom<ICollectionExpressionOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation));
+        var collection = Assert.IsType<ICollectionExpressionOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax, cancellation), exactMatch: false);
 
         var insertion = CreateEvaluator(compilation).CollectionInsertionMethod(collection, Assert.Single(collection.Elements), cancellation);
 
@@ -1399,6 +1398,12 @@ public sealed class QueryValueTests
     [InlineData("""string.Format("{2,8:X}{0,-3}", 1, 2, 3)""", "2:False,0:True", false)]
     [InlineData("""string.Format("{{0}}", 1)""", "", false)]
     [InlineData("""string.Format("{", 1)""", null, false)]
+    [InlineData("""string.Format("}", 1)""", null, false)]
+    [InlineData("""string.Format("{0", 1)""", null, false)]
+    [InlineData("""string.Format("{0,", 1)""", null, false)]
+    [InlineData("""string.Format("{0:", 1)""", null, false)]
+    [InlineData("""string.Format("{0:{x}}", 1)""", null, false)]
+    [InlineData("""string.Format("{0, -2147483648 }", 1)""", "0:True", false)]
     [InlineData("""string.Format("{2147483648}", 1)""", null, false)]
     [InlineData("""string.Format("{0,2147483648}", 1)""", null, false)]
     [InlineData("""string.Format((string)null!, 1)""", "", true)]
@@ -1410,12 +1415,12 @@ public sealed class QueryValueTests
     public void CompositeFormatItems(string expression, string? expected, bool missing)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var invocation = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var invocation = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
-        var items = evaluator.FormatItems(invocation, new QueryState(), out var nullFormat);
+        var format = evaluator.FormatItems(invocation, new QueryState());
 
-        Assert.Equal(missing, nullFormat);
-        Assert.Equal(expected, items.IsDefault ? null : string.Join(",", items.Select(item => $"{item.Index}:{item.AllowsSpan}")));
+        Assert.Equal(missing, format.IsNull);
+        Assert.Equal(expected, format.IsKnown ? string.Join(",", format.Items.Select(item => $"{item.Index}:{item.AllowsSpan}")) : null);
     }
 
     [Theory(DisplayName = "Text formatting uses the bound console or writer symbol")]
@@ -1428,7 +1433,7 @@ public sealed class QueryValueTests
     public void TextWriterBinding(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression, discardResult: false);
-        var call = new QueryValue.InvocationTarget(Assert.IsAssignableFrom<IInvocationOperation>(operation));
+        var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
         Assert.Equal(expected, evaluator.WritesFormattedText(call, new QueryState()));
     }
@@ -1441,7 +1446,7 @@ public sealed class QueryValueTests
     public void ObjectConversionFormatting(string expression, bool expected)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var call = Assert.IsAssignableFrom<IInvocationOperation>(operation);
+        var call = Assert.IsType<IInvocationOperation>(operation, exactMatch: false);
 
         Assert.Equal(expected, evaluator.ConvertsObjectToString(call.TargetMethod));
     }
@@ -1452,9 +1457,9 @@ public sealed class QueryValueTests
     public void RecordObjectEquality(string expression, bool compilerGenerated, string parameterType)
     {
         var (evaluator, operation) = BindExpression(expression);
-        var type = Assert.IsAssignableFrom<INamedTypeSymbol>(operation.Type);
+        var type = Assert.IsType<INamedTypeSymbol>(operation.Type, exactMatch: false);
 
-        var equality = Assert.IsAssignableFrom<IMethodSymbol>(evaluator.ObjectEquals(type));
+        var equality = Assert.IsType<IMethodSymbol>(evaluator.ObjectEquals(type), exactMatch: false);
 
         Assert.Equal(compilerGenerated, equality.IsImplicitlyDeclared);
         Assert.Equal(parameterType, Assert.Single(equality.Parameters).Type.Name);
@@ -1464,7 +1469,7 @@ public sealed class QueryValueTests
     public void MethodBindingsCompareSymbolsAndArguments()
     {
         var (evaluator, operation) = BindExpression("Lookup.Identity(1)");
-        var method = Assert.IsAssignableFrom<IInvocationOperation>(operation).TargetMethod;
+        var method = Assert.IsType<IInvocationOperation>(operation, exactMatch: false).TargetMethod;
         var original = method.OriginalDefinition;
         var otherMethod = Assert.Single(original.ContainingType.GetMembers("Empty").OfType<IMethodSymbol>());
         var secondType = original.ContainingAssembly.GetTypeByMetadataName("Receiver")!;
@@ -1505,7 +1510,7 @@ public sealed class QueryValueTests
         var root = tree.GetRoot(cancellation);
         var model = compilation.GetSemanticModel(tree);
         var declarations = root.DescendantNodes().OfType<MethodDeclarationSyntax>().ToDictionary(syntax => syntax.Identifier.ValueText);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(declarations["Read"], cancellation));
+        var method = Assert.IsType<IMethodSymbol>(model.GetDeclaredSymbol(declarations["Read"], cancellation), exactMatch: false);
         var type = DeclaredType(declarations["Read"]);
         var expectedType = DeclaredType(declarations["Expected"]);
         var evaluator = CreateEvaluator(compilation).WithMethodBinding(method.Construct(compilation.GetSpecialType(SpecialType.System_Int32)));
@@ -1515,7 +1520,7 @@ public sealed class QueryValueTests
         INamedTypeSymbol DeclaredType(MethodDeclarationSyntax declaration)
         {
             var expression = Assert.IsType<TypeOfExpressionSyntax>(declaration.ExpressionBody!.Expression);
-            return Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(expression.Type, cancellation).Type);
+            return Assert.IsType<INamedTypeSymbol>(model.GetTypeInfo(expression.Type, cancellation).Type, exactMatch: false);
         }
     }
 
@@ -1537,7 +1542,7 @@ public sealed class QueryValueTests
         var member = Assert.Single(type.GetMembers("Member"));
         var evaluator = CreateEvaluator(compilation).WithMethodBinding(method);
 
-        var bound = Assert.IsAssignableFrom<IFieldSymbol>(evaluator.ResolveStaticMember(member));
+        var bound = Assert.IsType<IFieldSymbol>(evaluator.ResolveStaticMember(member), exactMatch: false);
 
         Assert.Equal(SpecialType.System_Int32, bound.Type.SpecialType);
         Assert.True(SymbolEqualityComparer.Default.Equals(constructed, bound.ContainingType));
@@ -1637,7 +1642,7 @@ public sealed class QueryValueTests
 
         var advance = evaluator.EnumeratorAdvance(cursor);
         var dispose = advance is null ? null : evaluator.EnumeratorDisposal(cursor, advance);
-        var current = evaluator.EnumeratorCurrent(cursor, cursorContract);
+        var current = QueryValue.EnumeratorCurrent(cursor, cursorContract);
 
         Assert.Equal(expectedAdvance, ContractMember(advance));
         Assert.Equal(expectedDispose, ContractMember(dispose));
@@ -1802,6 +1807,6 @@ public sealed class QueryValueTests
     {
         var module = new PersistenceModule(compilation, new PersistenceOptions(new PersistenceWorkspace.Configuration([])));
         return new QueryValue(module, compilation.GetSpecialType(SpecialType.System_Object), sortModel: null, repository: null,
-            QueryEvidence.None, QueryEvidence.None);
+            QueryEvidenceFlags.None, QueryEvidenceFlags.None);
     }
 }

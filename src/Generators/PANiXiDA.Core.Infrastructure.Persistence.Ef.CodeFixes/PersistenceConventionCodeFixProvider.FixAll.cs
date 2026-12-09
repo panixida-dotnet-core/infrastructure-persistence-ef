@@ -12,13 +12,35 @@ public sealed partial class PersistenceConventionCodeFixProvider
     {
         internal static PersistenceFixAll Instance { get; } = new();
 
-        public override async Task<CodeAction?> GetFixAsync(FixAllContext context)
+        public override async Task<CodeAction?> GetFixAsync(FixAllContext fixAllContext)
         {
-            if (context.CodeActionEquivalenceKey is not (null or EquivalenceKey))
+            if (fixAllContext.CodeActionEquivalenceKey is not (null or EquivalenceKey))
             {
                 return null;
             }
 
+            var cancellation = fixAllContext.CancellationToken;
+            var (solution, edits) = await FindEditsAsync(fixAllContext).ConfigureAwait(false);
+            var changed = false;
+            foreach (var (id, annotation, edit) in edits.OrderBy(item => item.Edit.Kind))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var document = solution.GetDocument(id)!;
+                var root = await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
+                if (root!.GetAnnotatedNodes(annotation).FirstOrDefault() is { } node
+                    && await ApplyAsync(document, node, edit, cancellation).ConfigureAwait(false) is { } updated)
+                {
+                    solution = updated;
+                    changed = true;
+                }
+            }
+
+            return changed ? CodeAction.Create(Title, _ => Task.FromResult(solution), EquivalenceKey) : null;
+        }
+
+        private static async Task<(Solution Solution, List<(DocumentId Id, SyntaxAnnotation Annotation, ConventionEdit Edit)> Edits)> FindEditsAsync(
+            FixAllContext context)
+        {
             var cancellation = context.CancellationToken;
             var diagnostics = await GetDiagnosticsAsync(context).ConfigureAwait(false);
             var solution = context.Solution;
@@ -31,23 +53,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
                     continue;
                 }
 
-                var annotations = new Dictionary<SyntaxNode, SyntaxAnnotation>();
-                foreach (var diagnostic in group.OrderBy(item => item.Location.SourceSpan.Start))
-                {
-                    if (Candidate(root, diagnostic) is not { } candidate)
-                    {
-                        continue;
-                    }
-
-                    if (!annotations.TryGetValue(candidate.Node, out var annotation))
-                    {
-                        annotation = new SyntaxAnnotation();
-                        annotations.Add(candidate.Node, annotation);
-                    }
-
-                    edits.Add((document.Id, annotation, candidate.Edit));
-                }
-
+                var annotations = FindDocumentEdits(document.Id, root, group, edits);
                 if (annotations.Count > 0)
                 {
                     var annotated = root.ReplaceNodes(annotations.Keys, (original, rewritten) =>
@@ -56,21 +62,30 @@ public sealed partial class PersistenceConventionCodeFixProvider
                 }
             }
 
-            var changed = false;
-            foreach (var edit in edits.OrderBy(item => item.Edit.Kind))
+            return (solution, edits);
+        }
+
+        private static Dictionary<SyntaxNode, SyntaxAnnotation> FindDocumentEdits(DocumentId document, SyntaxNode root,
+            IEnumerable<Diagnostic> diagnostics, List<(DocumentId Id, SyntaxAnnotation Annotation, ConventionEdit Edit)> edits)
+        {
+            var annotations = new Dictionary<SyntaxNode, SyntaxAnnotation>();
+            foreach (var diagnostic in diagnostics.OrderBy(item => item.Location.SourceSpan.Start))
             {
-                cancellation.ThrowIfCancellationRequested();
-                var document = solution.GetDocument(edit.Id)!;
-                var root = await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false);
-                if (root!.GetAnnotatedNodes(edit.Annotation).FirstOrDefault() is { } node
-                    && await ApplyAsync(document, node, edit.Edit, cancellation).ConfigureAwait(false) is { } updated)
+                if (Candidate(root, diagnostic) is not { } candidate)
                 {
-                    solution = updated;
-                    changed = true;
+                    continue;
                 }
+
+                if (!annotations.TryGetValue(candidate.Node, out var annotation))
+                {
+                    annotation = new SyntaxAnnotation();
+                    annotations.Add(candidate.Node, annotation);
+                }
+
+                edits.Add((document, annotation, candidate.Edit));
             }
 
-            return changed ? CodeAction.Create(Title, _ => Task.FromResult(solution), EquivalenceKey) : null;
+            return annotations;
         }
 
         private static async Task<ImmutableArray<Diagnostic>> GetDiagnosticsAsync(FixAllContext context)

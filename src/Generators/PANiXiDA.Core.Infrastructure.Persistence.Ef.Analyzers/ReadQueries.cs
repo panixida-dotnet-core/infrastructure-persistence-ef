@@ -50,7 +50,7 @@ internal static class ReadQueries
 
         var token = context.CancellationToken;
         var repository = module.BaseType(owner, PersistenceSymbols.EfReadRepository);
-        var pagination = PaginationEvidence(owner, repository, module, token);
+        var (Current, Base) = PaginationEvidence(owner, repository, module, token);
         for (var type = owner.BaseType; type is not null; type = type.BaseType)
         {
             if (type.DeclaringSyntaxReferences.IsEmpty)
@@ -76,7 +76,7 @@ internal static class ReadQueries
                     && PersistenceSymbols.Equal(repository, declaringRepository)
                     && ResultModel(definition.ReturnType, module) is { } original
                     && PersistenceSymbols.Equal(original.Model, result.Model) && PersistenceSymbols.Equal(original.SortModel, result.SortModel)
-                    && PaginationEvidence(definition.ContainingType, declaringRepository, module, token).Current == pagination.Current)
+                    && PaginationEvidence(definition.ContainingType, declaringRepository, module, token).Current == Current)
                 {
                     continue;
                 }
@@ -86,7 +86,7 @@ internal static class ReadQueries
                 {
                     var inheritedPagination = PaginationEvidence(method.ContainingType, repository, module, token).Base;
                     var receiver = new QueryValue.RepositoryReceiver(body, owner);
-                    var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, pagination.Current, inheritedPagination, receiver)
+                    var evaluator = new QueryValue(module, result.Model, result.SortModel, repository, Current, inheritedPagination, receiver)
                         .WithMethodBinding(method);
                     AnalyzeBody(body, implementation, evaluator, result, repository, $"'{method.Name}' inherited by '{owner.Name}'", ownerLocation,
                         context.ReportDiagnostic, token, declaration.GetLocation());
@@ -121,7 +121,7 @@ internal static class ReadQueries
                 return false;
             }
 
-            var matching = candidate.IsGenericMethod ? candidate.Construct(method.TypeArguments.ToArray()) : candidate;
+            var matching = candidate.IsGenericMethod ? candidate.Construct([.. method.TypeArguments]) : candidate;
             return matching.Parameters.Zip(method.Parameters, (first, second) => first.RefKind == second.RefKind
                 && compilation.ClassifyCommonConversion(first.Type, second.Type).IsIdentity).All(equal => equal);
         }
@@ -137,20 +137,20 @@ internal static class ReadQueries
     {
         var graph = ControlFlowGraph.Create(body, token);
         var evidence = QueryFlow.Analyze(graph, method, evaluator, token);
-        if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidence.Sorted) || !PreservesIteratorOrder(body, token)))
+        if (result.SortModel is not null && (!evidence.HasFlag(QueryEvidenceFlags.Sorted) || !PreservesIteratorOrder(body, token)))
         {
             report(Diagnostic.Create(PersistenceRules.QuerySorting, location, declaration is null ? [] : [declaration], properties: null,
                 $"{description} must return '{result.SortModel}' collections using the matching IReadModelSorting on every result path."));
         }
 
-        if (repository is not null && !evidence.HasFlag(QueryEvidence.Mapped))
+        if (repository is not null && !evidence.HasFlag(QueryEvidenceFlags.Mapped))
         {
             report(Diagnostic.Create(PersistenceRules.QueryMapping, location, declaration is null ? [] : [declaration], properties: null,
                 $"{description} must return '{result.Model}' using an IReadModelMapper<{repository.TypeArguments[1]}, {repository.TypeArguments[2]}, {result.Model}> on every result path."));
         }
     }
 
-    private static (QueryEvidence Current, QueryEvidence Base) PaginationEvidence(INamedTypeSymbol owner, INamedTypeSymbol? repository,
+    private static (QueryEvidenceFlags Current, QueryEvidenceFlags Base) PaginationEvidence(INamedTypeSymbol owner, INamedTypeSymbol? repository,
         PersistenceModule module, CancellationToken cancellationToken)
     {
         for (INamedTypeSymbol? type = owner; repository is not null && type is not null && !PersistenceSymbols.Equal(type, repository); type = type.BaseType)
@@ -164,15 +164,15 @@ internal static class ReadQueries
             }
         }
 
-        return (QueryEvidence.Both, QueryEvidence.Both);
+        return (QueryEvidenceFlags.Both, QueryEvidenceFlags.Both);
     }
 
-    private static (QueryEvidence Current, QueryEvidence Base) AnalyzePagination(IMethodSymbol method, INamedTypeSymbol repository,
+    private static (QueryEvidenceFlags Current, QueryEvidenceFlags Base) AnalyzePagination(IMethodSymbol method, INamedTypeSymbol repository,
         PersistenceModule module, CancellationToken cancellationToken)
     {
         if (method.OverriddenMethod is not { } parent)
         {
-            return (QueryEvidence.Both, QueryEvidence.Both);
+            return (QueryEvidenceFlags.Both, QueryEvidenceFlags.Both);
         }
 
         var (inherited, _) = AnalyzePagination(parent, repository, module, cancellationToken);
@@ -181,20 +181,20 @@ internal static class ReadQueries
         var syntax = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
         if (syntax is not MethodDeclarationSyntax declaration || !module.Compilation.ContainsSyntaxTree(declaration.SyntaxTree))
         {
-            return (QueryEvidence.None, inherited);
+            return (QueryEvidenceFlags.None, inherited);
         }
 
         var semantic = module.Compilation.GetSemanticModel(declaration.SyntaxTree);
         if (semantic.GetOperation(declaration, cancellationToken) is not IMethodBodyOperation body)
         {
-            return (QueryEvidence.None, inherited);
+            return (QueryEvidenceFlags.None, inherited);
         }
 
         var graph = ControlFlowGraph.Create(body, cancellationToken);
         var model = symbol.TypeParameters[0];
-        var evaluator = new QueryValue(module, model, model, repository, QueryEvidence.None, inherited);
+        var evaluator = new QueryValue(module, model, model, repository, QueryEvidenceFlags.None, inherited);
         var initial = new QueryState();
-        initial.Assign(symbol.Parameters[0], QueryEvidence.Both, []);
+        initial.Assign(symbol.Parameters[0], QueryEvidenceFlags.Both, []);
         return (QueryFlow.Analyze(graph, symbol, evaluator, cancellationToken, initial), inherited);
     }
 

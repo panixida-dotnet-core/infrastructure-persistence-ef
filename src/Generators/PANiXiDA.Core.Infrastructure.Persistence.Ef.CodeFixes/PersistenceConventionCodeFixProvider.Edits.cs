@@ -104,7 +104,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
             return null;
         }
 
-        var root = declaration.SyntaxTree.GetRoot(cancellation);
+        var root = await declaration.SyntaxTree.GetRootAsync(cancellation).ConfigureAwait(false);
         var modifier = SyntaxFactory.Token(SyntaxKind.SealedKeyword).WithTrailingTrivia(SyntaxFactory.Space);
         var bare = declaration.WithoutLeadingTrivia();
         var partial = bare.Modifiers.IndexOf(SyntaxKind.PartialKeyword);
@@ -167,7 +167,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
         }
 
         var model = (await reference.Document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
-        var root = model.SyntaxTree.GetRoot(cancellation);
+        var root = await model.SyntaxTree.GetRootAsync(cancellation).ConfigureAwait(false);
         var nameOf = root.FindToken(reference.Location.SourceSpan.Start).Parent!.AncestorsAndSelf()
             .Select(node => model.GetOperation(node, cancellation)).OfType<INameOfOperation>().FirstOrDefault();
         return nameOf is not null && model.GetSymbolInfo(nameOf.Argument.Syntax, cancellation).Symbol is INamedTypeSymbol named
@@ -214,7 +214,7 @@ public sealed partial class PersistenceConventionCodeFixProvider
 
         var arguments = call.Arguments
             .Where(argument => argument.Parameter!.Name is "matchExpression" or "pattern")
-            .Select(argument => (Syntax: (ArgumentSyntax)argument.Syntax, Name: argument.Parameter!.Name))
+            .Select(argument => (Syntax: (ArgumentSyntax)argument.Syntax, argument.Parameter!.Name))
             .Where(argument => argument.Syntax.NameColon is null)
             .ToDictionary(argument => argument.Syntax, argument => argument.Name);
         if (arguments.Count == 0 || call.Arguments.Any(argument => argument.Parameter!.Name == "escapeCharacter"))
@@ -223,16 +223,15 @@ public sealed partial class PersistenceConventionCodeFixProvider
         }
 
         var annotation = new SyntaxAnnotation();
-        var root = invocation.SyntaxTree.GetRoot(cancellation);
+        var root = await invocation.SyntaxTree.GetRootAsync(cancellation).ConfigureAwait(false);
         var replacement = invocation.ReplaceNodes(arguments.Keys, (original, rewritten) =>
             rewritten.WithoutLeadingTrivia().WithNameColon(SyntaxFactory.NameColon(SyntaxFactory.IdentifierName(arguments[original])))
                 .WithLeadingTrivia(rewritten.GetLeadingTrivia()))
             .WithAdditionalAnnotations(annotation, Formatter.Annotation);
         var updated = document.WithSyntaxRoot(root.ReplaceNode(invocation, replacement));
         var updatedModel = (await updated.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
-        var updatedRoot = updatedModel.SyntaxTree.GetRoot(cancellation);
-        var updatedCall = updatedModel.GetOperation(updatedRoot.GetAnnotatedNodes(annotation).Single(), cancellation) as IInvocationOperation;
-        if (updatedCall is null || !IsILike(updatedCall)
+        var updatedRoot = await updatedModel.SyntaxTree.GetRootAsync(cancellation).ConfigureAwait(false);
+        if (updatedModel.GetOperation(updatedRoot.GetAnnotatedNodes(annotation).Single(), cancellation) is not IInvocationOperation updatedCall || !IsILike(updatedCall)
             || TargetMethod(call).GetDocumentationCommentId() != TargetMethod(updatedCall).GetDocumentationCommentId()
             || !TargetMethod(call).ContainingAssembly.Identity.Equals(TargetMethod(updatedCall).ContainingAssembly.Identity)
             || !ArgumentOrder(call).SequenceEqual(ArgumentOrder(updatedCall), StringComparer.Ordinal))

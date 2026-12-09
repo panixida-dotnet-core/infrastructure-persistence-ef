@@ -48,7 +48,7 @@ public sealed partial class PersistenceConventionCodeFixProvider : CodeFixProvid
             if (Candidate(root, diagnostic) is { } candidate
                 && await ApplyAsync(context.Document, candidate.Node, candidate.Edit, cancellation).ConfigureAwait(false) is { } solution)
             {
-                context.RegisterCodeFix(CodeAction.Create(candidate.Edit.Title, _ => Task.FromResult(solution), EquivalenceKey), diagnostic);
+                context.RegisterCodeFix(CodeAction.Create(candidate.Edit.ActionTitle, _ => Task.FromResult(solution), EquivalenceKey), diagnostic);
             }
         }
     }
@@ -88,7 +88,7 @@ public sealed partial class PersistenceConventionCodeFixProvider : CodeFixProvid
     {
         internal EditKind Kind { get; } = kind;
         internal string? Name { get; } = name;
-        internal string Title => Kind switch
+        internal string ActionTitle => Kind switch
         {
             EditKind.Arguments => "Name the PostgreSQL ILike arguments",
             EditKind.Seal => "Seal the internal type",

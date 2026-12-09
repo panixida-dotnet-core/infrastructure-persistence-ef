@@ -34,7 +34,7 @@ internal sealed partial class PersistenceDeclarations
             CheckComponent(declaration, mapper.TypeArguments[2], "Mapper", mappers.Length + sorters.Length == 1);
 
             var feature = module.ReadFeature(mapper.TypeArguments[1]);
-            if (!module.Aggregates.IsDefault && feature is null)
+            if (module.HasDomain && feature is null)
             {
                 Report(PersistenceRules.ComponentSlice, declaration,
                     $"'{_type.Name}' maps '{mapper.TypeArguments[1]}', which must correspond to an aggregate root in '{module.ModuleName}'.");
