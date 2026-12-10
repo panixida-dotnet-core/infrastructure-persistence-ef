@@ -7546,6 +7546,76 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Concurrent dictionary updates follow the applicable value factories")]
+    [InlineData(Sorted, "_ = new ConcurrentDictionary<int, int>().AddOrUpdate(0, _ => { query = " + Project
+        + "; return 0; }, (_, old) => old);", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = new ConcurrentDictionary<int, int>().AddOrUpdate(0, _ => 0, (_, old) => { query = " + Project
+        + "; return old; });", "")]
+    [InlineData(Sorted, "var cache = new ConcurrentDictionary<int, int> { [0] = 0 }; _ = cache.AddOrUpdate(0, 0, (_, old) => { query = "
+        + Project + "; return old; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "var cache = new ConcurrentDictionary<int, int>(); _ = cache.AddOrUpdate(key: 0, factoryArgument: " + Project
+        + ", addValueFactory: (_, input) => { query = input; return 0; }, updateValueFactory: (_, old, input) => { query = input; return old; });", "PEFPERSISTENCE021")]
+    [InlineData(Project, "query = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>().AddOrUpdate(0, " + Sorted
+        + ", (_, _) => " + Project + ");", "")]
+    [InlineData(Project, "var cache = new ConcurrentDictionary<int, int>(); _ = cache.AddOrUpdate(0, _ => { query = " + Sorted
+        + "; return 0; }, (_, old) => { query = " + Sorted + "; return old; });", "")]
+    [InlineData(Sorted, "try { var cache = new ConcurrentDictionary<int, int>(); _ = cache.AddOrUpdate(0, 0, (_, old) => { query = "
+        + Project + "; throw new InvalidOperationException(); }); } catch (InvalidOperationException) { return query.ToArray(); } query = " + Sorted
+        + ";", "PEFPERSISTENCE021")]
+    public async Task ConcurrentDictionaryUpdates(string initial, string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{initial}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
+    [Theory(DisplayName = "Span replacement observes equality callbacks and their actual operands")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(new Touch(), new Touch());", "Holder.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(new Touch { Model = items[0] }, new Touch());",
+        "if (Model is { } model) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(new Touch(), new Touch { Model = items[0] });",
+        "if (Model is { } model) model.SortKey++;", "")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(null!, new Touch());", "Holder.Model.SortKey++;", "")]
+    [InlineData("Span<Touch>.Empty.Replace(new Touch(), new Touch());", "Holder.Model.SortKey++;", "")]
+    [InlineData("new[] { new Touch { Model = items[0] } }.AsSpan().Replace(new Touch(), new Touch(), comparer: null);",
+        "if (Model is { } model) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(null!, new Touch(), EqualityComparer<Touch>.Create((_, _) => { items[0].SortKey++; return false; }));",
+        "", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new Touch() }.AsSpan().Replace(new Touch(), new Touch(), EqualityComparer<Touch>.Create((_, _) => false));",
+        "Holder.Model.SortKey++;", "")]
+    [InlineData("new[] { new int[1] }.AsSpan().Replace(new int[1], new int[1], comparer: null);", "Holder.Model.SortKey++;", "")]
+    [InlineData("((ReadOnlySpan<Touch>)new[] { new Touch() }).Replace(new Touch[1], new Touch { Model = items[0] }, new Touch());",
+        "if (Model is { } model) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("try { ((ReadOnlySpan<Touch>)new[] { new Touch() }).Replace(Span<Touch>.Empty, new Touch(), new Touch()); } catch (ArgumentException) { }",
+        "Holder.Model.SortKey++;", "")]
+    [InlineData("try { new[] { new Touch() }.AsSpan().Replace(new Touch(), new Touch()); } catch (InvalidOperationException) { return items; } return "
+        + Sorted + ".ToArray();", "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
+    public async Task SpanReplacementEquality(string statements, string equality, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{statements}}
+                return items;
+            }
+            """, expected, $$"""
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Touch : IEquatable<Touch>
+            {
+                public HeroReadModel? Model { get; init; }
+                public bool Equals(Touch? other) { {{equality}} return false; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
     [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PEFPERSISTENCE021")]
     [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PEFPERSISTENCE021")]

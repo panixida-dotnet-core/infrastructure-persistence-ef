@@ -1143,12 +1143,24 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     private bool TracksDictionaryResult(InvocationTarget call) =>
-        ReferencedDictionary(call) is not null || ConcurrentDictionaryValueFactory(call) is not null;
+        ReferencedDictionary(call) is not null || ConcurrentDictionaryFactories(call) is not null;
 
-    internal IArgumentOperation? ConcurrentDictionaryValueFactory(InvocationTarget call) =>
-        call.Method.Name == "GetOrAdd"
-        && PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2"))
-            ? call.Argument("valueFactory") : null;
+    internal (IArgumentOperation? Add, IArgumentOperation? Update)? ConcurrentDictionaryFactories(InvocationTarget call)
+    {
+        var method = call.Method;
+        if (method.Name is not ("GetOrAdd" or "AddOrUpdate")
+            || !PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2")))
+        {
+            return null;
+        }
+
+        if (method.Name == "AddOrUpdate")
+        {
+            return (call.Argument("addValueFactory"), call.Argument("updateValueFactory"));
+        }
+
+        return call.Argument("valueFactory") is { } add ? (add, null) : null;
+    }
 
     internal IArgumentOperation? ReferencedDictionary(InvocationTarget call) => call.Method is
     {
@@ -2664,6 +2676,10 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
     }
 
+    internal IEnumerable<DefaultComparerCallback> DefaultReplacementComparers(InvocationTarget call, QueryState state) =>
+        ResolveTypeParameter(call.Method.TypeArguments[0]) is INamedTypeSymbol type && UsesDefaultComparer(call, state, equality: true)
+            ? DefaultComponentComparers(type, hashes: false, compares: true, ordered: false) : [];
+
     internal IEnumerable<DefaultComparerCallback> DirectDefaultComparerMethods(InvocationTarget call, IArgumentOperation first, QueryState state)
     {
         var method = call.Method;
@@ -3032,7 +3048,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var parameter = call.Parameter(comparer)!;
         var equality = IsEqualityComparer(parameter);
-        var comparesOnly = IsSpanComparison(call.Method) || IsSpanSearch(call.Method)
+        var comparesOnly = IsSpanComparison(call.Method) || IsSpanSearch(call.Method) || call.Method.Name == "Replace"
             || call.Method.Name is nameof(Enumerable.Contains) or "ContainsAsync" or nameof(Enumerable.SequenceEqual) or SequenceEqualAsyncMethod;
         var hashesOnly = equality && !comparesOnly && KnownElementCount(call.Source) == 1 && !HasDeferredSecondarySources(call.Method);
         var contract = call.Method is { Name: nameof(Array.BinarySearch), TypeArguments.Length: 2 } && IsMemoryExtension(call.Method)

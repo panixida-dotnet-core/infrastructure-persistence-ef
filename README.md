@@ -74,7 +74,7 @@ dotnet_analyzer_diagnostic.category-pefpersistence.severity = error
 - `query` checks that read repository return paths use the matching sorter and,
   for EF repositories, the matching mapper. It follows supported materializers,
   result wrappers, pagination helpers, and synchronous callbacks such as
-  `ConcurrentDictionary.GetOrAdd` value factories.
+  concurrent dictionary value factories and span replacement comparers.
 - `ilike` checks Npgsql substring search arguments and redundant null guards
   in the enabled source files.
 

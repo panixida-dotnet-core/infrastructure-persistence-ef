@@ -2785,7 +2785,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (bindArguments)
         {
             var invocation = BindMethodGroup(call, reference);
-            ApplyArrayMutation(invocation, effects);
+            ApplyArrayMutation(invocation, effects, exceptional);
             ForgetReferenceArguments(call.Arguments, effects);
             ApplyInvocationEffects(invocation, effects, exceptional);
             if (!BindCollectionReference(invocation, effects))
@@ -3022,9 +3022,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        if (evaluator.ConcurrentDictionaryValueFactory(call) is { } factory)
+        if (evaluator.ConcurrentDictionaryFactories(call) is { } factories)
         {
-            ApplyConcurrentDictionaryFactory(call, factory, state, exceptional);
+            ApplyConcurrentDictionaryFactories(call, factories, state, exceptional);
             return;
         }
 
@@ -3040,21 +3040,41 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
-    private void ApplyConcurrentDictionaryFactory(QueryValue.InvocationTarget call, IArgumentOperation factory, QueryState state, QueryState? exceptional)
+    private void ApplyConcurrentDictionaryFactories(QueryValue.InvocationTarget call,
+        (IArgumentOperation? Add, IArgumentOperation? Update) factories, QueryState state, QueryState? exceptional)
     {
         var key = CallbackValue(call.Argument("key"), state);
         var arguments = call.Argument("factoryArgument") is { } input
             ? ImmutableArray.Create(key, CallbackValue(input, state)) : [key];
-        var callback = new Callback(arguments, enumeratesResult: false, returnsResult: true);
-        var targets = evaluator.CallableOrigins(factory, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
+        var supplied = call.Argument("addValue") is { } value
+            ? CallbackValue(value, state) : new QueryValue.CallbackArgument(QueryGuarantees.None, [call.Operation]);
+        state.Assign(call.Operation, supplied.Evidence, supplied.Origins);
 
-        state.Assign(call.Operation, QueryGuarantees.None, [call.Operation]);
-        var skipped = call.Receiver is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null } ? null : state.Copy();
-        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
-        if (skipped is not null)
+        var targets = FactoryTargets(factories.Add, arguments, state);
+        if (call.Receiver is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null })
         {
+            ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        }
+        else if (factories.Update is { } update)
+        {
+            var updateArguments = arguments.Insert(1, new QueryValue.CallbackArgument(QueryGuarantees.None, []));
+            ApplyCallbackTargets(call.Operation, state, targets.Concat(FactoryTargets(update, updateArguments, state)),
+                count: null, exceptional, maySkip: factories.Add is null);
+        }
+        else
+        {
+            var skipped = state.Copy();
+            ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
             state.Intersect(skipped);
         }
+    }
+
+    private IEnumerable<(IOperation? Target, Callback Callback)> FactoryTargets(IArgumentOperation? factory,
+        ImmutableArray<QueryValue.CallbackArgument> arguments, QueryState state)
+    {
+        var callback = new Callback(arguments, enumeratesResult: false, returnsResult: true);
+        return factory is null ? []
+            : evaluator.CallableOrigins(factory, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
     }
 
     private void StartInvocationCallbackTask(QueryValue.InvocationTarget call, QueryState state)
@@ -4096,7 +4116,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     }
 
     private bool ApplyCallbackTargets(IOperation call, QueryState state,
-        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional)
+        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional, bool maySkip = true)
     {
         var targets = callbacks.ToArray();
         if (targets.Length == 0)
@@ -4105,7 +4125,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         var possible = Invoke(state, initial: true);
-        if (count is null)
+        if (count is null && maySkip)
         {
             possible.Intersect(state);
         }
@@ -4758,7 +4778,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         state.InvalidateContents([call], QueryGuarantees.Both & ~evidence);
     }
 
-    private void ApplyCollectionMutation(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyCollectionMutation(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var mutation = CollectionMutation(call.Method);
         if (mutation != QueryGuarantees.None && call.Receiver is { } collection)
@@ -4766,7 +4786,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             Invalidate(state, collection, mutation);
         }
 
-        ApplyArrayMutation(call, state);
+        ApplyArrayMutation(call, state, exceptional);
     }
 
     private QueryGuarantees CollectionMutation(IMethodSymbol method)
@@ -4794,7 +4814,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return name is "Reverse" or "Sort" ? QueryGuarantees.Sorted : QueryGuarantees.None;
     }
 
-    private void ApplyArrayMutation(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyArrayMutation(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var method = call.Method;
         var isArray = method.ContainingType.SpecialType == SpecialType.System_Array;
@@ -4811,7 +4831,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         switch (method.Name)
         {
             case "Replace" or "ReplaceAny" or "ReplaceAnyExcept" when evaluator.IsMemoryExtension(method):
-                ApplyReplacementMutation(call, state);
+                ApplyReplacementMutation(call, state, exceptional);
                 break;
             case "Write" or "TryWrite" when method.IsStatic && evaluator.IsMemoryMarshal(method):
                 MarkCollectionWrite(state, call.Argument(0), QueryGuarantees.Both);
@@ -4834,8 +4854,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
-    private void ApplyReplacementMutation(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyReplacementMutation(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
+        ApplyReplacementComparers(call, state, exceptional);
         var replacement = call.Argument("newValue");
         if (call.Argument("destination") is { } destination)
         {
@@ -4845,6 +4866,45 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         {
             MarkCollectionWrite(state, call.Source, QueryGuarantees.Both, replacement);
         }
+    }
+
+    private void ApplyReplacementComparers(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (call.Argument("oldValue") is not { } oldValue)
+        {
+            return;
+        }
+
+        var source = call.Source!;
+        var count = evaluator.KnownElementCount(source);
+        if (count == 0 || count > evaluator.KnownElementCount(call.Argument("destination")))
+        {
+            return;
+        }
+
+        var element = ReplacementElement(source, state);
+        var old = CallbackValue(oldValue, state);
+        var comparer = call.Argument("comparer");
+        var (receiver, argument) = comparer is null ? (old, element) : (element, old);
+        var targets = HasNullValue(oldValue, state) ? []
+            : DefaultComparerTargets(source, evaluator.DefaultReplacementComparers(call, state), receiver, argument, state);
+        if (comparer is not null)
+        {
+            var callback = new Callback([element, old], enumeratesResult: false, returnsResult: false);
+            targets = targets.Concat(evaluator.ComparerCallbacks(call, comparer, state)
+                .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method))));
+        }
+
+        ApplyCallbackTargets(call.Operation, state, targets, count, exceptional);
+    }
+
+    private QueryValue.CallbackArgument ReplacementElement(IOperation source, QueryState state)
+    {
+        var element = evaluator.ElementArgument(source, state);
+        var origins = evaluator.InputOrigins(source, state)
+            .SelectMany(origin => state.CopiedElementOrigins(origin).Union(PersistenceOperations.LiteralCollectionElements(origin) ?? []))
+            .SelectMany(item => evaluator.InputOrigins(item, state));
+        return new QueryValue.CallbackArgument(element.Evidence, element.Origins.Union(origins));
     }
 
     private void ApplySamplingMutation(QueryValue.InvocationTarget call, QueryState state)
