@@ -436,6 +436,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         {
             state.Assign(new DictionaryValues(dictionary), QueryGuarantees.None, []);
         }
+        else if (operation is IObjectCreationOperation concurrent && evaluator.IsConcurrentDictionary(concurrent.Type))
+        {
+            var startsEmpty = concurrent.Arguments.All(argument => argument.Parameter?.Name != "collection");
+            state.Assign(new DictionaryValues(concurrent), startsEmpty ? QueryGuarantees.Both : QueryGuarantees.None, []);
+        }
 
         return (comparerCollection, construction);
     }
@@ -1332,7 +1337,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         QueryState? exceptional)
     {
         ApplyDictionaryIndexerComparers(indexer, state, exceptional, writes: true);
-        if (value is not null && indexer is { Property.IsIndexer: true, Instance: { } dictionary } && evaluator.IsDictionary(indexer.Property.ContainingType))
+        var owner = indexer.Property.ContainingType;
+        if (value is not null && indexer is { Property.IsIndexer: true, Instance: { } dictionary }
+            && (evaluator.IsDictionary(owner) || evaluator.IsConcurrentDictionary(owner)))
         {
             RecordDictionaryValues(dictionary, value, state, input);
         }
@@ -2579,6 +2586,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void InvalidateExposedValue(IOperation operation, QueryState state, ITypeSymbol? valueType = null)
     {
         var value = PersistenceOperations.ArgumentValue(operation);
+        ForgetExposedConcurrentDictionary(value, state);
         valueType ??= value.Type;
         if (evaluator.IsCollectionType(valueType))
         {
@@ -2848,6 +2856,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private void ApplyInvocationEffects(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
+        foreach (var argument in call.Operation.Arguments)
+        {
+            ForgetExposedConcurrentDictionary(argument.Value, state);
+        }
+
         evaluator.RememberBufferedInput(call, state);
         ApplyTextFormatting(call, state, exceptional);
         ApplyDirectDefaultComparer(call, state, exceptional);
@@ -2976,6 +2989,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         ApplyStoredInvocationComparers(call, state, exceptional);
         UpdateSequentialCollectionState(call, state);
+        RecordConcurrentDictionaryWrite(call, state);
         if (evaluator.ReferencedDictionary(call) is { } lookup && call.Argument("key") is { } lookupKey)
         {
             ApplyStoredComparers(call.Operation, evaluator.InputOrigins(lookup, state), lookupKey, state, exceptional, bulk: false);
@@ -3046,26 +3060,35 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var key = CallbackValue(call.Argument("key"), state);
         var arguments = call.Argument("factoryArgument") is { } input
             ? ImmutableArray.Create(key, CallbackValue(input, state)) : [key];
-        var supplied = call.Argument("addValue") is { } value
-            ? CallbackValue(value, state) : new QueryValue.CallbackArgument(QueryGuarantees.None, [call.Operation]);
+        var owners = evaluator.InputOrigins(call.Receiver, state).DefaultIfEmpty(call.Receiver!).ToImmutableHashSet();
+        var stored = ReadConcurrentDictionaryValues(owners, state);
+        var empty = stored.Origins.IsEmpty && stored.Evidence == QueryGuarantees.Both;
+        var supplied = ConcurrentDictionaryAddValue(call, factories.Update, stored, empty, state);
         state.Assign(call.Operation, supplied.Evidence, supplied.Origins);
 
         var targets = FactoryTargets(factories.Add, arguments, state);
-        if (call.Receiver is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null })
+        if (empty)
         {
             ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
         }
         else if (factories.Update is { } update)
         {
-            var updateArguments = arguments.Insert(1, new QueryValue.CallbackArgument(QueryGuarantees.None, []));
-            ApplyCallbackTargets(call.Operation, state, targets.Concat(FactoryTargets(update, updateArguments, state)),
-                count: null, exceptional, maySkip: factories.Add is null);
+            ApplyCallbackTargets(call.Operation, state, FactoriesFor(stored), count: null, exceptional, maySkip: factories.Add is null,
+                repeatTargets: inputState => FactoriesFor(ReadConcurrentDictionaryValues(owners, inputState)));
+
+            IEnumerable<(IOperation? Target, Callback Callback)> FactoriesFor(QueryValue.CallbackArgument previous) =>
+                targets.Concat(FactoryTargets(update, arguments.Insert(1, previous), state));
         }
         else
         {
             var skipped = state.Copy();
             ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
             state.Intersect(skipped);
+        }
+
+        foreach (var owner in owners)
+        {
+            RecordConcurrentDictionaryValue(owner, new QueryValue.CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation)), state);
         }
     }
 
@@ -3988,8 +4011,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var origins = evaluator.InputOrigins(value, input);
         foreach (var dictionary in evaluator.InputOrigins(owner, input))
         {
-            var slot = new DictionaryValues(dictionary);
-            state.Assign(slot, QueryGuarantees.None, state.GetOrigins(slot).Union(origins));
+            if (evaluator.IsConcurrentDictionary(dictionary.Type))
+            {
+                RecordConcurrentDictionaryValue(dictionary, new QueryValue.CallbackArgument(evaluator.InputEvidence(value, input), origins), state);
+            }
+            else
+            {
+                var slot = new DictionaryValues(dictionary);
+                state.Assign(slot, QueryGuarantees.None, state.GetOrigins(slot).Union(origins));
+            }
         }
     }
 
@@ -4116,7 +4146,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     }
 
     private bool ApplyCallbackTargets(IOperation call, QueryState state,
-        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional, bool maySkip = true)
+        IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional, bool maySkip = true,
+        Func<QueryState, IEnumerable<(IOperation? Target, Callback Callback)>>? repeatTargets = null)
     {
         var targets = callbacks.ToArray();
         if (targets.Length == 0)
@@ -4149,12 +4180,16 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         state.ReplaceWith(possible);
         return true;
 
-        QueryState Invoke(QueryState input, bool initial) => Merge(targets.Select(target =>
+        QueryState Invoke(QueryState input, bool initial)
         {
-            var callback = target.Callback.ForInvocation(initial);
-            return (target.Target is { } operation ? AnalyzeCallbackTarget(operation, call, input, callback, exceptional) : null)
-                ?? UnknownCallback(call, input, callback);
-        }))!;
+            var applicable = !initial && repeatTargets is not null ? repeatTargets(input) : targets;
+            return Merge(applicable.Select(target =>
+            {
+                var callback = target.Callback.ForInvocation(initial);
+                return (target.Target is { } operation ? AnalyzeCallbackTarget(operation, call, input, callback, exceptional) : null)
+                    ?? UnknownCallback(call, input, callback);
+            }))!;
+        }
     }
 
     private QueryState? AnalyzeCallbackTarget(IOperation operation, IOperation call, QueryState state, Callback callback, QueryState? exceptional)

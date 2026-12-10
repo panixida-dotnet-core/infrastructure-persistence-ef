@@ -7559,7 +7559,7 @@ public sealed class ReadQueriesTests
         + ", (_, _) => " + Project + ");", "")]
     [InlineData(Project, "var cache = new ConcurrentDictionary<int, int>(); _ = cache.AddOrUpdate(0, _ => { query = " + Sorted
         + "; return 0; }, (_, old) => { query = " + Sorted + "; return old; });", "")]
-    [InlineData(Sorted, "try { var cache = new ConcurrentDictionary<int, int>(); _ = cache.AddOrUpdate(0, 0, (_, old) => { query = "
+    [InlineData(Sorted, "try { var cache = new ConcurrentDictionary<int, int> { [0] = 0 }; _ = cache.AddOrUpdate(0, 0, (_, old) => { query = "
         + Project + "; throw new InvalidOperationException(); }); } catch (InvalidOperationException) { return query.ToArray(); } query = " + Sorted
         + ";", "PEFPERSISTENCE021")]
     public async Task ConcurrentDictionaryUpdates(string initial, string statements, string expected)
@@ -7572,6 +7572,46 @@ public sealed class ReadQueriesTests
                 return query.ToArray();
             }
             """, expected);
+    }
+
+    [Theory(DisplayName = "Concurrent dictionary value factories preserve evidence from stored values")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = sorted };",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>(); cache[0] = sorted;",
+        "cache.AddOrUpdate(key: 0, factoryArgument: sorted, addValueFactory: (_, input) => input, updateValueFactory: (_, old, _) => old)", "")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>(); cache.TryAdd(0, sorted);",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>(); _ = cache.GetOrAdd(0, _ => sorted);",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = sorted }; var changed = false;",
+        "cache.AddOrUpdate(0, sorted, (_, old) => { if (!changed) { changed = true; cache[0] = " + Project + "; } return old; })",
+        "PEFPERSISTENCE021")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = " + Project + " };",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "PEFPERSISTENCE021")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = sorted }; cache.TryUpdate(0, " + Project + ", sorted);",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "PEFPERSISTENCE021")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = sorted }; Sample.External.Cache.Change(cache);",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var cache = external; cache[0] = sorted;",
+        "cache.AddOrUpdate(0, sorted, (_, old) => old)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    public async Task ConcurrentDictionaryStoredValues(string statements, string result, string expected)
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System.Collections.Concurrent;
+            namespace Sample.External;
+            public static class Cache
+            {
+                public static void Change<T>(ConcurrentDictionary<int, T> values) { }
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(ConcurrentDictionary<int, IQueryable<HeroReadModel>> external)
+            {
+                var sorted = {{Sorted}};
+                {{statements}}
+                return {{result}}.ToArray();
+            }
+            """, expected, references: reference);
     }
 
     [Theory(DisplayName = "Span replacement observes equality callbacks and their actual operands")]

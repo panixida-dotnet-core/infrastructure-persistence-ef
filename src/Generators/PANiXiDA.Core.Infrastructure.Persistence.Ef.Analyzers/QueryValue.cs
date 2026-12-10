@@ -1145,11 +1145,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     private bool TracksDictionaryResult(InvocationTarget call) =>
         ReferencedDictionary(call) is not null || ConcurrentDictionaryFactories(call) is not null;
 
+    internal bool IsConcurrentDictionary(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2"));
+
     internal (IArgumentOperation? Add, IArgumentOperation? Update)? ConcurrentDictionaryFactories(InvocationTarget call)
     {
         var method = call.Method;
         if (method.Name is not ("GetOrAdd" or "AddOrUpdate")
-            || !PersistenceSymbols.IsDefinition(method.ContainingType, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2")))
+            || !IsConcurrentDictionary(method.ContainingType))
         {
             return null;
         }
