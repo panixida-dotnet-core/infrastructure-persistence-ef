@@ -3022,6 +3022,12 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
+        if (evaluator.ConcurrentDictionaryValueFactory(call) is { } factory)
+        {
+            ApplyConcurrentDictionaryFactory(call, factory, state, exceptional);
+            return;
+        }
+
         if (!asyncTerminal && (!evaluator.IsEagerCallbackApi(call.Method) || !evaluator.ExecutesCallbacksLocally(call, state)))
         {
             return;
@@ -3031,6 +3037,23 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (ApplyCallbackEffects(call, state, count, asyncTerminal ? null : exceptional) && asyncTerminal)
         {
             state.RecordAsyncCallbacks(call.Operation);
+        }
+    }
+
+    private void ApplyConcurrentDictionaryFactory(QueryValue.InvocationTarget call, IArgumentOperation factory, QueryState state, QueryState? exceptional)
+    {
+        var key = CallbackValue(call.Argument("key"), state);
+        var arguments = call.Argument("factoryArgument") is { } input
+            ? ImmutableArray.Create(key, CallbackValue(input, state)) : [key];
+        var callback = new Callback(arguments, enumeratesResult: false, returnsResult: true);
+        var targets = evaluator.CallableOrigins(factory, state).DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
+
+        state.Assign(call.Operation, QueryGuarantees.None, [call.Operation]);
+        var skipped = call.Receiver is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null } ? null : state.Copy();
+        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        if (skipped is not null)
+        {
+            state.Intersect(skipped);
         }
     }
 
@@ -3550,7 +3573,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
 
         return new ComparerOperands([evaluator.ElementArgument(source, state),
-            sequence ? evaluator.ElementArgument(compared, state) : ComparedValue(compared, state)]);
+            sequence ? evaluator.ElementArgument(compared, state) : CallbackValue(compared, state)]);
     }
 
     private ComparerOperands? SpanSearchOperands(QueryValue.InvocationTarget call, IOperation source, IOperation searched, QueryState state,
@@ -3568,7 +3591,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var head = call.Method.Parameters.Length == 2;
         var tail = !head || pattern && patternLength != 1;
         return new ComparerOperands([evaluator.ElementArgument(source, state),
-            pattern ? evaluator.ElementArgument(searched, state) : ComparedValue(searched, state)], head, tail);
+            pattern ? evaluator.ElementArgument(searched, state) : CallbackValue(searched, state)], head, tail);
     }
 
     private ComparerOperands? CollectionComparerOperands(QueryValue.InvocationTarget call, IOperation source, IOperation? selectedSecond, QueryState state)
@@ -3593,13 +3616,13 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
     private ComparerOperands? StoredComparerOperands(IOperation searched, ImmutableHashSet<IOperation> values, QueryGuarantees evidence, QueryState state) =>
         values.IsEmpty || HasNullValue(searched, state) ? null
-            : new ComparerOperands([new QueryValue.CallbackArgument(evidence, values), ComparedValue(searched, state)]);
+            : new ComparerOperands([new QueryValue.CallbackArgument(evidence, values), CallbackValue(searched, state)]);
 
     private ComparerOperands SequenceComparerOperands(QueryValue.InvocationTarget call, IOperation source, IOperation? selectedSecond, QueryState state)
     {
         if (call.Method.Name is "Contains" or "ContainsAsync" or "IndexOf" or "LastIndexOf" or "Remove" && call.SecondInput is { } searched)
         {
-            return new ComparerOperands([evaluator.ElementArgument(source, state), ComparedValue(searched, state)]);
+            return new ComparerOperands([evaluator.ElementArgument(source, state), CallbackValue(searched, state)]);
         }
 
         if (call.Method.Name is "SequenceEqual" or "SequenceEqualAsync" && (selectedSecond ?? call.SecondInput) is { } second)
@@ -3610,7 +3633,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (call.Method.Name == "BinarySearch" && (call.Argument("item") ?? call.Argument(ValueParameter)) is { } sought)
         {
             var element = evaluator.ElementArgument(source, state);
-            var value = ComparedValue(sought, state);
+            var value = CallbackValue(sought, state);
             return new ComparerOperands(evaluator.IsMemoryExtension(call.Method) ? [value, element] : [element, value]);
         }
 
@@ -3636,7 +3659,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return new ComparerOperands([]);
     }
 
-    private QueryValue.CallbackArgument ComparedValue(IOperation value, QueryState state) =>
+    private QueryValue.CallbackArgument CallbackValue(IOperation? value, QueryState state) =>
         new(evaluator.InputEvidence(value, state), evaluator.InputOrigins(value, state));
 
     private IEnumerable<(IOperation? Target, Callback Callback)> ComparerTargets(QueryValue.InvocationTarget call, IOperation source,

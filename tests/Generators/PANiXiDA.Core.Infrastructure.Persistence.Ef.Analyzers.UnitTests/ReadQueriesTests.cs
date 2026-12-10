@@ -7507,6 +7507,45 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
     }
 
+    [Theory(DisplayName = "Concurrent dictionary factories update captured values and return query evidence")]
+    [InlineData(Sorted, "_ = new ConcurrentDictionary<int, int>().GetOrAdd(0, _ => { query = " + Project + "; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Project, "_ = new ConcurrentDictionary<int, int>().GetOrAdd(0, _ => { query = " + Sorted + "; return 0; });", "")]
+    [InlineData(Sorted, "_ = new ConcurrentDictionary<IQueryable<HeroReadModel>, int>().GetOrAdd(" + Project
+        + ", key => { query = key; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = new ConcurrentDictionary<int, int>().GetOrAdd(factoryArgument: " + Project
+        + ", valueFactory: (_, input) => { query = input; return 0; }, key: 0);", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "try { _ = new ConcurrentDictionary<int, int>().GetOrAdd(0, _ => { query = " + Project
+        + "; throw new InvalidOperationException(); }); } catch (InvalidOperationException) { return query.ToArray(); } query = " + Sorted + ";", "PEFPERSISTENCE021")]
+    [InlineData(Project, "query = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>().GetOrAdd(0, _ => " + Sorted + ");", "")]
+    [InlineData(Sorted, "var cache = new ConcurrentDictionary<int, int>(); _ = cache.GetOrAdd(0, _ => { query = " + Project + "; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Project, "_ = new ConcurrentDictionary<int, int> { [0] = 0 }.GetOrAdd(0, _ => { query = "
+        + Sorted + "; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Project, "_ = new ConcurrentDictionary<int, int>(new[] { new KeyValuePair<int, int>(0, 0) }).GetOrAdd(0, _ => { query = "
+        + Sorted + "; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "var next = query; var cache = new ConcurrentDictionary<int, int>(); _ = cache.GetOrAdd(0, _ => { query = next; next = "
+        + Project + "; return 0; });", "")]
+    [InlineData(Sorted, "Func<int, int> value = _ => { query = " + Project
+        + "; return 0; }; _ = new ConcurrentDictionary<int, Func<int, int>>().GetOrAdd(0, value);", "")]
+    [InlineData(Sorted, "var cache = new ConcurrentDictionary<int, int>(); Func<int, Func<int, int>, int> read = cache.GetOrAdd; _ = read(0, _ => { query = "
+        + Project + "; return 0; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = new UnrelatedCache().GetOrAdd(0, _ => { query = " + Project + "; return 0; });", "")]
+    public async Task ConcurrentDictionaryFactories(string initial, string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var query = {{initial}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected, """
+            internal sealed class UnrelatedCache
+            {
+                public int GetOrAdd(int key, Func<int, int> valueFactory) => key;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
     [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PEFPERSISTENCE021")]
     [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PEFPERSISTENCE021")]
@@ -10258,6 +10297,7 @@ public sealed class ReadQueriesTests
         var model = modelDeclaration ?? (modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record");
         var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [(sourcePath, $$"""
             using System;
+            using System.Collections.Concurrent;
             using System.Collections.Generic;
             using System.Collections.ObjectModel;
             using System.Linq;

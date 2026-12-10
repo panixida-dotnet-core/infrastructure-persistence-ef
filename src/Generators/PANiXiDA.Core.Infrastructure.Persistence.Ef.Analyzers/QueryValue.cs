@@ -1036,7 +1036,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return [call.Operation];
         }
 
-        if (ReferencedDictionary(call) is not null)
+        if (TracksDictionaryResult(call))
         {
             return state.GetOrigins(call.Operation);
         }
@@ -1142,6 +1142,14 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             ? call.Source : null;
     }
 
+    private bool TracksDictionaryResult(InvocationTarget call) =>
+        ReferencedDictionary(call) is not null || ConcurrentDictionaryValueFactory(call) is not null;
+
+    internal IArgumentOperation? ConcurrentDictionaryValueFactory(InvocationTarget call) =>
+        call.Method.Name == "GetOrAdd"
+        && PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2"))
+            ? call.Argument("valueFactory") : null;
+
     internal IArgumentOperation? ReferencedDictionary(InvocationTarget call) => call.Method is
     {
         ReturnsByRef: true, TypeArguments.Length: 2,
@@ -1241,7 +1249,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             return InputEvidence(call.Source, state) & fallbackEvidence & QueryGuarantees.Mapped;
         }
 
-        if (ReferencedDictionary(call) is not null)
+        if (TracksDictionaryResult(call))
         {
             return state.Get(call.Operation);
         }
