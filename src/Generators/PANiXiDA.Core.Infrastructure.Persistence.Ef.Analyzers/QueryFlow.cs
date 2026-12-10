@@ -2609,7 +2609,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     private void InvalidateExposedValue(IOperation operation, QueryState state, ITypeSymbol? valueType = null)
     {
         var value = PersistenceOperations.ArgumentValue(operation);
-        ForgetExposedConcurrentDictionary(value, state);
+        ForgetExposedCollections(value, state);
         valueType ??= value.Type;
         if (evaluator.IsCollectionType(valueType))
         {
@@ -2881,7 +2881,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         foreach (var argument in call.Operation.Arguments)
         {
-            ForgetExposedConcurrentDictionary(argument.Value, state);
+            ForgetExposedCollections(argument.Value, state);
         }
 
         evaluator.RememberBufferedInput(call, state);
@@ -3013,6 +3013,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         ApplyStoredInvocationComparers(call, state, exceptional);
         UpdateSequentialCollectionState(call, state);
         RecordConcurrentDictionaryWrite(call, state);
+        ApplyPriorityQueueCall(call, state, exceptional);
         if (evaluator.ReferencedDictionary(call) is { } lookup && call.Argument("key") is { } lookupKey)
         {
             ApplyStoredComparers(call.Operation, evaluator.InputOrigins(lookup, state), lookupKey, state, exceptional, bulk: false);

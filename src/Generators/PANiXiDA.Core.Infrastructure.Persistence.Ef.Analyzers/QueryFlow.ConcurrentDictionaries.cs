@@ -60,12 +60,19 @@ internal sealed partial class QueryFlow
         state.Assign(slot, state.Get(slot) & value.Evidence, state.GetOrigins(slot).Union(value.Origins));
     }
 
-    private void ForgetExposedConcurrentDictionary(IOperation value, QueryState state)
+    private void ForgetExposedCollections(IOperation value, QueryState state)
     {
         var origins = evaluator.InputOrigins(PersistenceOperations.UnwrapBuiltInConversions(value), state);
         foreach (var owner in origins.Where(origin => evaluator.IsConcurrentDictionary(origin.Type)))
         {
             var slot = new DictionaryValues(owner);
+            state.Assign(slot, QueryGuarantees.None, state.GetOrigins(slot));
+        }
+
+        foreach (var owner in origins.Where(origin => evaluator.IsPriorityQueue(origin.Type)))
+        {
+            SetPriorityQueueSize(owner, size: null, state);
+            var slot = new KeyedCollectionKeys(owner);
             state.Assign(slot, QueryGuarantees.None, state.GetOrigins(slot));
         }
     }

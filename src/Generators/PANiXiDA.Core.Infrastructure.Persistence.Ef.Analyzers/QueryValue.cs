@@ -901,6 +901,29 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsComparerCollection(ITypeSymbol? type) => IsSet(type) || IsDictionary(type);
 
+    internal bool IsPriorityQueue(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.PriorityQueue`2"));
+
+    internal IEnumerable<ComparerCallback> StoredPriorityQueueComparers(IOperation owner, QueryState state)
+    {
+        var origins = state.GetOrigins(new CollectionComparer(owner, equality: false));
+        return origins.IsEmpty ? [] : ComparerCallbacks(origins, state, equality: false, comparesOnly: true,
+            comparerContract: ConstructContract(ComparerContract, ((INamedTypeSymbol)owner.Type!).TypeArguments[1]));
+    }
+
+    internal IEnumerable<DefaultComparerCallback> DefaultPriorityQueueComparers(IOperation owner, QueryState state)
+    {
+        if (owner is not IObjectCreationOperation { Type: INamedTypeSymbol queue } creation
+            || ResolveTypeParameter(queue.TypeArguments[1]) is not INamedTypeSymbol priority)
+        {
+            return [];
+        }
+
+        var comparer = creation.Arguments.FirstOrDefault(argument => IsOrderingComparer(argument.Parameter));
+        return UsesDefaultComparer(comparer, state, equality: false)
+            ? DefaultComponentComparers(priority, hashes: false, compares: true, ordered: true) : [];
+    }
+
     internal bool IsComparerCollectionExpression(ICollectionExpressionOperation expression) =>
         expression.ConstructMethod is { MethodKind: MethodKind.Constructor } method && IsComparerCollection(method.ContainingType);
 

@@ -491,6 +491,11 @@ internal sealed partial class QueryFlow
             ForgetReferenceArguments(creation.Arguments, state);
         }
 
+        if (evaluator.IsPriorityQueue(creation.Type))
+        {
+            ApplyPriorityQueueCreation(creation, state, exceptional);
+        }
+
         var collectionSource = evaluator.CollectionConstructorSource(creation);
         RecordCollectionState(creation, collectionSource, state);
         if (collectionSource is not null)
