@@ -1981,6 +1981,9 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
 
         switch (method.Name)
         {
+            case "Create" when isString && method.Arity == 1:
+                ApplyStringCreationCallback(call, state, exceptional);
+                break;
             case "Format" when isString:
             case "AppendFormat" when evaluator.IsStringBuilder(method.ContainingType):
                 ApplyCompositeFormatting(call, state, exceptional);
@@ -1998,6 +2001,26 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             case "Write" or "WriteLine" when evaluator.WritesFormattedText(call, state):
                 ApplyConsoleFormatting(call, state, exceptional);
                 break;
+        }
+    }
+
+    private void ApplyStringCreationCallback(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        var length = PersistenceOperations.IntConstant(call.Argument("length")!.Value);
+        if (length is <= 0)
+        {
+            return;
+        }
+
+        var buffer = new QueryValue.CallbackArgument(QueryGuarantees.None, []);
+        var callback = new Callback([buffer, CallbackValue(call.Argument("state"), state)], enumeratesResult: false, returnsResult: false);
+        var targets = evaluator.CallableOrigins(call.Argument("action")!, state).DefaultIfEmpty()
+            .Select(target => (Target: (IOperation?)target, Callback: callback));
+        var skipped = length is null ? state.Copy() : null;
+        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        if (skipped is not null)
+        {
+            state.Intersect(skipped);
         }
     }
 

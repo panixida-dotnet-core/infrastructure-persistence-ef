@@ -7656,6 +7656,33 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "String creation invokes the buffer action at most once with the supplied state")]
+    [InlineData(Sorted, "_ = string.Create(1, 0, (buffer, _) => { query = " + Project + "; buffer[0] = 'x'; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = string.Create(action: (buffer, value) => { query = value; buffer[0] = 'x'; }, state: " + Project
+        + ", length: 1);", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = string.Create(0, 0, (_, _) => query = " + Project + ");", "")]
+    [InlineData(Sorted, "try { _ = string.Create(-1, 0, (_, _) => query = " + Project + "); } catch (ArgumentOutOfRangeException) { }", "")]
+    [InlineData(Project, "_ = string.Create(length, " + Sorted + ", (buffer, value) => { query = value; buffer[0] = 'x'; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "var next = query; _ = string.Create(length, 0, (buffer, _) => { query = next; next = "
+        + Project + "; buffer[0] = 'x'; });", "")]
+    [InlineData(Sorted, "try { _ = string.Create(1, 0, (_, _) => { query = " + Project
+        + "; throw new InvalidOperationException(); }); } catch (InvalidOperationException) { return query.ToArray(); } query = " + Sorted
+        + ";", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "Func<int, int, System.Buffers.SpanAction<char, int>, string> create = string.Create; _ = create(1, 0, (buffer, _) => { query = "
+        + Project + "; buffer[0] = 'x'; });", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "_ = string.Create(null, $\"{length}\");", "")]
+    public async Task StringCreationCallback(string initial, string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(int length)
+            {
+                var query = {{initial}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
+
     [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
     [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PEFPERSISTENCE021")]
     [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PEFPERSISTENCE021")]
