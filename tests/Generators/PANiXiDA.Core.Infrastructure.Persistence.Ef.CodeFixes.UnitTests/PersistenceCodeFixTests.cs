@@ -60,10 +60,10 @@ public sealed class PersistenceCodeFixTests
     {
         using var workspace = new AdhocWorkspace();
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018"));
         var solution = await ApplyAsync(action);
         Assert.Contains("internal sealed class Adapter", (await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
-        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
     }
 
     [Fact(DisplayName = "An unresolved assembly attribute does not prevent sealing an independent declaration")]
@@ -76,7 +76,7 @@ public sealed class PersistenceCodeFixTests
         var compilation = (await document.Project.GetCompilationAsync(cancellation))!;
         Assert.Contains(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Id == "CS0246");
 
-        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF091")));
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018")));
         var updated = await solution.GetDocument(document.Id)!.GetTextAsync(cancellation);
 
         Assert.Contains("internal sealed class Adapter", updated.ToString());
@@ -89,7 +89,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var original = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
         var document = original.Project.Solution.WithDocumentFilePath(original.Id, null).GetDocument(original.Id)!;
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018"));
 
         var solution = await ApplyAsync(action);
 
@@ -98,14 +98,14 @@ public sealed class PersistenceCodeFixTests
     }
 
     [Theory(DisplayName = "Sealing and renaming decline public, derived, conflicting and misplaced declarations")]
-    [InlineData("PANEF091", "public ", "", "Adapter.cs")]
-    [InlineData("PANEF091", "internal ", "internal sealed class Derived : Adapter;", "Adapter.cs")]
-    [InlineData("PANEF073", "", "internal sealed class HeroesRepository;", "HeroesRepository.cs")]
-    [InlineData("PANEF073", "", "", "OldRepository.cs")]
+    [InlineData("PEFPERSISTENCE018", "public ", "", "Adapter.cs")]
+    [InlineData("PEFPERSISTENCE018", "internal ", "internal sealed class Derived : Adapter;", "Adapter.cs")]
+    [InlineData("PEFPERSISTENCE001", "", "internal sealed class HeroesRepository;", "HeroesRepository.cs")]
+    [InlineData("PEFPERSISTENCE001", "", "", "OldRepository.cs")]
     public async Task NoUnsafeFix(string id, string access, string extra, string fileName)
     {
         using var workspace = new AdhocWorkspace();
-        var source = id == "PANEF091" ? ReadRepository.Replace("internal class", access + "class", StringComparison.Ordinal) : WriteRepository;
+        var source = id == "PEFPERSISTENCE018" ? ReadRepository.Replace("internal class", access + "class", StringComparison.Ordinal) : WriteRepository;
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, fileName, source + "\n" + extra);
         Assert.Empty(await GetActionsAsync(document, id));
     }
@@ -116,11 +116,11 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var source = ILike.Replace("EF.Functions.ILike(value,", "NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value,", StringComparison.Ordinal);
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF146"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE023"));
         var solution = await ApplyAsync(action);
         var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
         Assert.Contains("ILike(EF.Functions, matchExpression: value, pattern:", updated.ToString());
-        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE023");
     }
 
     [Fact(DisplayName = "An ILIKE fix preserves an extern alias and the selected provider overload")]
@@ -135,11 +135,11 @@ public sealed class PersistenceCodeFixTests
         var document = original.Project.RemoveMetadataReference(provider)
             .AddMetadataReference(provider.WithProperties(provider.Properties.WithAliases(["Pg"]))).GetDocument(original.Id)!;
 
-        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF146")));
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE023")));
 
         var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
         Assert.Contains("Pg::Microsoft.EntityFrameworkCore.NpgsqlDbFunctionsExtensions.ILike(EF.Functions, matchExpression: value, pattern:", updated.ToString());
-        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE023");
     }
 
     [Theory(DisplayName = "Naming ILIKE arguments retains existing names, receiver and evaluation order")]
@@ -155,14 +155,14 @@ public sealed class PersistenceCodeFixTests
                 internal static bool Matches
             """, StringComparison.Ordinal);
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF146"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE023"));
 
         var solution = await ApplyAsync(action);
         var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
 
         var prefix = expression.Contains("NpgsqlDbFunctionsExtensions", StringComparison.Ordinal) ? "GetFunctions(), " : "";
         Assert.Contains($"ILike({prefix}matchExpression: value, pattern:", updated.ToString());
-        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF146");
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE023");
     }
 
     [Theory(DisplayName = "Named ILIKE arguments are declined when they would select or ambiguously bind a nearer extension")]
@@ -204,7 +204,7 @@ public sealed class PersistenceCodeFixTests
         {
             Assert.Equal("LocalExtensions", Assert.IsType<IMethodSymbol>(target.Symbol, exactMatch: false).ContainingType.Name);
         }
-        Assert.Empty(await GetActionsAsync(document, "PANEF146"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE023"));
     }
 
     [Fact(DisplayName = "A partial repository is sealed without moving its partial modifier")]
@@ -213,7 +213,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var source = ReadRepository.Replace("internal class", "internal partial class", StringComparison.Ordinal);
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018"));
         var solution = await ApplyAsync(action);
         var updated = await solution.GetDocument(document.Id)!.GetTextAsync(TestContext.Current.CancellationToken);
         Assert.Contains("internal sealed partial class Adapter", updated.ToString());
@@ -235,9 +235,9 @@ public sealed class PersistenceCodeFixTests
             """), filePath: PersistenceWorkspace.Root + "Adapter.Extensions.cs");
 
         var diagnostics = await DiagnosticsAsync(solution.GetProject(document.Project.Id)!);
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF091");
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
         var actionProvider = new PersistenceConventionCodeFixProvider();
-        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == "PANEF091"))
+        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Id == "PEFPERSISTENCE018"))
         {
             var part = solution.GetDocument(diagnostic.Location.SourceTree!)!;
             var actions = new List<CodeAction>();
@@ -260,7 +260,7 @@ public sealed class PersistenceCodeFixTests
             filePath: PersistenceWorkspace.Root + fileName);
         var other = AddProject(solution, "Sample.Other.Infrastructure", fileName, partial);
 
-        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PEFPERSISTENCE018"));
     }
 
     [Fact(DisplayName = "Sealing preserves inherited overrides and existing unrelated compiler errors")]
@@ -274,11 +274,11 @@ public sealed class PersistenceCodeFixTests
             internal abstract class Base { protected abstract int Value { get; } }
             internal class Incomplete { private MissingType? _value; }
             """);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018"));
 
         var solution = await ApplyAsync(action);
 
-        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+        Assert.DoesNotContain(await DiagnosticsAsync(solution.GetProject(document.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
     }
 
     [Theory(DisplayName = "Sealing declines external friends and protected extension points")]
@@ -301,7 +301,7 @@ public sealed class PersistenceCodeFixTests
             _ => ReadRepository.Replace("    public Task<bool> AnyAsync", "    public virtual Task<bool> AnyAsync", StringComparison.Ordinal)
         };
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
-        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE018"));
     }
 
     [Theory(DisplayName = "Sealing requires the friend assembly that the dependent project can actually reference")]
@@ -331,12 +331,12 @@ public sealed class PersistenceCodeFixTests
             ? consumer.Project.Solution.AddProjectReference(consumer.Project.Id, new ProjectReference(repository.Project.Id))
             : consumer.Project.Solution;
 
-        var actions = await GetActionsAsync(solution.GetDocument(repository.Id)!, "PANEF091");
+        var actions = await GetActionsAsync(solution.GetDocument(repository.Id)!, "PEFPERSISTENCE018");
 
         if (verified)
         {
             var updated = await ApplyAsync(Assert.Single(actions));
-            Assert.DoesNotContain(await DiagnosticsAsync(updated.GetProject(repository.Project.Id)!), diagnostic => diagnostic.Id == "PANEF091");
+            Assert.DoesNotContain(await DiagnosticsAsync(updated.GetProject(repository.Project.Id)!), diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
         }
         else
         {
@@ -357,7 +357,7 @@ public sealed class PersistenceCodeFixTests
             """, StringComparison.Ordinal);
         var repository = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", source);
 
-        Assert.Empty(await GetActionsAsync(repository, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(repository, "PEFPERSISTENCE018"));
     }
 
     [Fact(DisplayName = "A semantic rename updates a dependent project's reference to an internal repository")]
@@ -377,7 +377,7 @@ public sealed class PersistenceCodeFixTests
             }
             """);
         var linked = dependent.Project.Solution.AddProjectReference(dependent.Project.Id, new ProjectReference(repository.Project.Id));
-        var action = Assert.Single(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PANEF073"));
+        var action = Assert.Single(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PEFPERSISTENCE001"));
         var solution = await ApplyAsync(action);
         Assert.Contains("typeof(HeroesRepository)", (await solution.GetDocument(dependent.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
         Assert.Contains("class HeroesRepository", (await solution.GetDocument(repository.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
@@ -404,7 +404,7 @@ public sealed class PersistenceCodeFixTests
             }
             """));
 
-        var actions = await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073");
+        var actions = await GetActionsAsync(solution.GetDocument(document.Id)!, "PEFPERSISTENCE001");
 
         if (safe)
         {
@@ -464,14 +464,14 @@ public sealed class PersistenceCodeFixTests
                 new DiagnosticProvider(), cancellation);
             var mixed = await ApplyAsync(Assert.IsType<CodeAction>(await provider.GetFixAllProvider().GetFixAsync(context), exactMatch: false));
             var diagnostics = await DiagnosticsAsync(mixed.GetProject(current.Project.Id)!);
-            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PANEF073");
-            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PANEF091");
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE001");
+            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
             Assert.Equal((await solution.GetDocument(usage)!.GetTextAsync(cancellation)).ToString(),
                 (await mixed.GetDocument(usage)!.GetTextAsync(cancellation)).ToString());
             return;
         }
 
-        var actions = await GetActionsAsync(current, "PANEF073");
+        var actions = await GetActionsAsync(current, "PEFPERSISTENCE001");
         if (retainedName is null)
         {
             Assert.Empty(actions);
@@ -508,7 +508,7 @@ public sealed class PersistenceCodeFixTests
         var reference = new ProjectReference(repository.Project.Id);
         var linked = second.Project.Solution.AddProjectReference(first.Project.Id, reference).AddProjectReference(second.Project.Id, reference);
 
-        Assert.Empty(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(linked.GetDocument(repository.Id)!, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "Solution Fix All applies safe edits across projects and leaves SQL and layout diagnostics")]
@@ -525,7 +525,7 @@ public sealed class PersistenceCodeFixTests
                 """);
         var provider = new PersistenceConventionCodeFixProvider();
         var document = search.Project.Solution.GetDocument(repository.Id)!;
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF073"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE001"));
         var context = new FixAllContext(document.Project, provider, FixAllScope.Solution, action.EquivalenceKey,
             provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
 
@@ -537,7 +537,7 @@ public sealed class PersistenceCodeFixTests
         Assert.Contains("ILike(matchExpression: value, pattern:", updatedSearch);
         Assert.Contains("value != null", updatedSearch);
         var diagnostics = (await Task.WhenAll(solution.Projects.Select(DiagnosticsAsync))).SelectMany(items => items).ToArray();
-        Assert.Equal(["PANEF075", "PANEF146", "PANEF147"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+        Assert.Equal(["PEFPERSISTENCE003", "PEFPERSISTENCE023", "PEFPERSISTENCE024"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
     [Theory(DisplayName = "Document and project Fix All apply changes only within their selected scope")]
@@ -555,7 +555,7 @@ public sealed class PersistenceCodeFixTests
         var another = AddProject(sameProject, "Sample.Search.Infrastructure", "Search.cs", ILike);
         var document = another.Project.Solution.GetDocument(first.Id)!;
         var provider = new PersistenceConventionCodeFixProvider();
-        var registration = Assert.Single(await GetActionsAsync(document, "PANEF091"));
+        var registration = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018"));
         var context = new FixAllContext(document, provider, scope, registration.EquivalenceKey,
             provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
         var fix = await provider.GetFixAllProvider().GetFixAsync(context);
@@ -591,7 +591,7 @@ public sealed class PersistenceCodeFixTests
         var context = new FixAllContext(document, provider, FixAllScope.Solution, null,
             provider.FixableDiagnosticIds, new DiagnosticProvider(), TestContext.Current.CancellationToken);
 
-        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE018"));
         Assert.Null(await provider.GetFixAllProvider().GetFixAsync(context));
     }
 
@@ -601,7 +601,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
         var other = AddProject(document.Project.Solution, "Sample.Another.Infrastructure", "Adapter.cs", ReadRepository);
-        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(other.Project.Solution.GetDocument(document.Id)!, "PEFPERSISTENCE018"));
     }
 
     [Fact(DisplayName = "A partial repository cannot be renamed when its declarations have different file names")]
@@ -616,7 +616,7 @@ public sealed class PersistenceCodeFixTests
             internal partial class OldRepository;
             """), filePath: PersistenceWorkspace.Root + "RepositoryPart.cs");
 
-        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "Renaming leaves a partial declaration in generated source for manual correction")]
@@ -632,7 +632,7 @@ public sealed class PersistenceCodeFixTests
 
         var generated = Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
         Assert.Equal("HeroesRepository.cs", Path.GetFileName(generated.FilePath));
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "A rename is declined when a source generator still refers to the original type name")]
@@ -653,7 +653,7 @@ public sealed class PersistenceCodeFixTests
         var compilation = (await project.GetCompilationAsync(cancellation))!;
         Assert.DoesNotContain(compilation.GetDiagnostics(cancellation), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "Sealing a handwritten partial declaration also seals the generated part in the compilation")]
@@ -668,12 +668,12 @@ public sealed class PersistenceCodeFixTests
         var cancellation = TestContext.Current.CancellationToken;
         Assert.Single(await project.GetSourceGeneratedDocumentsAsync(cancellation));
 
-        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PANEF091")));
+        var solution = await ApplyAsync(Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE018")));
         var updated = solution.GetProject(project.Id)!;
         var compilation = (await updated.GetCompilationAsync(cancellation))!;
 
         Assert.True(compilation.GetTypeByMetadataName("Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.OldRepository")!.IsSealed);
-        Assert.DoesNotContain(await DiagnosticsAsync(updated), diagnostic => diagnostic.Id == "PANEF091");
+        Assert.DoesNotContain(await DiagnosticsAsync(updated), diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
     }
 
     [Fact(DisplayName = "An untitled source document cannot satisfy the file convention through a rename")]
@@ -684,7 +684,7 @@ public sealed class PersistenceCodeFixTests
         var document = original.WithFilePath(null);
 
         Assert.Null(document.FilePath);
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "A rename cannot introduce a type that collides with an existing namespace")]
@@ -697,7 +697,7 @@ public sealed class PersistenceCodeFixTests
             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write.HeroesRepository;
             internal sealed class Extension;
             """), filePath: PersistenceWorkspace.Root + "Extension.cs");
-        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(solution.GetDocument(document.Id)!, "PEFPERSISTENCE001"));
     }
 
     [Theory(DisplayName = "Renaming cannot take over an existing reference in the declaring or a dependent project")]
@@ -738,7 +738,7 @@ public sealed class PersistenceCodeFixTests
         Assert.Equal("Sample.External", model!.GetSymbolInfo(constructor, cancellation).Symbol?.ContainingAssembly.Name);
 
         var document = usage.Project.Solution.GetDocument(original.Id)!;
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Theory(DisplayName = "Safe renaming matches metadata names for global and generic repository types")]
@@ -756,14 +756,14 @@ public sealed class PersistenceCodeFixTests
                 internal static class Use { internal static OldRepository<int> Create() => new(); }
                 """;
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "HeroesRepository.cs", source);
-        var action = Assert.Single(await GetActionsAsync(document, "PANEF073"));
+        var action = Assert.Single(await GetActionsAsync(document, "PEFPERSISTENCE001"));
 
         var updated = (await ApplyAsync(action)).GetDocument(document.Id)!;
         var updatedText = (await updated.GetTextAsync(cancellation)).ToString();
 
         Assert.DoesNotContain("OldRepository", updatedText);
         Assert.Contains(globalNamespace ? "HeroesRepository Create()" : "HeroesRepository<int> Create()", updatedText);
-        Assert.DoesNotContain(await DiagnosticsAsync(updated.Project), diagnostic => diagnostic.Id == "PANEF073");
+        Assert.DoesNotContain(await DiagnosticsAsync(updated.Project), diagnostic => diagnostic.Id == "PEFPERSISTENCE001");
     }
 
     [Theory(DisplayName = "A rename cannot introduce another member with its enclosing type's name")]
@@ -788,7 +788,7 @@ public sealed class PersistenceCodeFixTests
             document = solution.GetDocument(document.Id)!;
         }
 
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "Renaming a repository cannot collide with an existing child namespace")]
@@ -807,7 +807,7 @@ public sealed class PersistenceCodeFixTests
             }
             """);
 
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "A semantic rename respects an unresolved conflict already marked by the workspace")]
@@ -821,7 +821,7 @@ public sealed class PersistenceCodeFixTests
         var conflicting = document.WithSyntaxRoot(root.ReplaceNode(marker,
             marker.WithAdditionalAnnotations(ConflictAnnotation.Create("Unresolved workspace conflict"))));
 
-        Assert.Empty(await GetActionsAsync(conflicting, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(conflicting, "PEFPERSISTENCE001"));
     }
 
     [Fact(DisplayName = "File-local repositories are left for manual correction")]
@@ -830,7 +830,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs",
             ReadRepository.Replace("internal class Adapter", "file class Adapter", StringComparison.Ordinal));
-        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE018"));
     }
 
     [Fact(DisplayName = "A correct type name in the wrong file remains a path diagnostic")]
@@ -839,7 +839,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var source = WriteRepository.Replace("class OldRepository", "class HeroesRepository", StringComparison.Ordinal);
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "OldRepository.cs", source);
-        Assert.Empty(await GetActionsAsync(document, "PANEF073"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE001"));
     }
 
     [Theory(DisplayName = "A stale ILIKE diagnostic does not edit a changed invocation")]
@@ -854,7 +854,7 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", source);
         var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
         var target = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().First();
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PANEF146", "NameArguments", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PEFPERSISTENCE023", "NameArguments", "true"));
     }
 
     [Fact(DisplayName = "A stale ILIKE diagnostic cannot edit a provider lookalike with a different signing identity")]
@@ -875,13 +875,13 @@ public sealed class PersistenceCodeFixTests
         var root = (await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken))!;
         var target = Assert.Single(root.DescendantNodes().OfType<InvocationExpressionSyntax>());
 
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PANEF146", "NameArguments", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.GetLocation(), "PEFPERSISTENCE023", "NameArguments", "true"));
     }
 
     [Theory(DisplayName = "A stale type diagnostic is checked against the current declaration")]
-    [InlineData("PANEF091", "SealType", "true")]
-    [InlineData("PANEF073", "ExpectedName", "Adapter")]
-    [InlineData("PANEF073", "ExpectedName", "Invalid Name")]
+    [InlineData("PEFPERSISTENCE018", "SealType", "true")]
+    [InlineData("PEFPERSISTENCE001", "ExpectedName", "Adapter")]
+    [InlineData("PEFPERSISTENCE001", "ExpectedName", "Invalid Name")]
     public async Task StaleDeclaration(string id, string key, string value)
     {
         using var workspace = new AdhocWorkspace();
@@ -903,7 +903,7 @@ public sealed class PersistenceCodeFixTests
         var root = (await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken))!;
         var target = Assert.Single(root.DescendantNodes().OfType<TypeDeclarationSyntax>(), node => node.Identifier.ValueText == "Adapter");
 
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.Identifier.GetLocation(), "PANEF091", "SealType", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, target.Identifier.GetLocation(), "PEFPERSISTENCE018", "SealType", "true"));
     }
 
     [Fact(DisplayName = "A stale ILIKE diagnostic cannot rename a type in place of a missing invocation")]
@@ -919,7 +919,7 @@ public sealed class PersistenceCodeFixTests
         var root = await document.GetSyntaxRootAsync(TestContext.Current.CancellationToken);
         var condition = root!.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax>().Single();
 
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, condition.GetLocation(), "PANEF146", "NameArguments", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, condition.GetLocation(), "PEFPERSISTENCE023", "NameArguments", "true"));
     }
 
     [Theory(DisplayName = "A stale declaration diagnostic ignores locations outside the declaration")]
@@ -933,7 +933,7 @@ public sealed class PersistenceCodeFixTests
         var directive = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.UsingDirectiveSyntax>().First();
         var location = pastEnd ? Location.Create(root.SyntaxTree, new TextSpan(root.FullSpan.End + 1, 1)) : directive.GetLocation();
 
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PANEF091", "SealType", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PEFPERSISTENCE018", "SealType", "true"));
     }
 
     [Fact(DisplayName = "Solution Fix All skips diagnostics from removed trees and stale locations alongside a valid edit")]
@@ -942,7 +942,7 @@ public sealed class PersistenceCodeFixTests
         using var workspace = new AdhocWorkspace();
         var token = TestContext.Current.CancellationToken;
         var document = AddProject(workspace.CurrentSolution, PersistenceWorkspace.Infrastructure, "Adapter.cs", ReadRepository);
-        var current = Assert.Single(await DiagnosticsAsync(document.Project), diagnostic => diagnostic.Id == "PANEF091");
+        var current = Assert.Single(await DiagnosticsAsync(document.Project), diagnostic => diagnostic.Id == "PEFPERSISTENCE018");
         var root = (await document.GetSyntaxRootAsync(token))!;
         var unrelated = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("internal class Other;",
             path: PersistenceWorkspace.Root + "Deleted.cs", cancellationToken: token);
@@ -968,7 +968,7 @@ public sealed class PersistenceCodeFixTests
             new LinePositionSpan(new LinePosition(0, 0), new LinePosition(0, 7)));
 
         Assert.False(document.SupportsSyntaxTree);
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PANEF091", "SealType", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, location, "PEFPERSISTENCE018", "SealType", "true"));
     }
 
     [Fact(DisplayName = "A stale fix requires a semantic model even when the source can be parsed")]
@@ -983,7 +983,7 @@ public sealed class PersistenceCodeFixTests
         var repository = Assert.Single(root.DescendantNodes().OfType<ClassDeclarationSyntax>());
         Assert.Null(await document.GetSemanticModelAsync(cancellation));
 
-        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, repository.Identifier.GetLocation(), "PANEF091", "SealType", "true"));
+        Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, repository.Identifier.GetLocation(), "PEFPERSISTENCE018", "SealType", "true"));
     }
 
     [Theory(DisplayName = "A source edit requires a compilable dependent project even without friend access")]
@@ -1005,7 +1005,7 @@ public sealed class PersistenceCodeFixTests
 
         Assert.Null(await solution.GetProject(consumer.Id)!.GetCompilationAsync(cancellation));
         Assert.NotNull(await document.GetSemanticModelAsync(cancellation));
-        Assert.Empty(await GetActionsAsync(document, "PANEF091"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE018"));
     }
 
     private static async Task<List<CodeAction>> GetActionsForStaleDiagnosticAsync(Document document, Location location, string id,
@@ -1027,8 +1027,8 @@ public sealed class PersistenceCodeFixTests
         var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs",
             ILike.Replace("EF.Functions.ILike(value, $\"%{value.Trim()}%\")",
                 "value != null && EF.Functions.ILike(matchExpression: value, pattern: value)", StringComparison.Ordinal));
-        Assert.Empty(await GetActionsAsync(document, "PANEF146"));
-        Assert.Empty(await GetActionsAsync(document, "PANEF147"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE023"));
+        Assert.Empty(await GetActionsAsync(document, "PEFPERSISTENCE024"));
     }
 
     private static Document AddProject(Solution solution, string name, string file, string source)

@@ -26,7 +26,7 @@ public sealed class ILikeTests
 
         var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
 
-        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE023"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Generated and disabled source files do not run the ILIKE convention")]
@@ -64,7 +64,7 @@ public sealed class ILikeTests
             """)], ["ilike"], "Sample.Game.Presentation");
 
         Assert.Equal(expected, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal("PANEF146", diagnostic.Id));
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PEFPERSISTENCE023", diagnostic.Id));
     }
 
     [Theory(DisplayName = "An explicit generated-source setting overrides the directory fallback")]
@@ -85,7 +85,7 @@ public sealed class ILikeTests
             """)], configuration, "Sample.Game.Presentation");
 
         Assert.Equal(expected, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal("PANEF146", diagnostic.Id));
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PEFPERSISTENCE023", diagnostic.Id));
     }
 
     [Theory(DisplayName = "Argument labels are validated independently of alternate PostgreSQL overloads")]
@@ -101,7 +101,7 @@ public sealed class ILikeTests
                 internal static bool Match(string a) => {{expression}};
             }
             """)], ["ilike"], "Sample.Game.Presentation");
-        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE023"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "An extension with the Npgsql metadata name is ignored when the assembly identity differs")]
@@ -145,7 +145,7 @@ public sealed class ILikeTests
 
         var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
 
-        Assert.Equal(["PANEF146"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE023"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Incomplete ILIKE calls in the editor do not supply bound arguments")]
@@ -179,52 +179,52 @@ public sealed class ILikeTests
                     Field != null && EF.Functions.ILike(matchExpression: this.Field, pattern: $"%{text.Trim()}%");
             }
             """)], ["ilike"], "Sample.Game.Presentation");
-        Assert.Equal(["PANEF147"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE024"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "ILIKE checks the provider symbol, substring shape and the guarded expression")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
-    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\")", "PEFPERSISTENCE023")]
     [InlineData("NpgsqlDbFunctionsExtensions.ILike(EF.Functions, pattern: $\"%{text.Trim()}%\", matchExpression: a.Name)", "")]
-    [InlineData("a.Name is not null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
-    [InlineData("b.Name != null && EF.Functions.ILike(matchExpression: a.Name, pattern: text)", "PANEF146")]
+    [InlineData("a.Name is not null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
+    [InlineData("b.Name != null && EF.Functions.ILike(matchExpression: a.Name, pattern: text)", "PEFPERSISTENCE023")]
     [InlineData("(a.Name != null || text.Length == 0) && (EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\") || text.Length > 1)", "")]
     [InlineData("(EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\") || text.Length > 1) && a.Name != null", "")]
-    [InlineData("(text.Length > 0 && null != a.Name) && (EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\"))", "PANEF147")]
-    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\", \"\\\\\")", "PANEF146")]
-    [InlineData("text != null && EF.Functions.ILike(matchExpression: text, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
-    [InlineData("value != null && EF.Functions.ILike(matchExpression: value, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("(text.Length > 0 && null != a.Name) && (EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\"))", "PEFPERSISTENCE024")]
+    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\", \"\\\\\")", "PEFPERSISTENCE023")]
+    [InlineData("text != null && EF.Functions.ILike(matchExpression: text, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
+    [InlineData("value != null && EF.Functions.ILike(matchExpression: value, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
     [InlineData("value != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
-    [InlineData("a.Field != null && EF.Functions.ILike(matchExpression: a.Field, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("a.Field != null && EF.Functions.ILike(matchExpression: a.Field, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
     [InlineData("a.Field != null && EF.Functions.ILike(matchExpression: b.Field, pattern: $\"%{text.Trim()}%\")", "")]
-    [InlineData("Item.StaticName != null && EF.Functions.ILike(matchExpression: Item.StaticName, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("Item.StaticName != null && EF.Functions.ILike(matchExpression: Item.StaticName, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
     [InlineData("a.Name != text && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.Name == null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.Name is not \"ignored\" && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.Name is not { Length: 0 } && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"!{text.Trim()}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}!\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim(),2}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim():s}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim('x')}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{a.Trim()}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.ToLower()}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}{text.Trim()}%\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}%{text.Trim()}\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}{text.Trim()}\")", "PANEF146")]
-    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\", \"!\")", "PANEF146")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"!{text.Trim()}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}!\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim(),2}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim():s}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim('x')}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{a.Trim()}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.ToLower()}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}{text.Trim()}%\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"{text.Trim()}%{text.Trim()}\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}{text.Trim()}\")", "PEFPERSISTENCE023")]
+    [InlineData("EF.Functions.ILike(a.Name, $\"%{text.Trim()}%\", \"!\")", "PEFPERSISTENCE023")]
     [InlineData("EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\") && a.Name != null", "")]
-    [InlineData("((a.Name != null) && text.Length > 0) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("((a.Name != null) && text.Length > 0) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
     [InlineData("a.Alternative != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.OtherField != null && EF.Functions.ILike(matchExpression: a.Field, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a[0] != null && EF.Functions.ILike(matchExpression: a[0], pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a[0] != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("a.GetName() != null && EF.Functions.ILike(matchExpression: a.GetName(), pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("b.Name is not null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "")]
-    [InlineData("(a.Name is not null) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
-    [InlineData("(object?)a.Name != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PANEF147")]
+    [InlineData("(a.Name is not null) && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
+    [InlineData("(object?)a.Name != null && EF.Functions.ILike(matchExpression: a.Name, pattern: $\"%{text.Trim()}%\")", "PEFPERSISTENCE024")]
     [InlineData("a.Label != null && EF.Functions.ILike(matchExpression: a.Label, pattern: $\"%{text.Trim()}%\")", "")]
     [InlineData("Fake.ILike(a.Name, text)", "")]
     public async Task AnalyzesProviderCall(string expression, string expected)

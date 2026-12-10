@@ -9,13 +9,13 @@ public sealed class ReadQueriesTests
     private const string Sorted = "HeroSorter.ApplySorting(" + Project + ", SortingParameters.None)";
 
     [Theory(DisplayName = "Read queries check the actual value on every reachable branch")]
-    [InlineData(Project + ".ToArray()", "PANEF143")]
+    [InlineData(Project + ".ToArray()", "PEFPERSISTENCE021")]
     [InlineData(Sorted + ".ToArray()", "")]
-    [InlineData("choice ? " + Sorted + ".ToArray() : " + Project + ".ToArray()", "PANEF143")]
+    [InlineData("choice ? " + Sorted + ".ToArray() : " + Project + ".ToArray()", "PEFPERSISTENCE021")]
     [InlineData("choice ? " + Sorted + ".ToArray() : " + Sorted + ".ToArray()", "")]
-    [InlineData("choice switch { true => " + Sorted + ".ToArray(), false => " + Project + ".ToArray() }", "PANEF143")]
-    [InlineData("new[]{new HeroReadModel()}", "PANEF143,PANEF145")]
-    [InlineData("HeroMapper.ProjectTo(Query, false).ToArray()", "PANEF143,PANEF145")]
+    [InlineData("choice switch { true => " + Sorted + ".ToArray(), false => " + Project + ".ToArray() }", "PEFPERSISTENCE021")]
+    [InlineData("new[]{new HeroReadModel()}", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroMapper.ProjectTo(Query, false).ToArray()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task Expressions(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) => {expression};", expected);
@@ -23,36 +23,36 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "An incomplete statement does not supply evidence for the returned query")]
     [InlineData("_ = Missing();", Sorted, "")]
-    [InlineData("_ = Missing();", Project, "PANEF143")]
+    [InlineData("_ = Missing();", Project, "PEFPERSISTENCE021")]
     [InlineData("_ = nameof(Missing);", Sorted, "")]
     [InlineData("decimal number = 1; number &= 2;", Sorted, "")]
-    [InlineData("decimal number = 1; _ = number | number;", Project, "PANEF143")]
+    [InlineData("decimal number = 1; _ = number | number;", Project, "PEFPERSISTENCE021")]
     [InlineData("_ = new int[Missing];", Sorted, "")]
     [InlineData("_ = ((int Value, int Other) pair) => pair.Missing;", Sorted, "")]
     [InlineData("int[] local = [.. Missing];", Sorted, "")]
     [InlineData("IncompleteCollection local = [.. Missing];", Sorted, "")]
-    [InlineData("IncompleteCollection local = [Missing];", Project, "PANEF143")]
+    [InlineData("IncompleteCollection local = [Missing];", Project, "PEFPERSISTENCE021")]
     [InlineData("_ = System.Array.BinarySearch(Missing, 0);", Sorted, "")]
-    [InlineData("_ = Task.WhenAll(Missing);", Project, "PANEF143")]
+    [InlineData("_ = Task.WhenAll(Missing);", Project, "PEFPERSISTENCE021")]
     [InlineData("var tuple = (First: 1, Second: 2); _ = tuple.Missing;", Sorted, "")]
     [InlineData("_ = System.Linq.Enumerable.Select(Missing, (int item) => item);", Sorted, "")]
     [InlineData("object? value = default; _ = value is not MissingType;", Sorted, "")]
-    [InlineData("_ = System.Threading.Tasks.Parallel.Invoke(Missing);", Project, "PANEF143")]
+    [InlineData("_ = System.Threading.Tasks.Parallel.Invoke(Missing);", Project, "PEFPERSISTENCE021")]
     [InlineData("int ReadLength() => Missing; _ = ReadLength();", Sorted, "")]
     [InlineData("try { decimal number = 1; number &= 2; } catch { return [new()]; }", Sorted, "")]
     [InlineData("try { if (Missing) { _ = result; } } catch { }", Sorted, "")]
-    [InlineData("_ = new HeroReadModel(unbound: Missing);", Project, "PANEF143")]
+    [InlineData("_ = new HeroReadModel(unbound: Missing);", Project, "PEFPERSISTENCE021")]
     [InlineData("System.Collections.Generic.Dictionary<int, int> map = new(); _ = map.TryGetValue(wrong: 0, out _);", Sorted, "")]
     [InlineData("dynamic value = new object(); value.Missing += (Action)(() => { });", Sorted, "")]
-    [InlineData("IncompleteCollection local = [1]; local.Missing += new Action(() => { });", Project, "PANEF143")]
+    [InlineData("IncompleteCollection local = [1]; local.Missing += new Action(() => { });", Project, "PEFPERSISTENCE021")]
     [InlineData("new EventSource().Changed += Missing;", Sorted, "")]
-    [InlineData("new EventSource().Changed += ;", Project, "PANEF143")]
+    [InlineData("new EventSource().Changed += ;", Project, "PEFPERSISTENCE021")]
     [InlineData("var tuple = (First: 1, Second:); _ = tuple.Second;", Sorted, "")]
-    [InlineData("var (first, second) = Missing; _ = first;", Project, "PANEF143")]
+    [InlineData("var (first, second) = Missing; _ = first;", Project, "PEFPERSISTENCE021")]
     [InlineData("(int, int) pair = (1, 2, 3);", Sorted, "")]
-    [InlineData("_ = (1, 2, );", Project, "PANEF143")]
+    [InlineData("_ = (1, 2, );", Project, "PEFPERSISTENCE021")]
     [InlineData("var typeless = (null, null);", Sorted, "")]
-    [InlineData("var (first, second) = (null, null);", Project, "PANEF143")]
+    [InlineData("var (first, second) = (null, null);", Project, "PEFPERSISTENCE021")]
     [InlineData("foreach (var (first, second) in Missing) _ = first;", Sorted, "")]
     [InlineData("int first = 0, second = 0; foreach ((first, second) in new[] { (1, 2) }) _ = first;", Sorted, "")]
     [InlineData("Action.Invoke();", Sorted, "")]
@@ -94,7 +94,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Only a partial method with an implementation evaluates its arguments")]
     [InlineData("Observe(Reset());", "", "")]
-    [InlineData("Observe(Reset());", "partial void Observe(IQueryable<HeroReadModel> input) { }", "PANEF143")]
+    [InlineData("Observe(Reset());", "partial void Observe(IQueryable<HeroReadModel> input) { }", "PEFPERSISTENCE021")]
     [InlineData("try { Observe(Fail()); } catch (InvalidOperationException) { return [new HeroReadModel()]; }", "", "")]
     public async Task OptionalPartialCalls(string statement, string implementation, string expected)
     {
@@ -131,31 +131,31 @@ public sealed class ReadQueriesTests
     [InlineData("IAsyncEnumerable<HeroReadModel>", Sorted + ".AsAsyncEnumerable()", "")]
     [InlineData("HeroReadModel[]", "Array.Empty<HeroReadModel>()", "")]
     [InlineData("HeroReadModel[]", "new HeroReadModel[0]", "")]
-    [InlineData("HeroReadModel[]", "new HeroReadModel[1]", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "new HeroReadModel[1]", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "[]", "")]
     [InlineData("IEnumerable<HeroReadModel>", "Enumerable.Empty<HeroReadModel>()", "")]
     [InlineData("HeroReadModel?", "null", "")]
     [InlineData("HeroReadModel?", "Result.Success(" + Project + ".First()).Value", "")]
     [InlineData("HeroReadModel?", "Result.Success(" + Project + ".First()).ValueOrDefault", "")]
-    [InlineData("HeroReadModel?", "Result.Success(new HeroReadModel()).ValueOrDefault", "PANEF145")]
+    [InlineData("HeroReadModel?", "Result.Success(new HeroReadModel()).ValueOrDefault", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "Task.FromResult(" + Sorted + ".ToArray()).Result", "")]
     [InlineData("HeroReadModel[]", "new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).Result", "")]
     [InlineData("Task<HeroReadModel?>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", "")]
     [InlineData("ValueTask<HeroReadModel[]>", "new(" + Sorted + ".ToArray())", "")]
     [InlineData("ValueTask<HeroReadModel[]>", "ValueTask.FromResult(" + Sorted + ".ToArray())", "")]
-    [InlineData("ValueTask<HeroReadModel[]>", "ValueTask.FromResult(" + Project + ".ToArray())", "PANEF143")]
+    [InlineData("ValueTask<HeroReadModel[]>", "ValueTask.FromResult(" + Project + ".ToArray())", "PEFPERSISTENCE021")]
     [InlineData("IReadOnlyList<HeroReadModel>", "PaginationResult<HeroReadModel>.Create(" + Sorted + ".ToList(), 1, 1, 1).Items", "")]
-    [InlineData("HeroReadModel[]", "new[] {" + Project + ".First()}", "PANEF143")]
+    [InlineData("HeroReadModel[]", "new[] {" + Project + ".First()}", "PEFPERSISTENCE021")]
     public async Task Materializers(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
     [Theory(DisplayName = "User-defined range and index members do not establish repository query evidence")]
-    [InlineData("HeroReadModel[]", "new Buffer()[..]", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel[]", "new Buffer()[1..]", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel", "new Buffer()[^1]", "PANEF145")]
-    [InlineData("HeroReadModel", "new Buffer()[Index.Start]", "PANEF145")]
+    [InlineData("HeroReadModel[]", "new Buffer()[..]", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "new Buffer()[1..]", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "new Buffer()[^1]", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "new Buffer()[Index.Start]", "PEFPERSISTENCE022")]
     public async Task UserDefinedIndexers(string resultType, string expression, string expected)
     {
         await AnalyzeAsync($"public {resultType} Read() => {expression};", expected, """
@@ -169,8 +169,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Reciprocal collection copies preserve the element aliases of the returned query")]
-    [InlineData("items[0]", "items[1]", 1, "PANEF143")]
-    [InlineData("items[0]", "new HeroReadModel()", 1, "PANEF143")]
+    [InlineData("items[0]", "items[1]", 1, "PEFPERSISTENCE021")]
+    [InlineData("items[0]", "new HeroReadModel()", 1, "PEFPERSISTENCE021")]
     [InlineData("items[0]", "new HeroReadModel()", 0, "")]
     [InlineData("new HeroReadModel()", "new HeroReadModel()", 1, "")]
     public async Task ReciprocalCollectionCopies(string left, string right, int length, string expected)
@@ -192,9 +192,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Tuple deconstruction in foreach follows the element exposed by the enumerated collection")]
-    [InlineData("items[0]", "(model, _)", "PANEF143")]
+    [InlineData("items[0]", "(model, _)", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "(model, _)", "")]
-    [InlineData("items[0]", "(model, index)", "PANEF143")]
+    [InlineData("items[0]", "(model, index)", "PEFPERSISTENCE021")]
     public async Task TupleForeachDeconstruction(string element, string target, string expected)
     {
         await AnalyzeAsync($$"""
@@ -215,7 +215,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Foreach deconstruction invokes the element's bound source method")]
-    [InlineData("SortKey++;", "PANEF143")]
+    [InlineData("SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = SortKey;", "")]
     public async Task SourceForeachDeconstruction(string effect, string expected)
     {
@@ -243,8 +243,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel", Project + ".OrderBy(item => 0).First()", "")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().OrderByDescending(item => 0).ThenBy(item => 0).ThenByDescending(item => 0).First()", "")]
     [InlineData("HeroReadModel", Project + ".Reverse().First()", "")]
-    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.OrderBy(item => 0).First()", "PANEF145")]
-    [InlineData("HeroReadModel[]", Sorted + ".OrderByDescending(item => 0).ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.OrderBy(item => 0).First()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", Sorted + ".OrderByDescending(item => 0).ToArray()", "PEFPERSISTENCE021")]
     [InlineData("HeroReadModel[]", "((IOrderedQueryable<HeroReadModel>)" + Sorted + ").ThenBy(item => 0).ToArray()", "")]
     [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".OrderBy(item => 0), SortingParameters.None).ToArray()", "")]
     public async Task LinqOrdering(string type, string expression, string expected)
@@ -255,9 +255,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Deduplication preserves mapper evidence and requires declared collection ordering afterward")]
     [InlineData("HeroReadModel", Project + ".Distinct().First()", "")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().DistinctBy(item => 0).First()", "")]
-    [InlineData("HeroReadModel[]", Sorted + ".Distinct().ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel[]", Sorted + ".Distinct().ToArray()", "PEFPERSISTENCE021")]
     [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".Distinct(), SortingParameters.None).ToArray()", "")]
-    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Distinct().First()", "PANEF145")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Distinct().First()", "PEFPERSISTENCE022")]
     public async Task LinqDeduplication(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
@@ -265,20 +265,20 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Hash-set materialization preserves projection and discards ordering")]
     [InlineData("HeroReadModel", Project + ".ToHashSet().First()", "")]
-    [InlineData("HashSet<HeroReadModel>", Sorted + ".ToHashSet()", "PANEF143")]
-    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.ToHashSet().First()", "PANEF145")]
+    [InlineData("HashSet<HeroReadModel>", Sorted + ".ToHashSet()", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.ToHashSet().First()", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel", "new HashSet<HeroReadModel>(" + Project + ").First()", "")]
     [InlineData("HeroReadModel", "new SortedSet<HeroReadModel>(" + Project + ", Comparer<HeroReadModel>.Create((left, right) => 0)).First()", "")]
-    [InlineData("HashSet<HeroReadModel>", "new HashSet<HeroReadModel>(" + Sorted + ")", "PANEF143")]
-    [InlineData("HeroReadModel", "new HashSet<HeroReadModel>(new[] { new HeroReadModel() }).First()", "PANEF145")]
+    [InlineData("HashSet<HeroReadModel>", "new HashSet<HeroReadModel>(" + Sorted + ")", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel", "new HashSet<HeroReadModel>(new[] { new HeroReadModel() }).First()", "PEFPERSISTENCE022")]
     public async Task LinqHashSet(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
     }
 
     [Theory(DisplayName = "EF GetByIdAsync accounts for the default result when a struct model is missing")]
-    [InlineData("Task<HeroReadModel>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", true, "PANEF145")]
-    [InlineData("HeroReadModel?", "GetByIdAsync<HeroReadModel, HeroMapper>(id: 0, cancellationToken: default).Result", true, "PANEF145")]
+    [InlineData("Task<HeroReadModel>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", true, "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel?", "GetByIdAsync<HeroReadModel, HeroMapper>(id: 0, cancellationToken: default).Result", true, "PEFPERSISTENCE022")]
     [InlineData("Task<HeroReadModel?>", "GetByIdAsync<HeroReadModel, HeroMapper>(0, default)", false, "")]
     public async Task GetByIdDefault(string type, string expression, bool modelAsStruct, string expected)
     {
@@ -303,9 +303,9 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel?", Project + ".AsEnumerable().Max(Comparer<HeroReadModel>.Create((left, right) => 0))", "")]
     [InlineData("HeroReadModel?", Project + ".Min()", "")]
     [InlineData("Task<HeroReadModel?>", Project + ".MaxAsync()", "")]
-    [InlineData("HeroReadModel?", Project + ".AsEnumerable().Min(item => new HeroReadModel())", "PANEF145")]
-    [InlineData("Task<HeroReadModel?>", Project + ".MaxAsync(item => new HeroReadModel())", "PANEF145")]
-    [InlineData("HeroReadModel?", "new[] { new HeroReadModel() }.Max()", "PANEF145")]
+    [InlineData("HeroReadModel?", Project + ".AsEnumerable().Min(item => new HeroReadModel())", "PEFPERSISTENCE022")]
+    [InlineData("Task<HeroReadModel?>", Project + ".MaxAsync(item => new HeroReadModel())", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel?", "new[] { new HeroReadModel() }.Max()", "PEFPERSISTENCE022")]
     public async Task LinqExtremum(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
@@ -313,14 +313,14 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "LINQ combinations require projection from every input and their own ordering")]
     [InlineData("HeroReadModel", Project + ".Concat(" + Project + ").First()", "")]
-    [InlineData("HeroReadModel", Project + ".Concat(new[] { new HeroReadModel() }).First()", "PANEF145")]
-    [InlineData("HeroReadModel[]", Sorted + ".Concat(" + Sorted + ").ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel", Project + ".Concat(new[] { new HeroReadModel() }).First()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", Sorted + ".Concat(" + Sorted + ").ToArray()", "PEFPERSISTENCE021")]
     [InlineData("HeroReadModel[]", "HeroSorter.ApplySorting(" + Project + ".Concat(" + Project + "), SortingParameters.None).ToArray()", "")]
     [InlineData("HeroReadModel", Project + ".Union(" + Project + ").First()", "")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().UnionBy(" + Project + ", item => item).First()", "")]
-    [InlineData("HeroReadModel", Project + ".AsEnumerable().UnionBy(new[] { new HeroReadModel() }, item => item).First()", "PANEF145")]
+    [InlineData("HeroReadModel", Project + ".AsEnumerable().UnionBy(new[] { new HeroReadModel() }, item => item).First()", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel", Project + ".Append(" + Project + ".First()).First()", "")]
-    [InlineData("HeroReadModel", Project + ".Prepend(new HeroReadModel()).First()", "PANEF145")]
+    [InlineData("HeroReadModel", Project + ".Prepend(new HeroReadModel()).First()", "PEFPERSISTENCE022")]
     public async Task LinqCombination(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
@@ -331,8 +331,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel", Project + ".Intersect(new[] { new HeroReadModel() }).First()", "")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().ExceptBy(new[] { 0 }, item => 0).First()", "")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().IntersectBy(new[] { 0 }, item => 0).First()", "")]
-    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Except(" + Project + ").First()", "PANEF145")]
-    [InlineData("HeroReadModel[]", Sorted + ".Except(Array.Empty<HeroReadModel>()).ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Except(" + Project + ").First()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", Sorted + ".Except(Array.Empty<HeroReadModel>()).ToArray()", "PEFPERSISTENCE021")]
     public async Task SetFilters(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected);
@@ -355,24 +355,24 @@ public sealed class ReadQueriesTests
                 _ = new[] { 1 }.Except(comparison).ToArray();
                 return query.ToArray();
             }
-            """, "PANEF143");
+            """, "PEFPERSISTENCE021");
     }
 
     [Fact(DisplayName = "Mutating either input invalidates a deferred concatenation's projection evidence")]
     public async Task ConcatenationAliases()
     {
-        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var other = {Project}.ToList(); var all = {Project}.Concat(other); other.Add(new()); return all.First(); }}", "PANEF145");
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var other = {Project}.ToList(); var all = {Project}.Concat(other); other.Add(new()); return all.First(); }}", "PEFPERSISTENCE022");
     }
 
     [Fact(DisplayName = "Adding an unprojected item to a hash set invalidates mapping")]
     public async Task HashSetMutation()
     {
-        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var set = {Project}.ToHashSet(); set.UnionWith([new()]); return set.First(); }}", "PANEF145");
+        await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ var set = {Project}.ToHashSet(); set.UnionWith([new()]); return set.First(); }}", "PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "Awaited and asynchronous materializers use the returned source")]
     [InlineData("await " + Sorted + ".ToArrayAsync().ConfigureAwait(false)", "")]
-    [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PANEF143")]
+    [InlineData("await " + Project + ".ToArrayAsync().ConfigureAwait(false)", "PEFPERSISTENCE021")]
     [InlineData("await " + Sorted + ".AsAsyncEnumerable().Take(1).ToArrayAsync()", "")]
     [InlineData("await new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).AsTask()", "")]
     [InlineData("await new ValueTask<HeroReadModel[]>(" + Sorted + ".ToArray()).ConfigureAwait(false)", "")]
@@ -384,8 +384,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Asynchronous hash-set materialization preserves mapping and discards ordering")]
     [InlineData("HeroReadModel", "var set = await " + Project + ".AsAsyncEnumerable().ToHashSetAsync(); return set.First();", "")]
     [InlineData("HeroReadModel", "var set = await " + Project + ".AsAsyncEnumerable().ToHashSetAsync().ConfigureAwait(false); return set.First();", "")]
-    [InlineData("HeroReadModel", "var set = await new[] { new HeroReadModel() }.ToAsyncEnumerable().ToHashSetAsync(); return set.First();", "PANEF145")]
-    [InlineData("HeroReadModel[]", "var set = await " + Sorted + ".AsAsyncEnumerable().ToHashSetAsync(); return set.ToArray();", "PANEF143")]
+    [InlineData("HeroReadModel", "var set = await new[] { new HeroReadModel() }.ToAsyncEnumerable().ToHashSetAsync(); return set.First();", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "var set = await " + Sorted + ".AsAsyncEnumerable().ToHashSetAsync(); return set.ToArray();", "PEFPERSISTENCE021")]
     public async Task AsyncHashSetResults(string result, string body, string expected)
     {
         await AnalyzeAsync($"public async Task<{result}> Read(bool choice) {{ {body} }}", expected);
@@ -394,11 +394,11 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "An empty result path does not excuse a nonempty unprojected path")]
     [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Sorted + ".ToArray();", "")]
     [InlineData("if (choice) throw new Exception(); return " + Sorted + ".ToArray();", "")]
-    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Project + ".ToArray();", "PANEF143")]
-    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return [new HeroReadModel()];", "PANEF143,PANEF145")]
-    [InlineData("var query = " + Sorted + "; while (choice) { query = " + Project + "; choice = false; } return query.ToArray();", "PANEF143")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Project + ".ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return [new HeroReadModel()];", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var query = " + Sorted + "; while (choice) { query = " + Project + "; choice = false; } return query.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("var query = " + Sorted + "; while (choice) { query = " + Sorted + "; choice = false; } return query.ToArray();", "")]
-    [InlineData("var query = " + Sorted + "; Change(out query); return query.ToArray();", "PANEF143")]
+    [InlineData("var query = " + Sorted + "; Change(out query); return query.ToArray();", "PEFPERSISTENCE021")]
     public async Task ReachableResults(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -408,12 +408,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Ordinary source helpers preserve the effects of their actual collection arguments")]
-    [InlineData("ReverseItems(items); return items;", "PANEF143")]
-    [InlineData("ForwardReverse(items); return items;", "PANEF143")]
-    [InlineData("ReplaceItem(items); return items;", "PANEF143,PANEF145")]
+    [InlineData("ReverseItems(items); return items;", "PEFPERSISTENCE021")]
+    [InlineData("ForwardReverse(items); return items;", "PEFPERSISTENCE021")]
+    [InlineData("ReplaceItem(items); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("ObserveItems(items); return items;", "")]
-    [InlineData("TouchDetails(items[0].Details); return items;", "PANEF143")]
-    [InlineData("Action<List<HeroReadModel>> reverse = ReverseItems; reverse(items); return items;", "PANEF143")]
+    [InlineData("TouchDetails(items[0].Details); return items;", "PEFPERSISTENCE021")]
+    [InlineData("Action<List<HeroReadModel>> reverse = ReverseItems; reverse(items); return items;", "PEFPERSISTENCE021")]
     [InlineData("ReverseItems(new List<HeroReadModel>()); return items;", "")]
     [InlineData("return Forward(items);", "")]
     [InlineData("items.ForEach(VisitItem); return items;", "")]
@@ -435,12 +435,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source constructors preserve the effects of their actual collection arguments")]
-    [InlineData("new ReverseItems(items)", "PANEF143")]
-    [InlineData("new ReverseItems(items, true)", "PANEF143")]
-    [InlineData("new ReverseDerived(items)", "PANEF143")]
-    [InlineData("new ReplaceItem(items)", "PANEF143,PANEF145")]
+    [InlineData("new ReverseItems(items)", "PEFPERSISTENCE021")]
+    [InlineData("new ReverseItems(items, true)", "PEFPERSISTENCE021")]
+    [InlineData("new ReverseDerived(items)", "PEFPERSISTENCE021")]
+    [InlineData("new ReplaceItem(items)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("new ObserveItems(items)", "")]
-    [InlineData("new TouchDetails(items[0].Details)", "PANEF143")]
+    [InlineData("new TouchDetails(items[0].Details)", "PEFPERSISTENCE021")]
     [InlineData("new ReverseItems(new List<HeroReadModel>(items))", "")]
     public async Task ConstructorCollectionEffects(string creation, string expected)
     {
@@ -474,19 +474,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source property accesses use the actual receiver and arguments")]
-    [InlineData("_ = items[0].MoveToEnd; return items;", "PANEF143")]
-    [InlineData("_ = items[0].MoveToStart; return items;", "PANEF143")]
-    [InlineData("_ = items[0][42]; return items;", "PANEF143")]
+    [InlineData("_ = items[0].MoveToEnd; return items;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0].MoveToStart; return items;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0][42]; return items;", "PEFPERSISTENCE021")]
     [InlineData("_ = items[0].Observed; return items;", "")]
     [InlineData("items[0].MoveToEnd = 0; return items;", "")]
-    [InlineData("items[0].Identity.SortKey++; return items;", "PANEF143")]
-    [InlineData("ReverseOnSet = items; return items;", "PANEF143")]
+    [InlineData("items[0].Identity.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("ReverseOnSet = items; return items;", "PEFPERSISTENCE021")]
     [InlineData("ObserveOnSet = items; return items;", "")]
-    [InlineData("try { WriteAndThrow = items; } catch (InvalidOperationException) { } return items;", "PANEF143")]
-    [InlineData("try { items[0].WriteAndThrow = 5; } catch (InvalidOperationException) { } return items;", "PANEF143")]
-    [InlineData("try { _ = items[0].ReadAndThrow; } catch (InvalidOperationException) { } return items;", "PANEF143")]
-    [InlineData("_ = items[0].Recursive; return items;", "PANEF143")]
-    [InlineData("RecursiveOnSet = items; return items;", "PANEF143,PANEF145")]
+    [InlineData("try { WriteAndThrow = items; } catch (InvalidOperationException) { } return items;", "PEFPERSISTENCE021")]
+    [InlineData("try { items[0].WriteAndThrow = 5; } catch (InvalidOperationException) { } return items;", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = items[0].ReadAndThrow; } catch (InvalidOperationException) { } return items;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0].Recursive; return items;", "PEFPERSISTENCE021")]
+    [InlineData("RecursiveOnSet = items; return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("return SortedItems;", "")]
     public async Task SourcePropertyAccessors(string statements, string expected)
     {
@@ -537,12 +537,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Recursive patterns preserve the getter receiver and captured member")]
-    [InlineData("_ = items[0] is { Display: > 0 };", "PANEF143")]
+    [InlineData("_ = items[0] is { Display: > 0 };", "PEFPERSISTENCE021")]
     [InlineData("_ = new HeroReadModel() is { Display: > 0 };", "")]
-    [InlineData("_ = items[0] is { Details.Level: > 0 };", "PANEF143")]
-    [InlineData("_ = items[0] is { Details: { Level: > 0 } };", "PANEF143")]
-    [InlineData("if (items[0] is { Identity: var model }) model.SortKey++;", "PANEF143")]
-    [InlineData("if ((items[0], 0) is ({ Identity: var model }, 0)) model.SortKey++;", "PANEF143")]
+    [InlineData("_ = items[0] is { Details.Level: > 0 };", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0] is { Details: { Level: > 0 } };", "PEFPERSISTENCE021")]
+    [InlineData("if (items[0] is { Identity: var model }) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if ((items[0], 0) is ({ Identity: var model }, 0)) model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items[0] is { SortKey: > 0 };", "")]
     public async Task RecursivePropertyPatternEffects(string statement, string expected)
     {
@@ -571,13 +571,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source operators preserve effects and results from the actual operands")]
-    [InlineData("_ = (int)items[0]; return items;", "PANEF143")]
+    [InlineData("_ = (int)items[0]; return items;", "PEFPERSISTENCE021")]
     [InlineData("_ = (long)items[0]; return items;", "")]
-    [InlineData("_ = -items[0]; return items;", "PANEF143")]
-    [InlineData("_ = 1 + items[0]; return items;", "PANEF143")]
-    [InlineData("var item = items[0]; item += 1; return items;", "PANEF143")]
-    [InlineData("var item = items[0]; item++; return items;", "PANEF143")]
-    [InlineData("((HeroReadModel)items.ToArray()).SortKey++; return items;", "PANEF143")]
+    [InlineData("_ = -items[0]; return items;", "PEFPERSISTENCE021")]
+    [InlineData("_ = 1 + items[0]; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; item += 1; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; item++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("((HeroReadModel)items.ToArray()).SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("return (List<HeroReadModel>)(ReadResult)items;", "")]
     public async Task SourceOperatorEffects(string statements, string expected)
     {
@@ -604,20 +604,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Caught exceptions expose model mutations from synchronous language operations")]
-    [InlineData("_ = items[0] + choice;", "PANEF143")]
-    [InlineData("_ = (int)items[0];", "PANEF143")]
-    [InlineData("_ = -items[0];", "PANEF143")]
-    [InlineData("var item = items[0]; item += choice;", "PANEF143")]
-    [InlineData("var item = items[0]; item++;", "PANEF143")]
-    [InlineData("items[0].MayThrow = choice;", "PANEF143")]
-    [InlineData("items[0].Rank++;", "PANEF143")]
-    [InlineData("items[0].Rank += 1;", "PANEF143")]
+    [InlineData("_ = items[0] + choice;", "PEFPERSISTENCE021")]
+    [InlineData("_ = (int)items[0];", "PEFPERSISTENCE021")]
+    [InlineData("_ = -items[0];", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; item += choice;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; item++;", "PEFPERSISTENCE021")]
+    [InlineData("items[0].MayThrow = choice;", "PEFPERSISTENCE021")]
+    [InlineData("items[0].Rank++;", "PEFPERSISTENCE021")]
+    [InlineData("items[0].Rank += 1;", "PEFPERSISTENCE021")]
     [InlineData("items[0].IgnoredRank--;", "")]
-    [InlineData("items[0].Changed += () => { };", "PANEF143")]
-    [InlineData("var (_, _) = items[0];", "PANEF143")]
-    [InlineData("_ = items[0] is (0, 0);", "PANEF143")]
-    [InlineData("_ = items[0] with { };", "PANEF143")]
-    [InlineData("using (items[0]) { }", "PANEF143")]
+    [InlineData("items[0].Changed += () => { };", "PEFPERSISTENCE021")]
+    [InlineData("var (_, _) = items[0];", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0] is (0, 0);", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0] with { };", "PEFPERSISTENCE021")]
+    [InlineData("using (items[0]) { }", "PEFPERSISTENCE021")]
     [InlineData("_ = (long)items[0];", "")]
     public async Task LanguageOperationExceptionalPaths(string operation, string expected)
     {
@@ -660,12 +660,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source event subscriptions use the actual receiver and handler")]
-    [InlineData("items[0].Changed += Handler; return items;", "PANEF143")]
-    [InlineData("items[0].Changed -= Handler; return items;", "PANEF143")]
+    [InlineData("items[0].Changed += Handler; return items;", "PEFPERSISTENCE021")]
+    [InlineData("items[0].Changed -= Handler; return items;", "PEFPERSISTENCE021")]
     [InlineData("items[0].Observed += Handler; return items;", "")]
     [InlineData("items[0].Observed += () => items.Reverse(); return items;", "")]
     [InlineData("items[0].FieldEvent += () => items.Reverse(); return items;", "")]
-    [InlineData("Invoked += () => items.Reverse(); return items;", "PANEF143")]
+    [InlineData("Invoked += () => items.Reverse(); return items;", "PEFPERSISTENCE021")]
     [InlineData("Invoked -= () => items.Reverse(); return items;", "")]
     public async Task SourceEventAccessors(string statements, string expected)
     {
@@ -701,14 +701,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source deconstruction uses the original receiver and its assigned outputs")]
-    [InlineData("var (key, previous) = items[0]; return items;", "PANEF143")]
-    [InlineData("var ((key, previous), _) = (items[0], 1); return items;", "PANEF143")]
-    [InlineData("var (key, previous) = items[0].Details; return items;", "PANEF143")]
-    [InlineData("_ = items[0].Details is (0, 0); return items;", "PANEF143")]
-    [InlineData("var (model, _, _) = items[0]; model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var (key, previous) = items[0]; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var ((key, previous), _) = (items[0], 1); return items;", "PEFPERSISTENCE021")]
+    [InlineData("var (key, previous) = items[0].Details; return items;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0].Details is (0, 0); return items;", "PEFPERSISTENCE021")]
+    [InlineData("var (model, _, _) = items[0]; model.SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("var (_, _, _) = items[0]; return items;", "")]
-    [InlineData("try { var (_, _) = new ThrowingDeconstruction(items[0]); } catch (InvalidOperationException) { } return items;", "PANEF143")]
-    [InlineData("static bool Match(ThrowingDeconstruction value) => value is (0, 0); try { _ = Match(new ThrowingDeconstruction(items[0])); } catch (InvalidOperationException) { } return items;", "PANEF143")]
+    [InlineData("try { var (_, _) = new ThrowingDeconstruction(items[0]); } catch (InvalidOperationException) { } return items;", "PEFPERSISTENCE021")]
+    [InlineData("static bool Match(ThrowingDeconstruction value) => value is (0, 0); try { _ = Match(new ThrowingDeconstruction(items[0])); } catch (InvalidOperationException) { } return items;", "PEFPERSISTENCE021")]
     public async Task SourceDeconstructionEffects(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -742,10 +742,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Anonymous properties preserve each initializer's evidence and reference origins")]
-    [InlineData("var holder = new { Model = items[0] }; holder.Model.SortKey++; return items;", "PANEF143")]
-    [InlineData("var holder = new { Inner = new { Model = items[0] } }; holder.Inner.Model.SortKey++; return items;", "PANEF143")]
-    [InlineData("var holder = choice ? new { Model = items[0] } : new { Model = new HeroReadModel() }; holder.Model.SortKey++; return items;", "PANEF143")]
-    [InlineData("var model = items[0]; var holder = new { Model = model, Other = (model = new HeroReadModel()) }; holder.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new { Model = items[0] }; holder.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = new { Inner = new { Model = items[0] } }; holder.Inner.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = choice ? new { Model = items[0] } : new { Model = new HeroReadModel() }; holder.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var model = items[0]; var holder = new { Model = model, Other = (model = new HeroReadModel()) }; holder.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("var holder = new { Model = items[0], Other = new HeroReadModel() }; holder.Other.SortKey++; return items;", "")]
     [InlineData("var holder = choice ? new { Models = items } : new { Models = new List<HeroReadModel>(items) }; return holder.Models;", "")]
     [InlineData("return new { Models = items }.Models;", "")]
@@ -760,7 +760,7 @@ public sealed class ReadQueriesTests
     [InlineData("return " + Project + ".AsEnumerable().Index().First().Item;", "")]
     [InlineData("return " + Project + ".AsEnumerable().Index().ToArray()[0].Item;", "")]
     [InlineData("var (_, item) = " + Project + ".AsEnumerable().Index().First(); return item;", "")]
-    [InlineData("return new[] { new HeroReadModel() }.Index().First().Item;", "PANEF145")]
+    [InlineData("return new[] { new HeroReadModel() }.Index().First().Item;", "PEFPERSISTENCE022")]
     public async Task IndexedTupleProjection(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read() {{ {statements} }}", expected);
@@ -774,13 +774,13 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Removing the index preserves the source order and item references")]
     [InlineData(Sorted, "return source.AsEnumerable().Index().Select(pair => pair.Item).ToArray();", "")]
-    [InlineData(Project, "return source.AsEnumerable().Index().Select(pair => pair.Item).ToArray();", "PANEF143")]
+    [InlineData(Project, "return source.AsEnumerable().Index().Select(pair => pair.Item).ToArray();", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "static HeroReadModel Item((int Index, HeroReadModel Item) pair) => pair.Item; return source.AsEnumerable().Index().Select(Item).ToArray();", "")]
     [InlineData(Sorted, "Func<IEnumerable<HeroReadModel>, IEnumerable<(int Index, HeroReadModel Item)>> index = Enumerable.Index; return index(source).Select(pair => pair.Item).ToArray();", "")]
-    [InlineData(Project, "Func<IEnumerable<HeroReadModel>, IEnumerable<(int Index, HeroReadModel Item)>> index = Enumerable.Index; return index(source).Select(pair => pair.Item).ToArray();", "PANEF143")]
-    [InlineData(Sorted, "return source.AsEnumerable().Index().Select(pair => new HeroReadModel()).ToArray();", "PANEF143,PANEF145")]
-    [InlineData(Sorted, "var items = source.ToArray(); items.Index().First().Item.SortKey++; return items;", "PANEF143")]
-    [InlineData(Sorted, "var items = source.ToArray(); foreach (var (_, item) in items.Index()) item.SortKey++; return items;", "PANEF143")]
+    [InlineData(Project, "Func<IEnumerable<HeroReadModel>, IEnumerable<(int Index, HeroReadModel Item)>> index = Enumerable.Index; return index(source).Select(pair => pair.Item).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "return source.AsEnumerable().Index().Select(pair => new HeroReadModel()).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData(Sorted, "var items = source.ToArray(); items.Index().First().Item.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData(Sorted, "var items = source.ToArray(); foreach (var (_, item) in items.Index()) item.SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "var items = source.ToArray(); foreach (var (_, item) in items.Index()) _ = item.SortKey; return items;", "")]
     public async Task IndexedTupleOrder(string source, string statements, string expected)
     {
@@ -791,8 +791,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Direct and delegated indexing preserves the evidence from each branch")]
     [InlineData("source", "")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task IndexedTupleOrderAcrossBranches(string other, string expected)
     {
         await AnalyzeAsync($$"""
@@ -807,14 +807,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Fields and auto-properties preserve the reference assigned to each instance")]
-    [InlineData("var holder = new Holder { Model = items[0] }; holder.Model.SortKey++; return items;", "PANEF143")]
-    [InlineData("var holder = new Holder(items[0]); holder.Model.SortKey++; return items;", "PANEF143")]
-    [InlineData("var holder = new Holder { Model = items[0] }; var alias = holder; alias.Model.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { Model = items[0] }; holder.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = new Holder(items[0]); holder.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = new Holder { Model = items[0] }; var alias = holder; alias.Model.SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("var holder = new Holder { Model = items[0] }; holder.Model = new(); holder.Model.SortKey++; return items;", "")]
     [InlineData("var holder = new Holder { Model = items[0] }; var other = new Holder { Model = new() }; other.Model.SortKey++; return items;", "")]
-    [InlineData("var holder = new Holder { ModelProperty = items[0] }; holder.ModelProperty.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { ModelProperty = items[0] }; holder.ModelProperty.SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("var holder = new Holder { Models = items }; return holder.Models;", "")]
-    [InlineData("var holder = new Holder { Model = items[0] }; holder.ReadModel.SortKey++; return items;", "PANEF143")]
+    [InlineData("var holder = new Holder { Model = items[0] }; holder.ReadModel.SortKey++; return items;", "PEFPERSISTENCE021")]
     public async Task NamedMemberOrigins(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -834,9 +834,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Instance operators can mutate the elements of the returned sequence")]
-    [InlineData("var item = items[0]; item += 1;", "PANEF143")]
-    [InlineData("var item = items[0]; ++item;", "PANEF143")]
-    [InlineData("var item = items[0]; item++;", "PANEF143")]
+    [InlineData("var item = items[0]; item += 1;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; ++item;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; item++;", "PEFPERSISTENCE021")]
     [InlineData("var item = new HeroReadModel(); item += 1;", "")]
     [InlineData("var item = new HeroReadModel(); ++item;", "")]
     public async Task InstanceOperatorEffects(string statement, string expected)
@@ -859,9 +859,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Mutable struct operators distinguish an array element from a copied value")]
-    [InlineData("items[0] += 1;", "PANEF143")]
-    [InlineData("++items[0];", "PANEF143")]
-    [InlineData("ref var item = ref items[0]; item++;", "PANEF143")]
+    [InlineData("items[0] += 1;", "PEFPERSISTENCE021")]
+    [InlineData("++items[0];", "PEFPERSISTENCE021")]
+    [InlineData("ref var item = ref items[0]; item++;", "PEFPERSISTENCE021")]
     [InlineData("--items[0];", "")]
     [InlineData("var item = items[0]; item += 1;", "")]
     [InlineData("var item = new HeroReadModel(); ++item;", "")]
@@ -886,11 +886,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Record with expressions preserve side effects of the copy constructor")]
-    [InlineData("source.SortKey = int.MaxValue;", "", "PANEF143")]
-    [InlineData("source.Details.SortKey++;", "SortKey = 0", "PANEF143")]
+    [InlineData("source.SortKey = int.MaxValue;", "", "PEFPERSISTENCE021")]
+    [InlineData("source.Details.SortKey++;", "SortKey = 0", "PEFPERSISTENCE021")]
     [InlineData("SortKey = source.SortKey;", "", "")]
     [InlineData("SortKey = source.SortKey;", "SortKey = int.MaxValue", "")]
-    [InlineData("source.SortKey++; throw new InvalidOperationException();", "", "PANEF143", true)]
+    [InlineData("source.SortKey++; throw new InvalidOperationException();", "", "PEFPERSISTENCE021", true)]
     [InlineData("throw new InvalidOperationException();", "", "", true)]
     public async Task RecordCopyConstructorEffects(string constructor, string initializer, string expected, bool catches = false)
     {
@@ -916,7 +916,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Generated record copies share references until an initializer replaces them")]
-    [InlineData("", "PANEF143")]
+    [InlineData("", "PEFPERSISTENCE021")]
     [InlineData("Model = new()", "")]
     public async Task GeneratedRecordCopyReferences(string initializer, string expected)
     {
@@ -936,10 +936,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A record copy invokes the clone of the known receiver even through a base type")]
-    [InlineData("Holder", "", "DerivedHolder", "items[0]", "PANEF143")]
+    [InlineData("Holder", "", "DerivedHolder", "items[0]", "PEFPERSISTENCE021")]
     [InlineData("Holder", "", "DerivedHolder", "new HeroReadModel()", "")]
-    [InlineData("Holder", "abstract ", "DerivedHolder", "items[0]", "PANEF143")]
-    [InlineData("DerivedHolder", "", "DerivedHolder", "items[0]", "PANEF143")]
+    [InlineData("Holder", "abstract ", "DerivedHolder", "items[0]", "PEFPERSISTENCE021")]
+    [InlineData("DerivedHolder", "", "DerivedHolder", "items[0]", "PEFPERSISTENCE021")]
     [InlineData("Holder", "", "Holder", "items[0]", "")]
     public async Task VirtualRecordCopyReceiver(string view, string modifier, string actualType, string payload, string expected)
     {
@@ -963,16 +963,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Opaque read model members invalidate ordering only for exposed references")]
-    [InlineData(true, "items[0]", "_ = item with { };", "PANEF143")]
-    [InlineData(false, "items[0]", "_ = item with { };", "PANEF143")]
+    [InlineData(true, "items[0]", "_ = item with { };", "PEFPERSISTENCE021")]
+    [InlineData(false, "items[0]", "_ = item with { };", "PEFPERSISTENCE021")]
     [InlineData(true, "new Sample.Game.Application.HeroPayload()", "_ = item with { };", "")]
     [InlineData(false, "new Sample.Game.Application.HeroPayload()", "_ = item with { };", "")]
-    [InlineData(true, "items[0]", "_ = Convert.ToString((object)item);", "PANEF143")]
+    [InlineData(true, "items[0]", "_ = Convert.ToString((object)item);", "PEFPERSISTENCE021")]
     [InlineData(true, "new Sample.Game.Application.HeroPayload()", "_ = Convert.ToString((object)item);", "")]
-    [InlineData(true, "items[0]", "_ = string.Join<Sample.Game.Application.HeroPayload>(\",\", new[] { item });", "PANEF143")]
-    [InlineData(false, "items[0]", "_ = string.Join<Sample.Game.Application.HeroPayload>(\",\", new[] { item });", "PANEF143")]
+    [InlineData(true, "items[0]", "_ = string.Join<Sample.Game.Application.HeroPayload>(\",\", new[] { item });", "PEFPERSISTENCE021")]
+    [InlineData(false, "items[0]", "_ = string.Join<Sample.Game.Application.HeroPayload>(\",\", new[] { item });", "PEFPERSISTENCE021")]
     [InlineData(true, "new Sample.Game.Application.HeroPayload()", "_ = string.Join<Sample.Game.Application.HeroPayload>(\",\", new[] { item });", "")]
-    [InlineData(true, "items[0]", "await item;", "PANEF143")]
+    [InlineData(true, "items[0]", "await item;", "PEFPERSISTENCE021")]
     [InlineData(true, "new Sample.Game.Application.HeroPayload()", "await item;", "")]
     public async Task ReferencedReadModelEffects(bool sealedModel, string item, string operation, string expected)
     {
@@ -1026,11 +1026,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "List patterns preserve the origins of captured elements and slices")]
-    [InlineData("if (items is [var first, ..]) first.SortKey++;", "PANEF143")]
-    [InlineData("if (items is [.., var last]) last.SortKey++;", "PANEF143")]
-    [InlineData("if (items is [_, .. var rest] && rest.Length > 0) rest[0].SortKey++;", "PANEF143")]
+    [InlineData("if (items is [var first, ..]) first.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if (items is [.., var last]) last.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if (items is [_, .. var rest] && rest.Length > 0) rest[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("if (items is [_, .. var rest]) Array.Reverse(rest);", "")]
-    [InlineData("var list = items.ToList(); if (list is [_, .. var rest] && rest.Count > 0) rest[0].SortKey++;", "PANEF143")]
+    [InlineData("var list = items.ToList(); if (list is [_, .. var rest] && rest.Count > 0) rest[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var list = items.ToList(); if (list is [_, .. var rest] && rest.Count > 0) rest[0] = new();", "")]
     [InlineData("var other = " + Sorted + ".ToArray(); if (other is [var first, ..]) first.SortKey++;", "")]
     public async Task ListPatternElementOrigins(string statements, string expected)
@@ -1040,14 +1040,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Local ordering observes callbacks wrapped by the comparer factory")]
-    [InlineData("_ = new[] { 1, 2 }.OrderBy(item => item, comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(item => item, comparer).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(item => item, comparer);", "")]
     [InlineData("_ = new[] { 1 }.OrderBy(item => item, comparer).ToArray();", "")]
-    [InlineData("new List<int> { 1, 2 }.Sort(comparer);", "PANEF143")]
-    [InlineData("Array.Sort(new[] { 1, 2 }, comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.Order(comparer).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => 0).ThenBy(item => item, comparer).ToArray();", "PANEF143")]
-    [InlineData("var byModel = Comparer<HeroReadModel>.Create((left, right) => { left.SortKey++; return 0; }); _ = items.Order(byModel).ToArray();", "PANEF143")]
+    [InlineData("new List<int> { 1, 2 }.Sort(comparer);", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort(new[] { 1, 2 }, comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.Order(comparer).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => 0).ThenBy(item => item, comparer).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var byModel = Comparer<HeroReadModel>.Create((left, right) => { left.SortKey++; return 0; }); _ = items.Order(byModel).ToArray();", "PEFPERSISTENCE021")]
     public async Task ComparerCallbackEffects(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1062,11 +1062,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Recursive patterns preserve property, field and positional aliases")]
-    [InlineData("var holder = new { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PANEF143")]
-    [InlineData("var holder = new { Inner = new { Model = items[0] } }; if (holder is { Inner.Model: var model }) model.SortKey++;", "PANEF143")]
-    [InlineData("var holder = new Holder { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PANEF143")]
-    [InlineData("if (items is [{ Details: var details }, ..]) details.SortKey++;", "PANEF143")]
-    [InlineData("if (items[0] is (var model, _)) model.SortKey++;", "PANEF143")]
+    [InlineData("var holder = new { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = new { Inner = new { Model = items[0] } }; if (holder is { Inner.Model: var model }) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var holder = new Holder { Model = items[0] }; if (holder is { Model: var model }) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if (items is [{ Details: var details }, ..]) details.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if (items[0] is (var model, _)) model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var holder = new { Model = new HeroReadModel() }; if (holder is { Model: var model }) model.SortKey++;", "")]
     public async Task RecursivePatternAliases(string statements, string expected)
     {
@@ -1095,11 +1095,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "TaskFactory callbacks affect returned queries when the scheduled task completes")]
-    [InlineData("await Task.Factory.StartNew(() => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("var task = Task.Factory.StartNew(() => { query = " + Project + "; }); await task.ConfigureAwait(false);", "PANEF143")]
+    [InlineData("await Task.Factory.StartNew(() => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var task = Task.Factory.StartNew(() => { query = " + Project + "; }); await task.ConfigureAwait(false);", "PEFPERSISTENCE021")]
     [InlineData("query = " + Project + "; await Task.Factory.StartNew(() => { query = " + Sorted + "; });", "")]
-    [InlineData("query = " + Project + "; _ = await Task.Factory.StartNew(async () => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
-    [InlineData("var items = query.ToList(); await Task.Factory.StartNew(state => ((List<HeroReadModel>)state!)[0].SortKey++, items); query = items.AsQueryable();", "PANEF143")]
+    [InlineData("query = " + Project + "; _ = await Task.Factory.StartNew(async () => { await Task.Yield(); query = " + Sorted + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var items = query.ToList(); await Task.Factory.StartNew(state => ((List<HeroReadModel>)state!)[0].SortKey++, items); query = items.AsQueryable();", "PEFPERSISTENCE021")]
     public async Task TaskFactoryCallbackEffects(string statements, string expected)
     {
         await AnalyzeAsync($"public async Task<HeroReadModel[]> Read() {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected,
@@ -1113,15 +1113,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Local set operators observe callbacks wrapped by the equality comparer factory")]
-    [InlineData("_ = new[] { 1, 2 }.Distinct(comparer).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 1 }.Distinct(comparer).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Distinct(comparer).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1 }.Distinct(comparer).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1, 2 }.Distinct(comparer);", "")]
     [InlineData("_ = Array.Empty<int>().Distinct(comparer).ToArray();", "")]
-    [InlineData("_ = new[] { 1, 2 }.Union(new[] { 3 }, comparer).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.ToHashSet(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Union(new[] { 3 }, comparer).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.ToHashSet(comparer);", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1, 2 }.SequenceEqual(new[] { 1, 2 }, comparer);", "")]
-    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = new[] { 1, 2 }.SequenceEqual(new[] { 1, 2 }, equals);", "PANEF143")]
-    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = Enumerable.SequenceEqual(new[] { 1, 2 }, new[] { 1, 2 }, equals);", "PANEF143")]
+    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = new[] { 1, 2 }.SequenceEqual(new[] { 1, 2 }, equals);", "PEFPERSISTENCE021")]
+    [InlineData("var equals = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); _ = Enumerable.SequenceEqual(new[] { 1, 2 }, new[] { 1, 2 }, equals);", "PEFPERSISTENCE021")]
     public async Task EqualityComparerCallbackEffects(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1136,13 +1136,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection constructors observe comparers while populating their contents")]
-    [InlineData("_ = new HashSet<int>(new[] { 1, 2 }, equality);", "PANEF143")]
+    [InlineData("_ = new HashSet<int>(new[] { 1, 2 }, equality);", "PEFPERSISTENCE021")]
     [InlineData("_ = new HashSet<int>(Array.Empty<int>(), equality);", "")]
     [InlineData("_ = new HashSet<int>(equality);", "")]
-    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, order);", "PANEF143")]
+    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, order);", "PEFPERSISTENCE021")]
     [InlineData("_ = new SortedSet<int>(new[] { 1 }, order);", "")]
-    [InlineData("_ = new Dictionary<int, int>(new[] { new KeyValuePair<int, int>(1, 2) }, equality);", "PANEF143")]
-    [InlineData("var byModel = EqualityComparer<HeroReadModel>.Create((left, right) => left == right, model => ++model.SortKey); _ = new HashSet<HeroReadModel>(items, byModel);", "PANEF143")]
+    [InlineData("_ = new Dictionary<int, int>(new[] { new KeyValuePair<int, int>(1, 2) }, equality);", "PEFPERSISTENCE021")]
+    [InlineData("var byModel = EqualityComparer<HeroReadModel>.Create((left, right) => left == right, model => ++model.SortKey); _ = new HashSet<HeroReadModel>(items, byModel);", "PEFPERSISTENCE021")]
     public async Task ConstructorComparerCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1160,8 +1160,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Immutable-array materialization preserves mapping and order")]
     [InlineData("ToImmutableArray", Sorted + ".AsEnumerable()", "")]
     [InlineData("CreateRange", Sorted + ".AsEnumerable()", "")]
-    [InlineData("ToImmutableArray", Project + ".AsEnumerable()", "PANEF143")]
-    [InlineData("ToImmutableArray", "new[] { new HeroReadModel() }.AsEnumerable()", "PANEF143,PANEF145")]
+    [InlineData("ToImmutableArray", Project + ".AsEnumerable()", "PEFPERSISTENCE021")]
+    [InlineData("ToImmutableArray", "new[] { new HeroReadModel() }.AsEnumerable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task ImmutableArrayQueryResults(string materializer, string source, string expected)
     {
         await AnalyzeAsync($"public System.Collections.Immutable.ImmutableArray<HeroReadModel> Read() => System.Collections.Immutable.ImmutableArray.{materializer}({source});",
@@ -1179,18 +1179,18 @@ public sealed class ReadQueriesTests
                 copy[0].SortKey++;
                 return items;
             }
-            """, "PANEF143", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+            """, "PEFPERSISTENCE021", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
     [Theory(DisplayName = "Collection operations invoke the comparer stored at construction")]
-    [InlineData("var set = new HashSet<int>(equality); set.Add(1);", "PANEF143")]
-    [InlineData("var set = new HashSet<int>(equality); var alias = set; alias.Add(1);", "PANEF143")]
+    [InlineData("var set = new HashSet<int>(equality); set.Add(1);", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<int>(equality); var alias = set; alias.Add(1);", "PEFPERSISTENCE021")]
     [InlineData("var set = new HashSet<int>(equality); _ = set.Count;", "")]
     [InlineData("var set = new HashSet<int>(equality); var other = new HashSet<int>(); other.Add(1);", "")]
     [InlineData("var comparer = EqualityComparer<int>.Create((left, right) => { items[0].SortKey++; return left == right; }, _ => 0); var set = new HashSet<int>(comparer); set.Add(1);", "")]
-    [InlineData("var map = new Dictionary<int, int>(equality); map.Add(1, 2);", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, int>(equality); map.Add(1, 2);", "PEFPERSISTENCE021")]
     [InlineData("var set = new SortedSet<int>(order); set.Add(1);", "")]
-    [InlineData("var set = new SortedSet<int>(order); set.Add(1); set.Add(2);", "PANEF143")]
+    [InlineData("var set = new SortedSet<int>(order); set.Add(1); set.Add(2);", "PEFPERSISTENCE021")]
     public async Task StoredComparerCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1206,18 +1206,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Set relations invoke comparison on their stored comparer")]
-    [InlineData("_ = set.Overlaps(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = set.SetEquals(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = set.IsSubsetOf(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = set.IsProperSubsetOf(new[] { 1, 2 });", "PANEF143")]
-    [InlineData("_ = set.IsSupersetOf(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = set.IsProperSupersetOf(new[] { 1 });", "PANEF143", "1, 2")]
-    [InlineData("ISet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PANEF143")]
-    [InlineData("IReadOnlySet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PANEF143")]
+    [InlineData("_ = set.Overlaps(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = set.SetEquals(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = set.IsSubsetOf(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = set.IsProperSubsetOf(new[] { 1, 2 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = set.IsSupersetOf(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = set.IsProperSupersetOf(new[] { 1 });", "PEFPERSISTENCE021", "1, 2")]
+    [InlineData("ISet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("IReadOnlySet<int> view = set; _ = view.Overlaps(new[] { 1 });", "PEFPERSISTENCE021")]
     [InlineData("_ = set.Overlaps(Array.Empty<int>());", "")]
     [InlineData("_ = set.Overlaps(new[] { 1 });", "", "")]
     [InlineData("_ = set.Overlaps(new[] { 1 });", "", "1", "_ = items[0].SortKey;")]
-    [InlineData("var ordered = new SortedSet<int>(new[] { 1 }, Comparer<int>.Create((left, right) => { items[0].SortKey++; return left.CompareTo(right); })); _ = ordered.Overlaps(new[] { 1 });", "PANEF143")]
+    [InlineData("var ordered = new SortedSet<int>(new[] { 1 }, Comparer<int>.Create((left, right) => { items[0].SortKey++; return left.CompareTo(right); })); _ = ordered.Overlaps(new[] { 1 });", "PEFPERSISTENCE021")]
     public async Task SetRelationComparerCallbacks(string statement, string expected, string members = "1", string effect = "items[0].SortKey = int.MaxValue;")
     {
         await AnalyzeAsync($$"""
@@ -1233,16 +1233,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Enumerable.Contains uses the stored comparer of a collection fast path")]
-    [InlineData("_ = Enumerable.Contains(set, 1);", "", "PANEF143")]
-    [InlineData("IEnumerable<int> source = set; _ = source.Contains(1);", "", "PANEF143")]
-    [InlineData("_ = Enumerable.Contains(value: 1, source: set);", "", "PANEF143")]
-    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(set, 1);", "", "PANEF143")]
-    [InlineData("_ = Enumerable.Contains(choice ? set : new[] { 1 }.AsEnumerable(), 1);", "", "PANEF143")]
+    [InlineData("_ = Enumerable.Contains(set, 1);", "", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> source = set; _ = source.Contains(1);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.Contains(value: 1, source: set);", "", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(set, 1);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.Contains(choice ? set : new[] { 1 }.AsEnumerable(), 1);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = Enumerable.Contains(set, 1, comparer: null);", "", "")]
     [InlineData("_ = Enumerable.Contains(set, 1, EqualityComparer<int>.Default);", "", "")]
     [InlineData("_ = Enumerable.Contains(new[] { 1 }, 1);", "", "")]
     [InlineData("_ = Enumerable.Contains(external, 1);", "", "")]
-    [InlineData("try { _ = Enumerable.Contains(set, 1); } catch { }", "throw new Exception();", "PANEF143")]
+    [InlineData("try { _ = Enumerable.Contains(set, 1); } catch { }", "throw new Exception();", "PEFPERSISTENCE021")]
     public async Task EnumerableContainsStoredComparer(string statement, string afterWrite, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1262,7 +1262,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Enumerable.Contains observes comparison on a set built by a collection expression")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task CollectionExpressionContains(string element, string expected)
     {
@@ -1285,22 +1285,22 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Set and dictionary operations follow their implicit default comparer")]
-    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]);", "SortKey = int.MaxValue;", "", "", "PANEF143")]
-    [InlineData("var set = new HashSet<HeroReadModel>(comparer: null); set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("ISet<HeroReadModel> set = new HashSet<HeroReadModel>(EqualityComparer<HeroReadModel>.Default); set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(new HeroReadModel()); _ = set.Contains(items[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var set = new HashSet<HeroReadModel>(new[] { new HeroReadModel() }); _ = Enumerable.Contains(set, items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]);", "SortKey = int.MaxValue;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<HeroReadModel>(comparer: null); set.Add(items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("ISet<HeroReadModel> set = new HashSet<HeroReadModel>(EqualityComparer<HeroReadModel>.Default); set.Add(items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(new HeroReadModel()); _ = set.Contains(items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<HeroReadModel>(new[] { new HeroReadModel() }); _ = Enumerable.Contains(set, items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("var set = new HashSet<HeroReadModel>(new[] { items[0] }, ReferenceEqualityComparer.Instance); _ = Enumerable.Contains(set, new HeroReadModel());", "", "SortKey++;", "", "")]
-    [InlineData("var set = new HashSet<HeroReadModel>(new[] { items[0] }, ReferenceEqualityComparer.Instance); _ = Enumerable.Contains(set, new HeroReadModel(), null);", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]); _ = set.Contains(new HeroReadModel());", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("var set = new HashSet<HeroReadModel>(new[] { items[0] }, ReferenceEqualityComparer.Instance); _ = Enumerable.Contains(set, new HeroReadModel(), null);", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]); _ = set.Contains(new HeroReadModel());", "", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(items[0]); _ = set.Count;", "", "SortKey++;", "", "")]
     [InlineData("var set = new HashSet<HeroReadModel>(ReferenceEqualityComparer.Instance); set.Add(items[0]);", "SortKey++;", "", "", "")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(new HeroReadModel());", "SortKey++;", "", "", "")]
-    [InlineData("var map = new Dictionary<HeroReadModel, int>(); map.Add(items[0], 0);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(); map.Add(items[0], 0);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("var map = new Dictionary<int, HeroReadModel>(); map.Add(0, items[0]);", "SortKey++;", "", "", "")]
     [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(items[0]);", "", "", "SortKey++;", "")]
-    [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(new HeroReadModel()); set.Add(items[0]);", "", "", "SortKey++;", "PANEF143")]
-    [InlineData("var map = new SortedDictionary<HeroReadModel, int>(); map.Add(new HeroReadModel(), 0); _ = map.ContainsKey(items[0]);", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(new HeroReadModel()); set.Add(items[0]);", "", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new SortedDictionary<HeroReadModel, int>(); map.Add(new HeroReadModel(), 0); _ = map.ContainsKey(items[0]);", "", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(new HeroReadModel()); set.Clear(); set.Add(items[0]);", "", "", "SortKey++;", "")]
     public async Task DefaultStoredComparerCallbacks(string operation, string hash, string equals, string compare, string expected)
     {
@@ -1323,27 +1323,27 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Default tuple comparers follow source callbacks on the actual components")]
-    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0));", "SortKey = int.MaxValue;", "", "", "PANEF143")]
-    [InlineData("var key = (items[0], 0); var set = new HashSet<(HeroReadModel, int)>(); set.Add(key);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0));", "SortKey = int.MaxValue;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var key = (items[0], 0); var set = new HashSet<(HeroReadModel, int)>(); set.Add(key);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("var key = (items[0], 0); key.Item1 = new(); new HashSet<(HeroReadModel, int)>().Add(key);", "SortKey++;", "", "", "")]
-    [InlineData("new HashSet<(int, (HeroReadModel, int))>().Add((0, (items[0], 0)));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("new Dictionary<(HeroReadModel, int), int>().Add((items[0], 0), 0);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var keys = new (HeroReadModel, int)[,] { { (items[0], 0) } }; _ = EqualityComparer<(HeroReadModel, int)>.Default.GetHashCode(keys[0, 0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = items.ToDictionary(item => (item, 0));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = new HashSet<(HeroReadModel, int)>(new[] { (items[0], 0) });", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0)); _ = set.Contains((new HeroReadModel(), 0));", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("var map = new Dictionary<(HeroReadModel, int), int>(new[] { KeyValuePair.Create((items[0], 0), 1) }); map.Add((new HeroReadModel(), 0), 2);", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("var entry = new KeyValuePair<(HeroReadModel, int), int>((items[0], 0), 1); KeyValuePair<(HeroReadModel, int), int>[] entries = [.. new[] { entry, entry }]; var map = new Dictionary<(HeroReadModel, int), int>(entries.Take(1)); map.Add((new HeroReadModel(), 0), 2);", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("new HashSet<(int, (HeroReadModel, int))>().Add((0, (items[0], 0)));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("new Dictionary<(HeroReadModel, int), int>().Add((items[0], 0), 0);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var keys = new (HeroReadModel, int)[,] { { (items[0], 0) } }; _ = EqualityComparer<(HeroReadModel, int)>.Default.GetHashCode(keys[0, 0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.ToDictionary(item => (item, 0));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new HashSet<(HeroReadModel, int)>(new[] { (items[0], 0) });", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0)); _ = set.Contains((new HeroReadModel(), 0));", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<(HeroReadModel, int), int>(new[] { KeyValuePair.Create((items[0], 0), 1) }); map.Add((new HeroReadModel(), 0), 2);", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var entry = new KeyValuePair<(HeroReadModel, int), int>((items[0], 0), 1); KeyValuePair<(HeroReadModel, int), int>[] entries = [.. new[] { entry, entry }]; var map = new Dictionary<(HeroReadModel, int), int>(entries.Take(1)); map.Add((new HeroReadModel(), 0), 2);", "", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("var map = new Dictionary<(HeroReadModel, int), int>(new[] { KeyValuePair.Create((new HeroReadModel(), 0), 1) }); map.Add((new HeroReadModel(), 0), 2);", "", "SortKey++;", "", "")]
-    [InlineData("var map = new SortedDictionary<(HeroReadModel, int), int>(new Dictionary<(HeroReadModel, int), int> { [(items[0], 0)] = 1 }); map.Add((new HeroReadModel(), 0), 2);", "", "", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var map = new SortedDictionary<(HeroReadModel, int), int>(new Dictionary<(HeroReadModel, int), int> { [(items[0], 0)] = 1 }); map.Add((new HeroReadModel(), 0), 2);", "", "", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var map = new Dictionary<(HeroReadModel?, int), int>(); map.Add(default, 0); map.Add((new HeroReadModel(), 0), 1);", "", "SortKey++;", "", "")]
     [InlineData("var set = new HashSet<(HeroReadModel, int)>(); set.Add((items[0], 0));", "", "SortKey++;", "", "")]
-    [InlineData("var set = new SortedSet<(HeroReadModel, int)>(); set.Add((new HeroReadModel(), 0)); set.Add((items[0], 0));", "", "", "SortKey++;", "PANEF143")]
+    [InlineData("var set = new SortedSet<(HeroReadModel, int)>(); set.Add((new HeroReadModel(), 0)); set.Add((items[0], 0));", "", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("new HashSet<(HeroReadModel, int)>().Add((new HeroReadModel(), 0));", "SortKey++;", "", "", "")]
     [InlineData("var comparer = EqualityComparer<(HeroReadModel, int)>.Create((_, _) => false, _ => 0); new HashSet<(HeroReadModel, int)>(comparer).Add((items[0], 0));", "SortKey++;", "", "", "")]
     [InlineData("_ = new HashSet<HeroReadModel[]>().Add(items);", "SortKey++;", "", "", "")]
     [InlineData("var comparer = EqualityComparer<HeroReadModel[]>.Create((_, _) => false, value => ++value[0].SortKey); _ = new HashSet<HeroReadModel[]>(comparer).Add(items);",
-        "", "", "", "PANEF143")]
+        "", "", "", "PEFPERSISTENCE021")]
     public async Task DefaultTupleComparerCallbacks(string operation, string hash, string equals, string compare, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1365,22 +1365,22 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Comparison callbacks receive the distinct operands of the bound operation")]
-    [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("new[] { new HeroReadModel() }.Contains(items[0], comparer)", "left", "")]
-    [InlineData("items.Contains(new HeroReadModel(), comparer)", "left", "PANEF143")]
+    [InlineData("items.Contains(new HeroReadModel(), comparer)", "left", "PEFPERSISTENCE021")]
     [InlineData("items.Contains(new HeroReadModel(), comparer)", "right", "")]
-    [InlineData("Enumerable.Contains(comparer: comparer, value: items[0], source: new[] { new HeroReadModel() })", "right", "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable().Contains(items[0], comparer)", "right", "PANEF143")]
-    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().ContainsAsync(items[0], comparer)", "right", "PANEF143")]
+    [InlineData("Enumerable.Contains(comparer: comparer, value: items[0], source: new[] { new HeroReadModel() })", "right", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable().Contains(items[0], comparer)", "right", "PEFPERSISTENCE021")]
+    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().ContainsAsync(items[0], comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("Array.Empty<HeroReadModel>().Contains(items[0], comparer)", "right", "")]
-    [InlineData("MemoryExtensions.Contains((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
-    [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "right", "PANEF143")]
+    [InlineData("MemoryExtensions.Contains((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }, items[0], comparer)", "right", "PEFPERSISTENCE021")]
+    [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("Enumerable.SequenceEqual(new[] { new HeroReadModel() }, items, comparer)", "left", "")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable().SequenceEqual(items.AsQueryable(), comparer)", "right", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable().SequenceEqual(items.AsQueryable(), comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("new[] { new HeroReadModel() }.AsQueryable().SequenceEqual(items.AsQueryable(), comparer)", "left", "")]
-    [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "left", "PANEF143")]
+    [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "left", "PEFPERSISTENCE021")]
     [InlineData("Enumerable.SequenceEqual(items, new[] { new HeroReadModel() }, comparer)", "right", "")]
-    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "right", "PANEF143")]
+    [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("await new[] { new HeroReadModel() }.ToAsyncEnumerable().SequenceEqualAsync(items.ToAsyncEnumerable(), comparer)", "left", "")]
     [InlineData("MemoryExtensions.SequenceEqual(items.AsSpan(), new[] { new HeroReadModel() }.AsSpan(), comparer)", "right", "")]
     public async Task DistinctComparerOperands(string comparison, string operand, string expected)
@@ -1411,7 +1411,7 @@ public sealed class ReadQueriesTests
                 _ = items.Contains(new HeroReadModel(), new PendingComparer());
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial class PendingComparer : IEqualityComparer<HeroReadModel>
             {
                 public partial bool Equals(HeroReadModel? first, HeroReadModel? second);
@@ -1422,17 +1422,17 @@ public sealed class ReadQueriesTests
 
 
     [Theory(DisplayName = "Local enumeration follows source comparer implementations and captured receivers")]
-    [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PANEF143")]
-    [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(1, new Ordering(items));", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(1, new Ordering(items));", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items));", "")]
     [InlineData("_ = new[] { 1 }.OrderBy(value => value, new Ordering(items)).ToArray();", "")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering([new()])).ToArray();", "")]
-    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, new Ordering(items));", "PANEF143")]
-    [InlineData("var set = new SortedSet<int>(new Ordering(items)); set.Add(1); set.Add(2);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.Distinct(new Equality(items)).ToArray();", "PANEF143")]
+    [InlineData("_ = new SortedSet<int>(new[] { 1, 2 }, new Ordering(items));", "PEFPERSISTENCE021")]
+    [InlineData("var set = new SortedSet<int>(new Ordering(items)); set.Add(1); set.Add(2);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.Distinct(new Equality(items)).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1 }.Contains(2, new Equality(items));", "")]
-    [InlineData("_ = new[] { 1 }.Contains(2, new ComparingEquality(items));", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.Contains(2, new ComparingEquality(items));", "PEFPERSISTENCE021")]
     public async Task SourceComparerImplementations(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1476,14 +1476,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Binary searches invoke the bound comparer for nonempty ranges")]
-    [InlineData("new List<int> { 1, 2 }.BinarySearch(1, comparer)", "PANEF143")]
-    [InlineData("new List<int> { 1 }.BinarySearch(1, comparer)", "PANEF143")]
+    [InlineData("new List<int> { 1, 2 }.BinarySearch(1, comparer)", "PEFPERSISTENCE021")]
+    [InlineData("new List<int> { 1 }.BinarySearch(1, comparer)", "PEFPERSISTENCE021")]
     [InlineData("new List<int>().BinarySearch(1, comparer)", "")]
     [InlineData("new List<int> { 1 }.BinarySearch(0, 0, 1, comparer)", "")]
-    [InlineData("Array.BinarySearch(new[] { 1 }, 1, comparer)", "PANEF143")]
+    [InlineData("Array.BinarySearch(new[] { 1 }, 1, comparer)", "PEFPERSISTENCE021")]
     [InlineData("Array.BinarySearch(new[] { 1 }, 0, 0, 1, comparer)", "")]
     [InlineData("Array.BinarySearch(Array.Empty<int>(), 1, comparer)", "")]
-    [InlineData("new[] { 1 }.AsSpan().BinarySearch(1, comparer)", "PANEF143")]
+    [InlineData("new[] { 1 }.AsSpan().BinarySearch(1, comparer)", "PEFPERSISTENCE021")]
     [InlineData("Array.Empty<int>().AsSpan().BinarySearch(1, comparer)", "")]
     public async Task BinarySearchComparerEffects(string search, string expected)
     {
@@ -1503,17 +1503,17 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Span binary search binds the supplied comparable and the midpoint element")]
-    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(new Touch(items[0]));", "model.SortKey++;", "PANEF143")]
-    [InlineData("IComparable<int> comparable = new Touch(items[0]); _ = MemoryExtensions.BinarySearch<int>(comparable: comparable, span: (ReadOnlySpan<int>)new[] { 1 });", "model.SortKey++;", "PANEF143")]
-    [InlineData("_ = MemoryExtensions.BinarySearch<int, ValueTouch>(new[] { 1 }.AsSpan(), new ValueTouch(items[0]));", "model.SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.AsSpan().BinarySearch(new Touch(items[0]));", "model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IComparable<int> comparable = new Touch(items[0]); _ = MemoryExtensions.BinarySearch<int>(comparable: comparable, span: (ReadOnlySpan<int>)new[] { 1 });", "model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = MemoryExtensions.BinarySearch<int, ValueTouch>(new[] { 1 }.AsSpan(), new ValueTouch(items[0]));", "model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var search = new[] { 1 }.AsSpan(); _ = search.BinarySearch(new Touch(new HeroReadModel()));", "model.SortKey++;", "")]
     [InlineData("var search = Array.Empty<int>().AsSpan(); _ = search.BinarySearch(new Touch(items[0]));", "model.SortKey++;", "")]
-    [InlineData("_ = input.BinarySearch(new Touch(items[0]));", "model.SortKey++;", "PANEF143")]
+    [InlineData("_ = input.BinarySearch(new Touch(items[0]));", "model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = input.BinarySearch(new Touch(new HeroReadModel()));", "model.SortKey++;", "")]
-    [InlineData("_ = items.AsSpan().BinarySearch(new ElementTouch());", "", "PANEF143")]
+    [InlineData("_ = items.AsSpan().BinarySearch(new ElementTouch());", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().BinarySearch(new ElementTouch());", "", "")]
     [InlineData("try { _ = new[] { 1 }.AsSpan().BinarySearch(new Touch(items[0])); } catch (InvalidOperationException) { }",
-        "if (value != 0) { model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (value != 0) { model.SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task SpanBinarySearchComparableEffects(string search, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1541,10 +1541,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Binary searches preserve the searched value and element operand ordering")]
-    [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "right", "PANEF143")]
-    [InlineData("Array.BinarySearch(new[] { new HeroReadModel() }, items[0], comparer)", "right", "PANEF143")]
+    [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "right", "PEFPERSISTENCE021")]
+    [InlineData("Array.BinarySearch(new[] { new HeroReadModel() }, items[0], comparer)", "right", "PEFPERSISTENCE021")]
     [InlineData("new List<HeroReadModel> { new() }.BinarySearch(items[0], comparer)", "left", "")]
-    [InlineData("new[] { new HeroReadModel() }.AsSpan().BinarySearch(items[0], comparer)", "left", "PANEF143")]
+    [InlineData("new[] { new HeroReadModel() }.AsSpan().BinarySearch(items[0], comparer)", "left", "PEFPERSISTENCE021")]
     [InlineData("new[] { new HeroReadModel() }.AsSpan().BinarySearch(items[0], comparer)", "right", "")]
     public async Task BinarySearchComparerOperands(string search, string operand, string expected)
     {
@@ -1564,15 +1564,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Default equality dispatch observes source hash and equality callbacks")]
-    [InlineData("_ = items.Distinct().ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.Distinct().ToArray();", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Distinct();", "SortKey++;", "", "")]
-    [InlineData("_ = items.Distinct(null).ToArray();", "SortKey++;", "", "PANEF143")]
-    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Default; _ = items.Distinct(comparer).ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.Distinct(null).ToArray();", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Default; _ = items.Distinct(comparer).ToArray();", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Distinct(EqualityComparer<HeroReadModel>.Create((left, right) => ReferenceEquals(left, right), _ => 0)).ToArray();", "SortKey++;", "", "")]
-    [InlineData("_ = items.ToHashSet();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.ToHashSet();", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey++;", "", "")]
-    [InlineData("_ = items.Contains(new HeroReadModel());", "", "SortKey++;", "PANEF143")]
-    [InlineData("_ = Enumerable.SequenceEqual(items, new[] { new HeroReadModel() });", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.SequenceEqual(items, new[] { new HeroReadModel() });", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Distinct().ToArray();", "", "", "")]
     public async Task DefaultEqualityComparerEffects(string operation, string hash, string equals, string expected)
     {
@@ -1594,29 +1594,29 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Static object equality dispatches to the first actual model when the identity and null checks fail")]
-    [InlineData("_ = object.Equals(items[0], items[1]);", "SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("_ = object.Equals(objB: new HeroReadModel(), objA: items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(items[0], items[1]);", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("_ = object.Equals(objB: new HeroReadModel(), objA: items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = object.Equals(new HeroReadModel(), items[0]);", "SortKey++;", "")]
-    [InlineData("_ = object.Equals(new HeroReadModel(), items[0]);", "if (obj is HeroReadModel model) model.SortKey++;", "PANEF143")]
-    [InlineData("Func<object?, object?, bool> equals = object.Equals; _ = equals(items[0], items[1]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(new HeroReadModel(), items[0]);", "if (obj is HeroReadModel model) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Func<object?, object?, bool> equals = object.Equals; _ = equals(items[0], items[1]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = object.Equals(items[0], null);", "SortKey++;", "")]
     [InlineData("_ = object.Equals(null, items[0]);", "SortKey++;", "")]
     [InlineData("object first = items[0]; object alias = first; _ = object.Equals(first, alias);", "SortKey++;", "")]
     [InlineData("object first = choice ? items[0] : items[1]; _ = object.Equals(first, first);", "SortKey++;", "")]
-    [InlineData("object first = choice ? items[0] : items[1]; _ = object.Equals(first, items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("object first = choice ? items[0] : items[1]; _ = object.Equals(first, items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = object.Equals(unknown, unknown);", "SortKey++;", "")]
-    [InlineData("_ = object.Equals(unknown, items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(unknown, items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = object.Equals(0, items[0]);", "SortKey++;", "")]
-    [InlineData("_ = object.Equals(items[0], 0);", "SortKey++;", "PANEF143")]
-    [InlineData("var (left, _) = pair; _ = object.Equals(left, items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = object.Equals(items[0], 0);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var (left, _) = pair; _ = object.Equals(left, items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = object.Equals(new object(), items[0]);", "SortKey++;", "")]
     [InlineData("_ = object.ReferenceEquals(items[0], items[1]);", "SortKey++;", "")]
     [InlineData("try { _ = object.Equals(items[0], items[1]); } catch { }",
-        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
     [InlineData("try { _ = object.Equals(items[0], items[1]); } catch (InvalidOperationException) { }",
         "throw new InvalidOperationException();", "")]
     [InlineData("try { _ = object.Equals(items[0], items[1]); } catch (InvalidOperationException) { }",
-        "SortKey++; throw new InvalidOperationException();", "PANEF143")]
+        "SortKey++; throw new InvalidOperationException();", "PEFPERSISTENCE021")]
     public async Task StaticObjectEqualityEffects(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1637,8 +1637,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Static object equality distinguishes separate boxes from repeated reads of one reference")]
-    [InlineData("_ = object.Equals(value, value);", "PANEF143")]
-    [InlineData("object first = value; object second = value; _ = object.Equals(first, second);", "PANEF143")]
+    [InlineData("_ = object.Equals(value, value);", "PEFPERSISTENCE021")]
+    [InlineData("object first = value; object second = value; _ = object.Equals(first, second);", "PEFPERSISTENCE021")]
     [InlineData("object first = value; _ = object.Equals(first, first);", "")]
     public async Task StaticObjectEqualityBoxing(string operation, string expected)
     {
@@ -1672,7 +1672,7 @@ public sealed class ReadQueriesTests
                 _ = object.Equals(items[0], items[1]);
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel
             {
                 public int SortKey { get; set; }
@@ -1683,7 +1683,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An equality implementation outside the compilation can affect only exposed values")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task ReferencedObjectEquality(string argument, string expected)
     {
@@ -1707,21 +1707,21 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Keyed materializers dispatch comparison using the keys returned by the selector")]
-    [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PANEF143")]
-    [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = items.ToDictionary(item => item, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PANEF143")]
-    [InlineData("try { _ = items.ToDictionary(static item => Fail(item)); } catch (InvalidOperationException) { }", "", "", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.ToDictionary(item => item, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = items.ToDictionary(static item => Fail(item)); } catch (InvalidOperationException) { }", "", "", "PEFPERSISTENCE021")]
     [InlineData("_ = items.ToDictionary(item => new HeroReadModel(), _ => 0);", "SortKey++;", "", "")]
     [InlineData("_ = items.ToDictionary(item => item.SortKey, item => item);", "SortKey++;", "", "")]
     [InlineData("_ = items.ToDictionary(item => item, ReferenceEqualityComparer.Instance);", "SortKey++;", "", "")]
-    [InlineData("_ = new[] { 1 }.ToDictionary(_ => items[0]);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.ToDictionary(_ => items[0]);", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1 }.ToDictionary(_ => items[0]);", "", "SortKey++;", "")]
-    [InlineData("_ = items.ToLookup(item => item, _ => 0);", "", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.GroupBy(item => item).ToArray();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = items.ToLookup(item => item, _ => 0);", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.GroupBy(item => item).ToArray();", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = items.GroupBy(item => item);", "SortKey++;", "", "")]
-    [InlineData("_ = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item);", "SortKey++;", "", "PANEF143")]
-    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => false, item => ++item.SortKey); _ = items.ToDictionary(item => item, comparer);", "", "", "PANEF143")]
-    [InlineData("var map = new Dictionary<HeroReadModel, int>(ReferenceEqualityComparer.Instance) { [items[0]] = 0 }; _ = map.ToDictionary();", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => false, item => ++item.SortKey); _ = items.ToDictionary(item => item, comparer);", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(ReferenceEqualityComparer.Instance) { [items[0]] = 0 }; _ = map.ToDictionary();", "SortKey++;", "", "PEFPERSISTENCE021")]
     public async Task KeyedMaterializerComparers(string operation, string hash, string equals, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1744,9 +1744,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An opaque key selector can affect elements only when the operator consumes it")]
-    [InlineData("_ = items.ToDictionary(key);", "PANEF143")]
-    [InlineData("_ = items.ToLookup(key);", "PANEF143")]
-    [InlineData("_ = items.DistinctBy(key).ToArray();", "PANEF143")]
+    [InlineData("_ = items.ToDictionary(key);", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.ToLookup(key);", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.DistinctBy(key).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = items.DistinctBy(key);", "")]
     [InlineData("_ = new[] { new HeroReadModel() }.ToDictionary(key);", "")]
     public async Task OpaqueKeySelector(string operation, string expected)
@@ -1762,18 +1762,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "List and array searches observe default equality on the actual elements and value")]
-    [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = items.Contains(new HeroReadModel());", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Contains(new HeroReadModel());", "other!.SortKey++;", "")]
-    [InlineData("_ = new List<HeroReadModel> { new() }.Contains(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = new List<HeroReadModel> { new() }.Contains(items[0]);", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new List<HeroReadModel>().Contains(items[0]);", "other!.SortKey++;", "")]
     [InlineData("_ = items.Contains(null!);", "SortKey++;", "")]
-    [InlineData("_ = items.IndexOf(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.IndexOf(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.IndexOf(new HeroReadModel(), 0, 0);", "SortKey++;", "")]
-    [InlineData("_ = items.LastIndexOf(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.Remove(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("_ = Array.IndexOf(items.ToArray(), new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("Func<HeroReadModel, bool> contains = items.Contains; _ = contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("try { _ = items.Contains(new HeroReadModel()); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    [InlineData("_ = items.LastIndexOf(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.Remove(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.IndexOf(items.ToArray(), new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Func<HeroReadModel, bool> contains = items.Contains; _ = contains(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = items.Contains(new HeroReadModel()); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
     public async Task CollectionEqualitySearches(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1794,20 +1794,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Default ordering comparers follow the source comparison and its operands")]
-    [InlineData("_ = items.Order().ToArray();", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.OrderDescending().ToArray();", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Order().ToArray();", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderDescending().ToArray();", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Order();", "SortKey++;", "")]
-    [InlineData("_ = items.Order(null).ToArray();", "SortKey++;", "PANEF143")]
-    [InlineData("var comparer = Comparer<HeroReadModel>.Default; _ = items.Order(comparer).ToArray();", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.OrderBy(model => model).ToArray();", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Order(null).ToArray();", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var comparer = Comparer<HeroReadModel>.Default; _ = items.Order(comparer).ToArray();", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderBy(model => model).ToArray();", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.OrderBy(model => model.SortKey).ToArray();", "SortKey++;", "")]
     [InlineData("_ = items.Order(Comparer<HeroReadModel>.Create((_, _) => 0)).ToArray();", "SortKey++;", "")]
-    [InlineData("_ = items.Min();", "SortKey++;", "PANEF143")]
-    [InlineData("Array.Sort(items.ToArray());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.Min();", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort(items.ToArray());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("Array.Sort(items.ToArray(), 0, 0);", "SortKey++;", "")]
-    [InlineData("_ = Array.BinarySearch(items, new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Array.BinarySearch(items, new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = Array.BinarySearch(items, new HeroReadModel());", "other!.SortKey++;", "")]
-    [InlineData("_ = new List<HeroReadModel>(items).BinarySearch(new HeroReadModel());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new List<HeroReadModel>(items).BinarySearch(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new List<HeroReadModel>(items).BinarySearch(new HeroReadModel());", "other!.SortKey++;", "")]
     [InlineData("_ = items.Order().ToArray();", "", "")]
     public async Task DefaultOrderingComparerEffects(string operation, string effect, string expected)
@@ -1833,17 +1833,17 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Default ordering recognizes the nongeneric comparison contract")]
-    [InlineData("_ = items.Order().ToArray();", "PANEF143")]
-    [InlineData("Array.Sort((Array)items.ToArray());", "PANEF143")]
-    [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel());", "PANEF143")]
-    [InlineData("_ = Array.BinarySearch((Array)new[] { items[0] }, new HeroReadModel());", "PANEF143")]
+    [InlineData("_ = items.Order().ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort((Array)items.ToArray());", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel());", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.BinarySearch((Array)new[] { items[0] }, new HeroReadModel());", "PEFPERSISTENCE021")]
     [InlineData("_ = Array.BinarySearch((Array)Array.Empty<HeroReadModel>(), items[0]);", "")]
-    [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "PANEF143")]
-    [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel(), System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
-    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray());", "PANEF143")]
-    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray().Clone());", "PANEF143")]
-    [InlineData("Array.Sort((Array)new object[] { items[0], items[1] });", "PANEF143")]
-    [InlineData("_ = Array.BinarySearch((Array)items.Cast<object>().ToArray(), new object());", "PANEF143")]
+    [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.BinarySearch((Array)items, new HeroReadModel(), System.Collections.Comparer.DefaultInvariant);", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray());", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray().Clone());", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort((Array)new object[] { items[0], items[1] });", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.BinarySearch((Array)items.Cast<object>().ToArray(), new object());", "PEFPERSISTENCE021")]
     [InlineData("Array.Sort((Array)new object[] { new HeroReadModel(), new HeroReadModel() });", "")]
     [InlineData("Array.Sort((Array)new HeroReadModel[1]);", "")]
     public async Task DefaultNongenericOrderingComparer(string operation, string expected)
@@ -1866,12 +1866,12 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Generic and nongeneric array sorting use the applicable comparison interfaces")]
     [InlineData("Array.Sort(items.ToArray());", "")]
-    [InlineData("Array.Sort((Array)items.ToArray());", "PANEF143")]
+    [InlineData("Array.Sort((Array)items.ToArray());", "PEFPERSISTENCE021")]
     [InlineData("Array.Sort((Array)items.ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "")]
-    [InlineData("System.Collections.IComparer? comparer = choice ? Comparer<HeroReadModel>.Default : null; Array.Sort((Array)items.ToArray(), comparer);", "PANEF143")]
+    [InlineData("System.Collections.IComparer? comparer = choice ? Comparer<HeroReadModel>.Default : null; Array.Sort((Array)items.ToArray(), comparer);", "PEFPERSISTENCE021")]
     [InlineData("System.Collections.IComparer comparer = Comparer<HeroReadModel>.Create(static (_, _) => 0); Array.Sort((Array)items.ToArray(), comparer);", "")]
-    [InlineData("Array.Sort((Array)items.ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
-    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
+    [InlineData("Array.Sort((Array)items.ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PEFPERSISTENCE021", true)]
+    [InlineData("Array.Sort((Array)items.Cast<object>().ToArray(), (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PEFPERSISTENCE021", true)]
     [InlineData("Array.Sort((Array)items.ToArray(), System.Collections.Comparer.Default);", "", true)]
     public async Task ArrayOrderingComparerContracts(string operation, string expected, bool genericMutation = false)
     {
@@ -1893,14 +1893,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Nongeneric array comparisons follow each possible runtime array type")]
-    [InlineData("Array.Sort(array);", "PANEF143")]
-    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PANEF143")]
-    [InlineData("Array.Sort(array, System.Collections.Comparer.DefaultInvariant);", "PANEF143")]
+    [InlineData("Array.Sort(array);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("Array.Sort(array, System.Collections.Comparer.DefaultInvariant);", "PEFPERSISTENCE021")]
     [InlineData("Array.Sort(array, (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "")]
-    [InlineData("Array.Sort(array, (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PANEF143", true)]
+    [InlineData("Array.Sort(array, (System.Collections.IComparer)Comparer<HeroReadModel>.Default);", "PEFPERSISTENCE021", true)]
     [InlineData("Array.Sort(array, 0, 1);", "")]
     [InlineData("Array.Sort(array);", "", false, "new[] { items[0] }")]
-    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PANEF143", false, "new[] { items[0] }")]
+    [InlineData("_ = Array.BinarySearch(array, items[0]);", "PEFPERSISTENCE021", false, "new[] { items[0] }")]
     public async Task ArrayOrderingAlternativeTypes(string operation, string expected, bool genericMutation = false, string arrayOfModels = "items.ToArray()")
     {
         await AnalyzeAsync($$"""
@@ -1922,11 +1922,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Virtual calls account for the exposed receiver and exact dispatch")]
-    [InlineData("items[0].MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "PANEF143")]
+    [InlineData("items[0].MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel().MoveToEnd();", "public virtual void MoveToEnd() => SortKey++;", "")]
     [InlineData("items[0].Observe();", "public void Observe() => _ = SortKey;", "")]
-    [InlineData("items[0].Observe();", "public virtual void Observe() => _ = SortKey;", "PANEF143")]
-    [InlineData("items[0].Observe();", "public void Observe() => SortKey++;", "PANEF143")]
+    [InlineData("items[0].Observe();", "public virtual void Observe() => _ = SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("items[0].Observe();", "public void Observe() => SortKey++;", "PEFPERSISTENCE021")]
     public async Task VirtualModelReceiverEffects(string operation, string implementation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1940,7 +1940,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Interface calls on a known model follow its explicit implementation")]
-    [InlineData("SortKey++;", "PANEF143")]
+    [InlineData("SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = SortKey;", "")]
     public async Task ExactVirtualModelDispatch(string effect, string expected)
     {
@@ -1963,13 +1963,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Virtual helper calls use the known receiver and its captured model")]
-    [InlineData("IAction action = new Helper(items[0]); action.Apply();", "_model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("IAction action = new Helper(items[0]); action.Apply();", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
     [InlineData("IAction action = new Helper(new HeroReadModel()); action.Apply();", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("IAction action = new Helper(items[0]); action.Apply();", "_ = _model.SortKey;", "")]
-    [InlineData("Base action = new Helper(items[0]); action.Mutate();", "_model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("IAction action = choice ? new Helper(items[0]) : new Helper(new HeroReadModel()); action.Apply();", "_model.SortKey++;", "PANEF143")]
+    [InlineData("Base action = new Helper(items[0]); action.Mutate();", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("IAction action = choice ? new Helper(items[0]) : new Helper(new HeroReadModel()); action.Apply();", "_model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("IAction action = new Helper(items[0]); try { action.Apply(); } catch (InvalidOperationException) { }",
-        "_model.SortKey++; throw new InvalidOperationException();", "PANEF143")]
+        "_model.SortKey++; throw new InvalidOperationException();", "PEFPERSISTENCE021")]
     public async Task ExactVirtualSourceHelperDispatch(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -1993,15 +1993,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dynamic invocations conservatively account for exposed query values")]
-    [InlineData("((dynamic)items[0]).MoveToEnd();", "PANEF143")]
-    [InlineData("dynamic first = items[0]; first.MoveToEnd();", "PANEF143")]
-    [InlineData("dynamic collection = items; collection[0].MoveToEnd();", "PANEF143")]
-    [InlineData("dynamic collection = items; collection.SetValue(new HeroReadModel(), 0);", "PANEF143,PANEF145")]
-    [InlineData("dynamic helper = new Helper(); helper.Edit(items[0]);", "PANEF143")]
+    [InlineData("((dynamic)items[0]).MoveToEnd();", "PEFPERSISTENCE021")]
+    [InlineData("dynamic first = items[0]; first.MoveToEnd();", "PEFPERSISTENCE021")]
+    [InlineData("dynamic collection = items; collection[0].MoveToEnd();", "PEFPERSISTENCE021")]
+    [InlineData("dynamic collection = items; collection.SetValue(new HeroReadModel(), 0);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("dynamic helper = new Helper(); helper.Edit(items[0]);", "PEFPERSISTENCE021")]
     [InlineData("dynamic helper = new Helper(); helper.Edit(new HeroReadModel());", "")]
-    [InlineData("dynamic helper = new Helper(); helper.Overwrite(items);", "PANEF143,PANEF145")]
-    [InlineData("dynamic helper = new Helper(); helper.Replace(ref items);", "PANEF143,PANEF145")]
-    [InlineData("dynamic callback = (Action<HeroReadModel>)(model => model.MoveToEnd()); callback(items[0]);", "PANEF143")]
+    [InlineData("dynamic helper = new Helper(); helper.Overwrite(items);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("dynamic helper = new Helper(); helper.Replace(ref items);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("dynamic callback = (Action<HeroReadModel>)(model => model.MoveToEnd()); callback(items[0]);", "PEFPERSISTENCE021")]
     [InlineData("((dynamic)new HeroReadModel()).MoveToEnd();", "")]
     public async Task DynamicInvocationEffects(string statements, string expected)
     {
@@ -2028,13 +2028,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dynamic writes invalidate ordering on the actual receiver and contents on an indexed collection")]
-    [InlineData("((dynamic)items[0]).SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; model.SortKey += int.MaxValue;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; model.SortKey++;", "PANEF143")]
-    [InlineData("dynamic collection = items; collection[0].SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("dynamic collection = items; collection[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("dynamic model = items[0]; model[0] = int.MaxValue;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; model.SortKey = Replace(); int Replace() { model = new HeroReadModel(); return int.MaxValue; }", "PANEF143")]
+    [InlineData("((dynamic)items[0]).SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; model.SortKey += int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic collection = items; collection[0].SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic collection = items; collection[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("dynamic model = items[0]; model[0] = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; model.SortKey = Replace(); int Replace() { model = new HeroReadModel(); return int.MaxValue; }", "PEFPERSISTENCE021")]
     [InlineData("dynamic model = new HeroReadModel(); model.SortKey = int.MaxValue;", "")]
     [InlineData("dynamic collection = new HeroReadModel[1]; collection[0] = new HeroReadModel();", "")]
     [InlineData("dynamic model = items[0]; _ = model.SortKey;", "")]
@@ -2057,13 +2057,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dynamically dispatched operators invalidate evidence exposed by their evaluated operands")]
-    [InlineData("_ = ((dynamic)items[0]) + 1;", "PANEF143")]
-    [InlineData("_ = 1 + ((dynamic)items[0]);", "PANEF143")]
-    [InlineData("_ = -((dynamic)items[0]);", "PANEF143")]
-    [InlineData("dynamic model = items[0]; model += 1;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; model++;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; _ = model + Replace(); int Replace() { model = new HeroReadModel(); return 1; }", "PANEF143")]
-    [InlineData("_ = (int)((dynamic)items[0]);", "PANEF143")]
+    [InlineData("_ = ((dynamic)items[0]) + 1;", "PEFPERSISTENCE021")]
+    [InlineData("_ = 1 + ((dynamic)items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("_ = -((dynamic)items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; model += 1;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; model++;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; _ = model + Replace(); int Replace() { model = new HeroReadModel(); return 1; }", "PEFPERSISTENCE021")]
+    [InlineData("_ = (int)((dynamic)items[0]);", "PEFPERSISTENCE021")]
     [InlineData("_ = (HeroReadModel)((dynamic)items[0]);", "")]
     [InlineData("_ = (object)((dynamic)items[0]);", "")]
     [InlineData("_ = ((dynamic)new HeroReadModel()) + 1;", "")]
@@ -2090,15 +2090,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dynamic reads observe an actual source getter and retain plain field and property behavior")]
-    [InlineData("_ = ((dynamic)items[0]).Touch;", "SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("dynamic model = items[0]; _ = model.Touch;", "SortKey++;", "PANEF143")]
-    [InlineData("dynamic holder = new Holder { Model = items[0] }; _ = holder.Model.Touch;", "SortKey++;", "PANEF143")]
+    [InlineData("_ = ((dynamic)items[0]).Touch;", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic model = items[0]; _ = model.Touch;", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("dynamic holder = new Holder { Model = items[0] }; _ = holder.Model.Touch;", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = ((dynamic)items[0]).Touch;", "_ = SortKey;", "")]
     [InlineData("_ = ((dynamic)items[0]).SortKey;", "SortKey++;", "")]
     [InlineData("_ = ((dynamic)items[0]).Label;", "SortKey++;", "")]
     [InlineData("dynamic text = new System.Text.StringBuilder(16); _ = text.Length;", "SortKey++;", "")]
     [InlineData("_ = ((dynamic)new HeroReadModel()).Touch;", "SortKey++;", "")]
-    [InlineData("try { _ = ((dynamic)items[0]).Touch; } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    [InlineData("try { _ = ((dynamic)items[0]).Touch; } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
     public async Task DynamicGetterEffects(string statement, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2120,11 +2120,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "String concatenation observes the implicit source ToString on its operands")]
-    [InlineData("""_ = "model: " + items[0];""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = items[0] + " model";""", "SortKey++;", "PANEF143")]
-    [InlineData("""object value = items[0]; _ = "model: " + value;""", "SortKey++;", "PANEF143")]
-    [InlineData("""object value = items[0]; _ = value + (value = new object()).ToString();""", "SortKey++;", "PANEF143")]
-    [InlineData("""var text = "model: "; text += items[0];""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = "model: " + items[0];""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = items[0] + " model";""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""object value = items[0]; _ = "model: " + value;""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""object value = items[0]; _ = value + (value = new object()).ToString();""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""var text = "model: "; text += items[0];""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = "model: " + items[0];""", "_ = SortKey;", "")]
     [InlineData("""_ = "model: " + new HeroReadModel();""", "SortKey++;", "")]
     [InlineData("""_ = "model: " + items[0].SortKey;""", "SortKey++;", "")]
@@ -2147,8 +2147,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Virtual getters account for the receiver and known interface dispatch")]
-    [InlineData("_ = items[0].Touch;", "public virtual int Touch { get { SortKey++; return 0; } }", "PANEF143")]
-    [InlineData("_ = items[0].Touch;", "public virtual int Touch => SortKey;", "PANEF143")]
+    [InlineData("_ = items[0].Touch;", "public virtual int Touch { get { SortKey++; return 0; } }", "PEFPERSISTENCE021")]
+    [InlineData("_ = items[0].Touch;", "public virtual int Touch => SortKey;", "PEFPERSISTENCE021")]
     [InlineData("_ = items[0].Touch;", "public int Touch => SortKey;", "")]
     [InlineData("_ = new HeroReadModel().Touch;", "public virtual int Touch { get { SortKey++; return 0; } }", "")]
     public async Task VirtualGetterEffects(string operation, string getter, string expected)
@@ -2164,7 +2164,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An interface property uses the exact model accessor when the receiver is known")]
-    [InlineData("SortKey++;", "PANEF143")]
+    [InlineData("SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = SortKey;", "")]
     public async Task ExactVirtualGetterDispatch(string effect, string expected)
     {
@@ -2187,9 +2187,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Eager interpolated strings follow the source formatting receiver")]
-    [InlineData("""string text = $"model: {items[0]}";""", "SortKey++;", "PANEF143")]
-    [InlineData("""object text = $"model: {items[0]}";""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = $"{(object)items[0],8:X}";""", "SortKey++;", "PANEF143")]
+    [InlineData("""string text = $"model: {items[0]}";""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""object text = $"model: {items[0]}";""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = $"{(object)items[0],8:X}";""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = $"{items[0]}";""", "_ = SortKey;", "")]
     [InlineData("""_ = $"{new HeroReadModel()}";""", "SortKey++;", "")]
     [InlineData("""_ = $"{items[0].SortKey}";""", "SortKey++;", "")]
@@ -2225,7 +2225,7 @@ public sealed class ReadQueriesTests
                 _ = $"{items[0]:X}";
                 return items;
             }
-            """, "PANEF143", $$"""
+            """, "PEFPERSISTENCE021", $$"""
             internal sealed partial record HeroReadModel : {{contract}}
             {
                 public int SortKey { get; set; }
@@ -2235,19 +2235,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Deferred keyed set operators compare the actual selected keys")]
-    [InlineData("_ = items.DistinctBy(item => item).ToArray();", "PANEF143")]
-    [InlineData("_ = items.DistinctBy(item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = items.DistinctBy(item => (item.Self, 0)).ToArray();", "PANEF143")]
-    [InlineData("_ = items.UnionBy(new[] { new HeroReadModel() }, item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { new HeroReadModel() }.UnionBy(items, item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { new HeroReadModel() }.IntersectBy(items, item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { new HeroReadModel() }.ExceptBy(items, item => item.Self).ToArray();", "PANEF143")]
+    [InlineData("_ = items.DistinctBy(item => item).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.DistinctBy(item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.DistinctBy(item => (item.Self, 0)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.UnionBy(new[] { new HeroReadModel() }, item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new HeroReadModel() }.UnionBy(items, item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new HeroReadModel() }.IntersectBy(items, item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new HeroReadModel() }.ExceptBy(items, item => item.Self).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = items.DistinctBy(item => item.Self, ReferenceEqualityComparer.Instance).ToArray();", "")]
     [InlineData("_ = items.DistinctBy(item => item.Other).ToArray();", "")]
     [InlineData("_ = items.DistinctBy(item => item.Self);", "")]
     [InlineData("_ = items.DistinctBy(item => item.SortKey).ToArray();", "")]
     [InlineData("try { _ = items.DistinctBy<HeroReadModel, HeroReadModel>(item => throw new InvalidOperationException()).ToArray(); } catch (InvalidOperationException) { }",
-        "PANEF143")]
+        "PEFPERSISTENCE021")]
     public async Task KeyedSetComparerEffects(string operation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2269,7 +2269,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A comparer can mutate its captured model after a selector loses its source binding")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task ComparerWithReplacedSelector(string model, string expected)
     {
@@ -2297,32 +2297,32 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Formatting value tuples follows the actual component values")]
-    [InlineData("_ = $\"{(items[0], 0)}\";", "SortKey++;", "PANEF143")]
-    [InlineData("_ = $\"{((items[0], 0), 1)}\";", "SortKey++;", "PANEF143")]
-    [InlineData("var value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("_ = $\"{(items[0], 0)}\";", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = $\"{((items[0], 0), 1)}\";", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = $\"{opaque}\";", "SortKey++;", "")]
-    [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("object value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("(IEnumerable<HeroReadModel>, int) value = (items, 0); _ = $\"{value}\";", "SortKey++;", "")]
     [InlineData("_ = $\"{(Array: (Array)items, Number: 0)}\";", "SortKey++;", "")]
-    [InlineData("(HeroReadModel, int)? value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PANEF143")]
+    [InlineData("(HeroReadModel, int)? value = (items[0], 0); _ = $\"{value}\";", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("(HeroReadModel, int)? value = (new HeroReadModel(), 0); _ = $\"{value}\";", "SortKey++;", "")]
     [InlineData("(HeroReadModel, int)? value = null; _ = $\"{value}\";", "SortKey++;", "")]
-    [InlineData("_ = string.Concat(\"tuple\", (items[0], 0));", "SortKey++;", "PANEF143")]
-    [InlineData("_ = string.Format(\"{0}\", (items[0], 0));", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = "hero: " + (items[0], 0);""", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Concat(\"tuple\", (items[0], 0));", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Format(\"{0}\", (items[0], 0));", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = "hero: " + (items[0], 0);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = "hero: " + (new HeroReadModel(), 0);""", "SortKey++;", "")]
-    [InlineData("""_ = string.Join<(HeroReadModel, int)>(",", new[] { (items[0], 0) });""", "SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("_ = string.Concat(new[] { (items[0], 0) });", "SortKey++;", "PANEF143")]
-    [InlineData("""var values = new[] { ((items[0], 0), 1) }; _ = string.Join(',', values);""", "SortKey++;", "PANEF143")]
-    [InlineData("""var values = items.Zip(new[] { 0 }); _ = string.Join(',', values);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<(HeroReadModel, int)>(",", new[] { (items[0], 0) });""", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Concat(new[] { (items[0], 0) });", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""var values = new[] { ((items[0], 0), 1) }; _ = string.Join(',', values);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""var values = items.Zip(new[] { 0 }); _ = string.Join(',', values);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Join(',', new[] { (new HeroReadModel(), 0) });""", "SortKey++;", "")]
     [InlineData("""_ = string.Join(',', Array.Empty<(HeroReadModel, int)>());""", "SortKey++;", "")]
     [InlineData("""_ = string.Join(',', new[] { (items[0], 0) });""", "_ = SortKey;", "")]
     [InlineData("""try { _ = string.Join(',', new[] { (items[0], 0) }); } catch (InvalidOperationException) { }""",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     [InlineData("_ = $\"{(new HeroReadModel(), 0)}\";", "SortKey++;", "")]
     [InlineData("_ = $\"{(items[0], 0)}\";", "_ = SortKey;", "")]
-    [InlineData("try { _ = $\"{(items[0], 0)}\"; } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+    [InlineData("try { _ = $\"{(items[0], 0)}\"; } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task ValueTupleFormattingEffects(string operation, string formatter, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2342,12 +2342,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Ordering comparers receive the keys returned by their bound selectors")]
-    [InlineData("_ = items.OrderBy(item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = items.OrderByDescending(item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = items.OrderBy(static _ => 0).ThenBy(item => item.Self).ToArray();", "PANEF143")]
-    [InlineData("_ = items.MinBy(item => item.Self);", "PANEF143")]
-    [InlineData("_ = items.OrderBy(item => (item.Self, 0)).ToArray();", "PANEF143")]
-    [InlineData("_ = items.OrderBy(item => item.Self, Comparer<HeroReadModel>.Create((left, _) => ++left.SortKey)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.OrderBy(item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderByDescending(item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderBy(static _ => 0).ThenBy(item => item.Self).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.MinBy(item => item.Self);", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderBy(item => (item.Self, 0)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.OrderBy(item => item.Self, Comparer<HeroReadModel>.Create((left, _) => ++left.SortKey)).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = items.OrderBy(item => item.Other).ToArray();", "")]
     [InlineData("_ = items.OrderBy(item => item.SortKey).ToArray();", "")]
     [InlineData("_ = items.OrderBy(item => item.Self);", "")]
@@ -2373,15 +2373,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synthesized record formatting follows the values it prints")]
-    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public readonly HeroReadModel Model;", "SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "private readonly HeroReadModel _model; public HeroReadModel Model => _model;", "SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box(items[0]); _ = $\"{new Outer(box)}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public readonly HeroReadModel Model;", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "private readonly HeroReadModel _model; public HeroReadModel Model => _model;", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box(items[0]); _ = $\"{new Outer(box)}\";", "public HeroReadModel Model { get; }", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var box = new Box(new HeroReadModel()); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "SortKey++;", "")]
     [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "public HeroReadModel Model { get; }", "_ = SortKey;", "")]
     [InlineData("var box = new Box(items[0]); _ = $\"{box}\";", "private readonly HeroReadModel _model;", "SortKey++;", "")]
     [InlineData("var box = new Box(items[0]); try { _ = $\"{box}\"; } catch (InvalidOperationException) { }", "public HeroReadModel Model { get; }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task PrintedRecordValueEffects(string operation, string members, string formatter, string expected)
     {
         var assigned = members.Contains("_model", StringComparison.Ordinal) ? "_model" : "Model";
@@ -2412,30 +2412,30 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synthesized record formatting evaluates readable instance members")]
-    [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey;", "PANEF143")]
-    [InlineData("_ = string.Concat(\"item\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
-    [InlineData("_ = string.Format(\"{0}\", items[0]);", "public int Shown => ++SortKey;", "PANEF143")]
-    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "public int Shown => SortKey == 1 ? SortKey = int.MaxValue : SortKey;", "PANEF143")]
-    [InlineData("""_ = string.Join<HeroReadModel>(',', new[] { items[0] });""", "public int Shown => ++SortKey;", "PANEF143")]
-    [InlineData("_ = string.Concat<HeroReadModel>(items);", "public int Shown => ++SortKey;", "PANEF143")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Concat(\"item\", items[0]);", "public int Shown => ++SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Format(\"{0}\", items[0]);", "public int Shown => ++SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "public int Shown => SortKey == 1 ? SortKey = int.MaxValue : SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Join<HeroReadModel>(',', new[] { items[0] });""", "public int Shown => ++SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Concat<HeroReadModel>(items);", "public int Shown => ++SortKey;", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Concat<HeroReadModel>(Array.Empty<HeroReadModel>());", "public int Shown => ++SortKey;", "")]
     [InlineData("_ = string.Concat<HeroReadModel>(new[] { new HeroReadModel() });", "public int Shown => ++SortKey;", "")]
     [InlineData("_ = string.Concat<HeroReadModel>(items);", "public int Shown => SortKey;", "")]
     [InlineData("_ = string.Concat<HeroReadModel>(items);", "private int Hidden => ++SortKey;", "")]
     [InlineData("""try { _ = string.Join<HeroReadModel>(",", items); } catch (InvalidOperationException) { }""",
-        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PANEF143")]
+        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PEFPERSISTENCE021")]
     [InlineData("_ = $\"{new HeroReadModel()}\";", "public int Shown => ++SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "private int Hidden => ++SortKey;", "")]
-    [InlineData("_ = $\"{items[0]}\";", "public int Shown { private get => ++SortKey; set { } }", "PANEF143")]
+    [InlineData("_ = $\"{items[0]}\";", "public int Shown { private get => ++SortKey; set { } }", "PEFPERSISTENCE021")]
     [InlineData("_ = $\"{items[0]}\";", "public int this[int key] => ++SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int WriteOnly { set { SortKey++; } }", "")]
     [InlineData("HeroReadModel.GlobalModel = items[0]; _ = $\"{items[0]}\";",
         "public static HeroReadModel GlobalModel { get; set; } = null!; public static int Global => ++GlobalModel.SortKey;", "")]
     [InlineData("_ = $\"{items[0]}\";", "public int Shown => ++SortKey; public override string ToString() => \"hero\";", "")]
-    [InlineData("_ = $\"{items[0]}\";", "private bool PrintMembers(System.Text.StringBuilder builder) { SortKey++; return false; }", "PANEF143")]
+    [InlineData("_ = $\"{items[0]}\";", "private bool PrintMembers(System.Text.StringBuilder builder) { SortKey++; return false; }", "PEFPERSISTENCE021")]
     [InlineData("try { _ = $\"{items[0]}\"; } catch (InvalidOperationException) { }",
-        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PANEF143")]
+        "public int Shown { get { SortKey++; throw new InvalidOperationException(); } }", "PEFPERSISTENCE021")]
     public async Task SynthesizedRecordPrintingEffects(string operation, string definition, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2464,7 +2464,7 @@ public sealed class ReadQueriesTests
                 _ = $"{items[0]}";
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal record BaseReadModel { public virtual int Shown { get; } }
             internal sealed partial record HeroReadModel : BaseReadModel
             {
@@ -2475,7 +2475,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A derived record prints members stored on its base instance")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task SynthesizedRecordPrintingFromBaseStorage(string model, string expected)
     {
@@ -2499,7 +2499,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Generic string joining prints the actual stored members of record elements")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task JoinedRecordMemberEffects(string model, string expected)
     {
@@ -2527,7 +2527,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Formatting a record graph terminates and follows its exposed source members")]
     [InlineData("first.Next = first;", "_ = SortKey;", "")]
-    [InlineData("first.Next = second;", "SortKey++;", "PANEF143")]
+    [InlineData("first.Next = second;", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("first.Next = second; second.Next = first;", "_ = SortKey;", "")]
     public async Task FormattedRecordReferences(string relationship, string format, string expected)
     {
@@ -2678,29 +2678,29 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synthesized record comparison visits its stored fields and auto-properties")]
-    [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<Box>.Default.GetHashCode(new Box(items[0]));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = new HashSet<Box>(new[] { new Box(items[0]) });", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<Outer>.Default.GetHashCode(new Outer(new Box(items[0])));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<StructBox>.Default.GetHashCode(new StructBox(items[0]));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<OuterStruct>.Default.GetHashCode(new OuterStruct(new StructBox(items[0])));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var key = new StructBox(items[0]); var copy = key; key = new StructBox(new HeroReadModel()); _ = EqualityComparer<StructBox>.Default.GetHashCode(copy);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<Box>.Default.GetHashCode(new Box(items[0]));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new HashSet<Box>(new[] { new Box(items[0]) });", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<Outer>.Default.GetHashCode(new Outer(new Box(items[0])));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<StructBox>.Default.GetHashCode(new StructBox(items[0]));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<OuterStruct>.Default.GetHashCode(new OuterStruct(new StructBox(items[0])));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var key = new StructBox(items[0]); var copy = key; key = new StructBox(new HeroReadModel()); _ = EqualityComparer<StructBox>.Default.GetHashCode(copy);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("var key = new StructBox(items[0]); var copy = key; key = new StructBox(new HeroReadModel()); _ = EqualityComparer<StructBox>.Default.GetHashCode(key);", "SortKey++;", "", "", "")]
-    [InlineData("_ = EqualityComparer<Box>.Default.Equals(new Box(items[0]), new Box(items[1]));", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<PrivateBox>.Default.GetHashCode(new PrivateBox(items[0]));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = new[] { new Box(items[0]) }.Distinct().ToArray();", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("Box[] boxes = [.. new[] { new Box(items[0]) }]; _ = boxes.Distinct().ToArray();", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = new[] { new Box(items[0]) }.SequenceEqual(new[] { new Box(new HeroReadModel()) });", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("var map = new Dictionary<Box, int>(new[] { KeyValuePair.Create(new Box(items[0]), 0) }); map.Add(new Box(new HeroReadModel()), 1);", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("Box[] keys = [.. new[] { new Box(items[0]) }]; _ = EqualityComparer<Box>.Default.GetHashCode(keys[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("var keys = new Box[,] { { new Box(items[0]) } }; _ = EqualityComparer<Box>.Default.GetHashCode(keys[0, 0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<Box>.Default.Equals(new Box(items[0]), new Box(items[1]));", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<PrivateBox>.Default.GetHashCode(new PrivateBox(items[0]));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new Box(items[0]) }.Distinct().ToArray();", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("Box[] boxes = [.. new[] { new Box(items[0]) }]; _ = boxes.Distinct().ToArray();", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new Box(items[0]) }.SequenceEqual(new[] { new Box(new HeroReadModel()) });", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<Box, int>(new[] { KeyValuePair.Create(new Box(items[0]), 0) }); map.Add(new Box(new HeroReadModel()), 1);", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("Box[] keys = [.. new[] { new Box(items[0]) }]; _ = EqualityComparer<Box>.Default.GetHashCode(keys[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("var keys = new Box[,] { { new Box(items[0]) } }; _ = EqualityComparer<Box>.Default.GetHashCode(keys[0, 0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new HashSet<Box>().Add(new Box(new HeroReadModel()));", "SortKey++;", "", "", "")]
     [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "_ = SortKey;", "", "", "")]
     [InlineData("_ = new HashSet<Box>().Add(new Box(items[0]));", "SortKey++;", "", "public override int GetHashCode() => 0;", "")]
     [InlineData("Box.Static = items[0]; _ = new HashSet<Box>().Add(new Box(new HeroReadModel()));", "SortKey++;", "",
         "public static HeroReadModel Static = null!;", "")]
     [InlineData("try { _ = new HashSet<Box>().Add(new Box(items[0])); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PEFPERSISTENCE021")]
     public async Task SynthesizedRecordComparerEffects(string operation, string hash, string equals, string boxMethods, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2739,9 +2739,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synthesized comparison calls the applicable base record members")]
-    [InlineData("_ = new HashSet<Derived>().Add(new Derived());", "Model.SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<Derived>.Default.GetHashCode(new Derived());", "Model.SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<Derived>.Default.Equals(new Derived(), new Derived());", "", "Model.SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new HashSet<Derived>().Add(new Derived());", "Model.SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<Derived>.Default.GetHashCode(new Derived());", "Model.SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<Derived>.Default.Equals(new Derived(), new Derived());", "", "Model.SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new HashSet<Derived>().Add(new Derived());", "Model.SortKey++;", "", "public override int GetHashCode() => 0;", "")]
     [InlineData("_ = EqualityComparer<Derived>.Default.Equals(new Derived(), new Derived());", "Model.SortKey++;", "", "", "")]
     public async Task InheritedRecordComparerEffects(string operation, string hash, string equals, string derivedMembers, string expected)
@@ -2770,9 +2770,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synthesized equality and hashing observe fields introduced by a base record")]
-    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.GetHashCode(value);", "items[0]", "PANEF143")]
+    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.GetHashCode(value);", "items[0]", "PEFPERSISTENCE021")]
     [InlineData("_ = EqualityComparer<DerivedEntry>.Default.GetHashCode(value);", "new HeroReadModel()", "")]
-    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.Equals(value, new DerivedEntry(new HeroReadModel()));", "items[0]", "PANEF143")]
+    [InlineData("_ = EqualityComparer<DerivedEntry>.Default.Equals(value, new DerivedEntry(new HeroReadModel()));", "items[0]", "PEFPERSISTENCE021")]
     public async Task SynthesizedBaseRecordFieldComparer(string operation, string model, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2803,14 +2803,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Convert.ToString follows the actual object's formatting callback")]
-    [InlineData("_ = Convert.ToString(items[0]);", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = Convert.ToString(provider: null, value: items[0]);", "SortKey++;", "", "PANEF143")]
-    [InlineData("Func<object?, string?> convert = Convert.ToString; _ = convert(items[0]);", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = Convert.ToString(items[0], null);", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = Convert.ToString(items[0]);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = Convert.ToString(provider: null, value: items[0]);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("Func<object?, string?> convert = Convert.ToString; _ = convert(items[0]);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = Convert.ToString(items[0], null);", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = Convert.ToString(items[0]);", "SortKey++;", "_ = SortKey;", "")]
     [InlineData("_ = Convert.ToString(new HeroReadModel());", "SortKey++;", "", "")]
     [InlineData("_ = Convert.ToString((object?)null);", "SortKey++;", "", "")]
-    [InlineData("try { _ = Convert.ToString(items[0]); } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "PANEF143")]
+    [InlineData("try { _ = Convert.ToString(items[0]); } catch (InvalidOperationException) { }", "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = Convert.ToString(items[0]); } catch (InvalidOperationException) { }", "", "throw new InvalidOperationException();", "")]
     public async Task ConvertObjectStringEffects(string operation, string formatter, string formattable, string expected)
     {
@@ -2844,7 +2844,7 @@ public sealed class ReadQueriesTests
                 _ = Convert.ToString(new Convertible(items[0]));
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             internal sealed class Convertible(HeroReadModel model) : IConvertible, IFormattable
             {
@@ -2872,25 +2872,25 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Framework hash combination visits the actual argument values")]
-    [InlineData("_ = HashCode.Combine(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = HashCode.Combine(0, items[0], 1);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = HashCode.Combine(value2: items[0], value1: 0);", "SortKey++;", "PANEF143")]
-    [InlineData("Func<HeroReadModel, int> hash = HashCode.Combine; _ = hash(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = HashCode.Combine<object>(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = HashCode.Combine((items[0], 0));", "SortKey++;", "PANEF143")]
-    [InlineData("_ = HashCode.Combine((items[0], items));", "SortKey++;", "PANEF143")]
+    [InlineData("_ = HashCode.Combine(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = HashCode.Combine(0, items[0], 1);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = HashCode.Combine(value2: items[0], value1: 0);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Func<HeroReadModel, int> hash = HashCode.Combine; _ = hash(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = HashCode.Combine<object>(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = HashCode.Combine((items[0], 0));", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = HashCode.Combine((items[0], items));", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = HashCode.Combine((items, 0));", "SortKey++;", "")]
     [InlineData("_ = HashCode.Combine(items);", "SortKey++;", "")]
-    [InlineData("var hash = new HashCode(); hash.Add(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("var hash = new HashCode(); hash.Add(items[0], null);", "SortKey++;", "PANEF143")]
-    [InlineData("var hash = new HashCode(); hash.Add(items[0], EqualityComparer<HeroReadModel>.Create(ReferenceEquals, value => ++value.SortKey));", "", "PANEF143")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0], null);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var hash = new HashCode(); hash.Add(items[0], EqualityComparer<HeroReadModel>.Create(ReferenceEquals, value => ++value.SortKey));", "", "PEFPERSISTENCE021")]
     [InlineData("var hash = new HashCode(); hash.Add(items[0], ReferenceEqualityComparer.Instance);", "SortKey++;", "")]
     [InlineData("var hash = new HashCode(); _ = hash.ToHashCode();", "SortKey++;", "")]
     [InlineData("_ = HashCode.Combine<HeroReadModel?>(null);", "SortKey++;", "")]
     [InlineData("_ = HashCode.Combine(new HeroReadModel());", "SortKey++;", "")]
     [InlineData("_ = HashCode.Combine(items[0]);", "_ = SortKey;", "")]
     [InlineData("try { _ = HashCode.Combine(items[0]); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task FrameworkHashCombinationEffects(string operation, string hash, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2910,25 +2910,25 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Direct default comparer calls dispatch to the actual evaluated operands")]
-    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(obj: items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("IEqualityComparer<HeroReadModel> comparer = EqualityComparer<HeroReadModel>.Default; _ = comparer.GetHashCode(items[0]);",
-        "SortKey++;", "", "", "PANEF143")]
+        "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("Func<HeroReadModel, int> hash = EqualityComparer<HeroReadModel>.Default.GetHashCode; _ = hash(items[0]);",
-        "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<(HeroReadModel, int)>.Default.GetHashCode((items[0], 0));", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(items[0], items[1]);", "", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(y: items[0], x: new HeroReadModel());", "", "other!.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = Comparer<HeroReadModel>.Default.Compare(items[0], items[1]);", "", "", "SortKey++;", "PANEF143")]
+        "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<(HeroReadModel, int)>.Default.GetHashCode((items[0], 0));", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(items[0], items[1]);", "", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(y: items[0], x: new HeroReadModel());", "", "other!.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = Comparer<HeroReadModel>.Default.Compare(items[0], items[1]);", "", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("IComparer<HeroReadModel> comparer = Comparer<HeroReadModel>.Default; _ = comparer.Compare(items[0], items[1]);",
-        "", "", "SortKey++;", "PANEF143")]
+        "", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.Equals(items[0], null);", "", "SortKey++;", "", "")]
     [InlineData("_ = Comparer<HeroReadModel>.Default.Compare(items[0], null);", "", "", "SortKey++;", "")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(new HeroReadModel());", "SortKey++;", "", "", "")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]);", "_ = SortKey;", "", "", "")]
     [InlineData("_ = EqualityComparer<HeroReadModel>.Create(ReferenceEquals, _ => 0).GetHashCode(items[0]);", "SortKey++;", "", "", "")]
     [InlineData("try { _ = EqualityComparer<HeroReadModel>.Default.GetHashCode(items[0]); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PEFPERSISTENCE021")]
     public async Task DirectDefaultComparerEffects(string operation, string hash, string equals, string compare, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2950,29 +2950,29 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Span searches compare the actual value and span elements")]
-    [InlineData("_ = items.AsSpan().IndexOf(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.AsSpan().LastIndexOf(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().IndexOf(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsSpan().IndexOf(new HeroReadModel());", "SortKey++;", "")]
-    [InlineData("_ = items.AsSpan().LastIndexOf(new HeroReadModel());", "other!.SortKey++;", "PANEF143")]
-    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().IndexOf(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(new HeroReadModel());", "other!.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().IndexOf(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new HeroReadModel[0].AsSpan().IndexOf(items[0]);", "SortKey++;", "")]
     [InlineData("_ = items.AsSpan().IndexOf((HeroReadModel)null!);", "other!.SortKey++;", "")]
-    [InlineData("_ = items.AsSpan().LastIndexOf(new[] { items[0] }.AsSpan());", "SortKey++;", "PANEF143")]
+    [InlineData("_ = items.AsSpan().LastIndexOf(new[] { items[0] }.AsSpan());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsSpan().IndexOf(new HeroReadModel[0].AsSpan());", "SortKey++;", "")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().IndexOf(items.AsSpan(0, 2));", "SortKey++;", "")]
-    [InlineData("_ = MemoryExtensions.LastIndexOf<HeroReadModel>(value: new HeroReadModel(), span: items, comparer: EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "PANEF143")]
-    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++left!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)items).IndexOf(new HeroReadModel(), comparer);", "", "PANEF143")]
+    [InlineData("_ = MemoryExtensions.LastIndexOf<HeroReadModel>(value: new HeroReadModel(), span: items, comparer: EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++left!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)items).IndexOf(new HeroReadModel(), comparer);", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = items.AsSpan().IndexOf(items[0]); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
-    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), items[1], comparer: null);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), new HeroReadModel(), comparer: null);", "SortKey++;", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), items[1], comparer: null);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = MemoryExtensions.Count<HeroReadModel>(items.AsSpan(), new HeroReadModel(), comparer: null);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsSpan().Count(new HeroReadModel());", "SortKey++;", "")]
-    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().Count(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.AsSpan().Count(new[] { new HeroReadModel() });", "other!.SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().Count(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.AsSpan().Count(new[] { new HeroReadModel() });", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsSpan().Count(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().Count(new[] { items[0], items[1] });", "SortKey++;", "")]
     [InlineData("try { _ = items.AsSpan().Count(items[0]); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task SpanIndexComparerEffects(string operation, string equals, string expected)
     {
         await AnalyzeAsync($$"""
@@ -2993,24 +2993,24 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Span boundary and sequence comparisons bind their actual operands")]
-    [InlineData("_ = MemoryExtensions.StartsWith<HeroReadModel>(items.AsSpan(), new HeroReadModel[] { items[1] });", "SortKey++;", "PANEF143")]
-    [InlineData("_ = items.AsSpan().EndsWith(new[] { new HeroReadModel() });", "SortKey++;", "PANEF143")]
+    [InlineData("_ = MemoryExtensions.StartsWith<HeroReadModel>(items.AsSpan(), new HeroReadModel[] { items[1] });", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.AsSpan().EndsWith(new[] { new HeroReadModel() });", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().StartsWith(new[] { items[0] });", "SortKey++;", "")]
-    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().EndsWith(new[] { items[0] });", "other!.SortKey++;", "PANEF143")]
-    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).StartsWith(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).EndsWith((HeroReadModel)null!);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().EndsWith(new[] { items[0] });", "other!.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).StartsWith(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).EndsWith((HeroReadModel)null!);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new HeroReadModel[0].AsSpan().StartsWith(new[] { items[0] });", "other!.SortKey++;", "")]
     [InlineData("_ = items.AsSpan().EndsWith(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().StartsWith(new[] { items[0], items[1] });", "other!.SortKey++;", "")]
     [InlineData("var span = (ReadOnlySpan<HeroReadModel>)items; _ = span.StartsWith(span);", "SortKey++;", "")]
     [InlineData("_ = items.AsSpan().EndsWith(items.AsSpan());", "SortKey++;", "")]
-    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++right!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).StartsWith(new[] { items[0] }, comparer);", "", "PANEF143")]
+    [InlineData("var comparer = EqualityComparer<HeroReadModel>.Create((left, right) => ++right!.SortKey == 0); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).StartsWith(new[] { items[0] }, comparer);", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = items.AsSpan().StartsWith(new[] { new HeroReadModel() }); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
-    [InlineData("_ = items.AsSpan().SequenceCompareTo(new[] { new HeroReadModel() });", "SortKey++;", "PANEF143")]
-    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().SequenceCompareTo(new[] { items[0] });", "other!.SortKey++;", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.AsSpan().SequenceCompareTo(new[] { new HeroReadModel() });", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().SequenceCompareTo(new[] { items[0] });", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsSpan().SequenceCompareTo(ReadOnlySpan<HeroReadModel>.Empty);", "SortKey++;", "")]
-    [InlineData("var comparer = Comparer<HeroReadModel>.Create((left, right) => ++right!.SortKey); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).SequenceCompareTo(new[] { items[0] }, comparer);", "", "PANEF143")]
+    [InlineData("var comparer = Comparer<HeroReadModel>.Create((left, right) => ++right!.SortKey); _ = ((ReadOnlySpan<HeroReadModel>)new[] { new HeroReadModel() }).SequenceCompareTo(new[] { items[0] }, comparer);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { new HeroReadModel() }.AsSpan().SequenceEqual(new[] { items[0], items[1] });", "other!.SortKey++;", "")]
     public async Task SpanBoundaryComparerEffects(string operation, string effect, string expected)
     {
@@ -3033,34 +3033,34 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "List patterns evaluate source length, indexer and slice members")]
-    [InlineData("_ = new TouchList(items[0]) is [var first];", "_model.SortKey++; return 1;", "", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is not [1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is [not 1];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is [1 or 2];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is [> 0 and < 3];", "return 1;", "_model.SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new TouchList(items[0]) is [1, .. var rest];", "return 1;", "", "_model.SortKey++;", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [var first];", "_model.SortKey++; return 1;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is not [1];", "return 1;", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is [not 1];", "return 1;", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is [1 or 2];", "return 1;", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is [> 0 and < 3];", "return 1;", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new TouchList(items[0]) is [1, .. var rest];", "return 1;", "", "_model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 0;", "_model.SortKey++;", "", "")]
     [InlineData("_ = new TouchList(items[0]) is [..];", "_model.SortKey++; return 1;", "", "", "")]
     [InlineData("_ = new TouchList(items[0]) is [_];", "return 1;", "_model.SortKey++;", "", "")]
     [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "", "_model.SortKey++;", "")]
-    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount != 0) return 2;", "_model.SortKey++;", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount != 0) return 2;", "_model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount != 0) return 3;", "_model.SortKey++;", "")]
-    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount >= 0) return Environment.TickCount;", "_model.SortKey++;", "PANEF143")]
+    [InlineData("_ = new TouchList(items[0]) is [2, .. var rest];", "return 1;", "if (Environment.TickCount >= 0) return Environment.TickCount;", "_model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new TouchList(items[0]) is [1, ..];", "return 1;", "", "_model.SortKey++;", "")]
     [InlineData("_ = new TouchList(items[0]) is [1];", "return 1;", "", "", "")]
     [InlineData("_ = new TouchList(new HeroReadModel()) is [1];", "_model.SortKey++; return 1;", "_model.SortKey++;", "", "")]
     [InlineData("TouchList? list = null; _ = list is [1, .. var rest];", "_model.SortKey++; return 1;", "_model.SortKey++;", "_model.SortKey++;", "")]
     [InlineData("TouchList? list = DateTime.UtcNow.Ticks > 0 ? new TouchList(items[0]) : null; _ = list is [1];",
-        "_model.SortKey++; return 1;", "", "", "PANEF143")]
+        "_model.SortKey++; return 1;", "", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = new TouchList(items[0]) is [1]; } catch (InvalidOperationException) { }",
-        "_model.SortKey++; throw new InvalidOperationException();", "", "", "PANEF143")]
+        "_model.SortKey++; throw new InvalidOperationException();", "", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = new TouchList(items[0]) is [1]; } catch (InvalidOperationException) { }",
-        "return 1;", "_model.SortKey++; throw new InvalidOperationException();", "", "PANEF143")]
+        "return 1;", "_model.SortKey++; throw new InvalidOperationException();", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = new TouchList(items[0]) is [1, .. var rest]; } catch (InvalidOperationException) { }",
-        "return 1;", "", "_model.SortKey++; throw new InvalidOperationException();", "PANEF143")]
+        "return 1;", "", "_model.SortKey++; throw new InvalidOperationException();", "PEFPERSISTENCE021")]
     [InlineData("static bool Match(TouchList list) => list is [1]; try { _ = Match(new TouchList(items[0])); } catch (InvalidOperationException) { }",
-        "_model.SortKey++; throw new InvalidOperationException();", "", "", "PANEF143")]
+        "_model.SortKey++; throw new InvalidOperationException();", "", "", "PEFPERSISTENCE021")]
     [InlineData("static bool Match(int[] values) => values is [1]; var values = new int[] { 1 }; try { _ = Match(values); } catch (InvalidOperationException) { }",
         "return 1;", "", "", "")]
     [InlineData("static bool Match(IReadOnlyList<int> values) => values is [1]; var values = new int[] { 1 }; try { _ = Match(values); } catch (InvalidOperationException) { }",
@@ -3113,9 +3113,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A captured list slice aliases its elements and keeps an independent list separate")]
-    [InlineData("items.ToList()", "PANEF143")]
+    [InlineData("items.ToList()", "PEFPERSISTENCE021")]
     [InlineData("new List<HeroReadModel> { new() }", "")]
-    [InlineData("items.AsSpan()", "PANEF143", "Length")]
+    [InlineData("items.AsSpan()", "PEFPERSISTENCE021", "Length")]
     [InlineData("new[] { new HeroReadModel() }.AsSpan()", "", "Length")]
     public async Task BoundListSliceContents(string source, string expected, string size = "Count")
     {
@@ -3158,15 +3158,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dictionary indexers use the comparer stored by the actual dictionary")]
-    [InlineData("_ = map[1];", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("_ = map[key: 1];", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("IReadOnlyDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("IDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("var alias = map; _ = alias[1];", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("map[1] = 2;", "items[0].SortKey++;", "PANEF143")]
-    [InlineData("var added = new Dictionary<int, int>(comparer); added[1] = 0; _ = added[1];", "items[0].SortKey++;", "PANEF143")]
+    [InlineData("_ = map[1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = map[key: 1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IReadOnlyDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IDictionary<int, int> alias = map; _ = alias[1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var alias = map; _ = alias[1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("map[1] = 2;", "items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var added = new Dictionary<int, int>(comparer); added[1] = 0; _ = added[1];", "items[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("try { _ = map[1]; } catch (InvalidOperationException) { }",
-        "if (a == b) { items[0].SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (a == b) { items[0].SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     [InlineData("var other = new Dictionary<int, int> { [1] = 0 }; _ = other[1];", "items[0].SortKey++;", "")]
     [InlineData("_ = map[1];", "_ = items[0].SortKey;", "")]
     [InlineData("map.Clear(); try { _ = map[1]; } catch (KeyNotFoundException) { }", "items[0].SortKey++;", "")]
@@ -3185,13 +3185,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Set constructors observe source methods used by default comparers")]
-    [InlineData("_ = new HashSet<HeroReadModel>(items);", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new HashSet<HeroReadModel>(items, null);", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new HashSet<HeroReadModel>(items, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PANEF143")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items, null);", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new HashSet<HeroReadModel>(items, EqualityComparer<HeroReadModel>.Default);", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new HashSet<HeroReadModel>(items, EqualityComparer<HeroReadModel>.Create((left, right) => ReferenceEquals(left, right), _ => 0));", "SortKey++;", "", "")]
     [InlineData("_ = new HashSet<HeroReadModel>(Array.Empty<HeroReadModel>());", "SortKey++;", "", "")]
-    [InlineData("_ = new HashSet<HeroReadModel>(new[] { items[0] });", "SortKey++;", "", "PANEF143")]
-    [InlineData("_ = new SortedSet<HeroReadModel>(items);", "", "SortKey++;", "PANEF143")]
+    [InlineData("_ = new HashSet<HeroReadModel>(new[] { items[0] });", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new SortedSet<HeroReadModel>(items);", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new SortedSet<HeroReadModel>(new[] { items[0] });", "", "SortKey++;", "")]
     [InlineData("_ = new SortedSet<HeroReadModel>(items, Comparer<HeroReadModel>.Create((_, _) => 0));", "", "SortKey++;", "")]
     public async Task DefaultConstructorComparers(string operation, string hash, string compare, string expected)
@@ -3214,16 +3214,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Tuple-valued members preserve independent copies and shared element references")]
-    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Item1.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Property = (items[0], 0) }; box.Property.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; copy.Model = new(); box.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; box.Value.Model = new(); copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Item1.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Property = (items[0], 0) }; box.Property.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; copy.Model = new(); box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; var copy = box.Value; box.Value.Model = new(); copy.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value.Model = new(); box.Value.Model.SortKey++;", "")]
     [InlineData("var box = new Box { Value = (items[0], 0) }; box.Value = (new HeroReadModel(), 1); box.Value.Model.SortKey++;", "")]
-    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; box.Nested.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = (items[0], 0) }; static void Update((HeroReadModel Model, int Tag) value) => value.Model.SortKey++; Update(box.Value);", "PANEF143")]
+    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; box.Nested.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Nested = ((items[0], 0), 1) }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = (items[0], 0) }; static void Update((HeroReadModel Model, int Tag) value) => value.Model.SortKey++; Update(box.Value);", "PEFPERSISTENCE021")]
     public async Task TupleMemberCopies(string operation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3245,47 +3245,47 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Composite formatting follows the model arguments selected by the format")]
-    [InlineData("""_ = string.Format("{0}", items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Format("{1}", new HeroReadModel(), items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Format(arg1: items[0], format: "{1}", arg0: new HeroReadModel());""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format("{0}", items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Format("{1}", new HeroReadModel(), items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Format(arg1: items[0], format: "{1}", arg0: new HeroReadModel());""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Format("{1}", items[0], new HeroReadModel());""", "SortKey++;", "")]
     [InlineData("""_ = string.Format("{{0}}", items[0]);""", "SortKey++;", "")]
     [InlineData("""_ = string.Format("literal", items[0]);""", "SortKey++;", "")]
-    [InlineData("""_ = string.Format(pattern, items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format(pattern, items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""try { _ = string.Format((string)null!, items[0]); } catch (ArgumentNullException) { }""", "SortKey++;", "")]
     [InlineData("""_ = string.Format("{0}", items[0]);""", "_ = SortKey;", "")]
-    [InlineData("""_ = string.Format("{1}", new object?[] { null, items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format("{1}", new object?[] { null, items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Format("{0}", new object?[1]);""", "SortKey++;", "")]
-    [InlineData("""string format = "{0}"; _ = string.Format(format, items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""string format = pattern.Length > 0 ? "{1}" : "{0}"; _ = string.Format(format, items[0], new HeroReadModel());""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Format("{{{0}}}", items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""var format = System.Text.CompositeFormat.Parse(pattern); _ = string.Format(null, format, items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""string format = "{0}"; _ = string.Format(format, items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""string format = pattern.Length > 0 ? "{1}" : "{0}"; _ = string.Format(format, items[0], new HeroReadModel());""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Format("{{{0}}}", items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""var format = System.Text.CompositeFormat.Parse(pattern); _ = string.Format(null, format, items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""try { var format = (System.Text.CompositeFormat)null!; _ = string.Format(null, format, items[0]); } catch (ArgumentNullException) { }""", "SortKey++;", "")]
-    [InlineData("""object value = items[0]; object[] arguments = [value]; value = new HeroReadModel(); _ = string.Format("{0}", arguments);""", "SortKey++;", "PANEF143")]
+    [InlineData("""object value = items[0]; object[] arguments = [value]; value = new HeroReadModel(); _ = string.Format("{0}", arguments);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", items[0]);""", "_ = SortKey;", "")]
-    [InlineData("""_ = string.Format(new System.Globalization.CultureInfo("en-US"), "{0}", items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Format((IFormatProvider?)null, "{0}", items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Format(new System.Globalization.CultureInfo("en-US"), "{0}", items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Format((IFormatProvider?)null, "{0}", items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Format("{0}", (object?)null);""", "SortKey++;", "")]
-    [InlineData("""object?[] args = [.. items]; _ = string.Format("{0}", args);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Format(null, System.Text.CompositeFormat.Parse("{0}"), items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""object?[] args = [.. items]; _ = string.Format("{0}", args);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Format(null, System.Text.CompositeFormat.Parse("{0}"), items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""try { _ = string.Format("{1}", items[0]); } catch (FormatException) { }""", "SortKey++;", "")]
-    [InlineData("""_ = new System.Text.StringBuilder().Append((object)items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().Insert(0, (object)items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(", ", new object[] { items[0] });""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().Append($"hero {items[0]}");""", "SortKey++;", "PANEF143")]
-    [InlineData("""Console.Write((object)items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""Console.WriteLine("{0}", items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write((object)items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append((object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().Insert(0, (object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(", ", new object[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append($"hero {items[0]}");""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""Console.Write((object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""Console.WriteLine("{0}", items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write((object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""System.IO.TextWriter writer = System.IO.TextWriter.Null; writer.Write((object)items[0]);""", "SortKey++;", "")]
     [InlineData("""System.IO.TextWriter writer = System.IO.TextWriter.Null; writer.WriteLine("{0}", items[0]);""", "SortKey++;", "")]
     [InlineData("""System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write(items[0].SortKey);""", "SortKey++;", "")]
-    [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Concat<object>([items[0], null!]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Join<HeroReadModel>(", ", items);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin<HeroReadModel>(", ", items);""", "SortKey++;", "PANEF143")]
-    [InlineData("""Func<HeroReadModel[], string> print = string.Concat<HeroReadModel>; _ = print(items);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Concat<object>([items[0], null!]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Join<HeroReadModel>(", ", items);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin<HeroReadModel>(", ", items);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""Func<HeroReadModel[], string> print = string.Concat<HeroReadModel>; _ = print(items);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""Func<HeroReadModel[], string> print = string.Concat<HeroReadModel>; _ = print(items);""", "_ = SortKey;", "")]
-    [InlineData("""Func<HeroReadModel, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""Func<HeroReadModel, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""Func<HeroReadModel, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "_ = SortKey;", "")]
     public async Task CompositeFormattingEffects(string operation, string effect, string expected)
     {
@@ -3306,10 +3306,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Composite formatting chooses the applicable span or string interface")]
-    [InlineData("{0}", "", "SortKey++;", "PANEF143")]
+    [InlineData("{0}", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("{0,8:X}", "", "SortKey++;", "")]
-    [InlineData("{0,-8:X}", "", "SortKey++;", "PANEF143")]
-    [InlineData("{0,8:X}", "SortKey++;", "", "PANEF143")]
+    [InlineData("{0,-8:X}", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("{0,8:X}", "SortKey++;", "", "PEFPERSISTENCE021")]
     public async Task CompositeFormattingInterfaces(string format, string textEffect, string spanEffect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3335,33 +3335,33 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Composite formatting observes callbacks on the actual provider and formatter")]
-    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "SortKey = int.MaxValue; return null;", "", "PANEF143")]
-    [InlineData("_ = string.Format(items[0], \"literal\", 0);", "SortKey++; return null;", "", "PANEF143")]
-    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "SortKey = int.MaxValue; return null;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Format(items[0], \"literal\", 0);", "SortKey++; return null;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Format(items[0], \"literal\", 0);", "return this;", "SortKey++;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "_ = SortKey;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return null;", "SortKey++;", "")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "return new object();", "SortKey++;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", items[0]);", "return new object();", "SortKey++;", "")]
-    [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "SortKey++; return new object();", "", "PANEF143")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", items[0]); } catch (InvalidCastException) { }", "SortKey++; return new object();", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidCastException) { }", "return formatType;", "", "")]
-    [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidCastException) { }", "SortKey++; return formatType;", "", "PANEF143")]
-    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "if (arg is HeroReadModel model) model.SortKey++;", "PANEF143")]
+    [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidCastException) { }", "SortKey++; return formatType;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "if (arg is HeroReadModel model) model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return this;", "_ = arg;", "")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", items[0]);", "return null;", "", "")]
-    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "SortKey++; return null!;", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", 0);", "return this;", "SortKey++; return null!;", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidOperationException) { }",
-        "SortKey++; throw new InvalidOperationException();", "", "PANEF143")]
+        "SortKey++; throw new InvalidOperationException();", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch (InvalidOperationException) { }",
-        "return this;", "SortKey++; throw new InvalidOperationException();", "PANEF143")]
+        "return this;", "SortKey++; throw new InvalidOperationException();", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Format(items[0], \"{0}\", items[0]);", "return formatType == typeof(ICustomFormatter) ? this : null;",
-        "if (arg is HeroReadModel model) model.SortKey++;", "PANEF143")]
-    [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", 0);", "SortKey++; return null;", "", "PANEF143")]
+        "if (arg is HeroReadModel model) model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", 0);", "SortKey++; return null;", "", "PEFPERSISTENCE021")]
     [InlineData("IFormatProvider provider = Environment.TickCount < 0 ? items[0] : new System.Globalization.CultureInfo(\"en-US\"); _ = string.Format(provider, \"{0}\", items[0]);",
-        "SortKey++; return null;", "", "PANEF143")]
+        "SortKey++; return null;", "", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], (string)null!, 0); } catch { }", "SortKey++; return null;", "", "")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", 0); } catch { }",
-        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); } return null;", "", "PANEF143")]
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); } return null;", "", "PEFPERSISTENCE021")]
     public async Task CompositeFormattingProvider(string operation, string getFormat, string format, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3382,18 +3382,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Fallback formatting callbacks receive the explicit format provider")]
-    [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", new Formatter()); } catch (InvalidCastException) { }", "return new object();",
         "if (provider is HeroReadModel model) model.SortKey++;", "")]
     [InlineData("_ = new System.Text.StringBuilder().AppendFormat(items[0], \"{0}\", new Formatter());", "return null;",
-        "if (provider is HeroReadModel model) model.SortKey++;", "PANEF143")]
+        "if (provider is HeroReadModel model) model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Format(new HeroReadModel(), \"{0}\", new Formatter());", "return null;",
         "if (provider is HeroReadModel model) model.SortKey++;", "")]
     [InlineData("_ = string.Format(\"{0}\", new Formatter());", "return null;", "if (provider is HeroReadModel model) model.SortKey++;", "")]
     [InlineData("_ = string.Format(items[0], \"{0}\", new Formatter());", "return this;",
         "if (provider is HeroReadModel model) model.SortKey++;", "")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", new Formatter()); } catch (InvalidOperationException) { }", "return null;",
-        "if (provider is HeroReadModel model) { model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (provider is HeroReadModel model) { model.SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     [InlineData("try { _ = string.Format(items[0], \"{0}\", new Formatter()); } catch (InvalidOperationException) { }",
         "throw new InvalidOperationException();", "if (provider is HeroReadModel model) model.SortKey++;", "")]
     public async Task FallbackFormattingProviderEffects(string operation, string getFormat, string effect, string expected)
@@ -3421,11 +3421,11 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A source custom formatter controls whether formatting falls back to the value")]
     [InlineData("return \"custom\";", "")]
-    [InlineData("if (arg is HeroReadModel model) model.SortKey++; return \"custom\";", "PANEF143")]
-    [InlineData("return null!;", "PANEF143")]
-    [InlineData("return Environment.TickCount >= 0 ? \"custom\" : null!;", "PANEF143")]
+    [InlineData("if (arg is HeroReadModel model) model.SortKey++; return \"custom\";", "PEFPERSISTENCE021")]
+    [InlineData("return null!;", "PEFPERSISTENCE021")]
+    [InlineData("return Environment.TickCount >= 0 ? \"custom\" : null!;", "PEFPERSISTENCE021")]
     [InlineData("throw new InvalidOperationException();", "")]
-    [InlineData("return \"custom\";", "PANEF143", "_model.SortKey++; throw new InvalidOperationException();")]
+    [InlineData("return \"custom\";", "PEFPERSISTENCE021", "_model.SortKey++; throw new InvalidOperationException();")]
     [InlineData("return \"custom\";", "", "throw new InvalidOperationException();")]
     [InlineData("return \"custom\";", "", "if (Environment.TickCount < 0) _ = string.Format(this, \"{0}\", 42); return new CustomFormatter();")]
     public async Task SeparateCustomFormatter(string format, string expected, string getFormat = "return new CustomFormatter();")
@@ -3458,9 +3458,9 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Formatting preserves the effects that occur before a source converter throws")]
     [InlineData("_ = $\"{items[0]}\";", "", "")]
-    [InlineData("_ = $\"{items[0]}\";", "SortKey++;", "PANEF143")]
+    [InlineData("_ = $\"{items[0]}\";", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = string.Format(\"{0}\", items[0]);", "", "")]
-    [InlineData("_ = string.Concat((object)items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("_ = string.Concat((object)items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     public async Task ThrowingTextConversion(string statement, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3481,7 +3481,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An opaque formatter result can fall back to the actual supplied model")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task FormatterResultFromMetadata(string value, string expected)
     {
@@ -3520,7 +3520,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An opaque custom formatter may change a shared element passed to it")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task OpaqueCustomFormatter(string argument, string expected)
     {
@@ -3541,9 +3541,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Referenced custom providers and formatters cannot establish query evidence")]
-    [InlineData("new Sample.External.ExternalProvider()", "items[0]", "PANEF143")]
+    [InlineData("new Sample.External.ExternalProvider()", "items[0]", "PEFPERSISTENCE021")]
     [InlineData("new Sample.External.ExternalProvider()", "new HeroReadModel()", "")]
-    [InlineData("new SourceProvider()", "items[0]", "PANEF143")]
+    [InlineData("new SourceProvider()", "items[0]", "PEFPERSISTENCE021")]
     [InlineData("new SourceProvider()", "new HeroReadModel()", "")]
     public async Task ReferencedFormattingCallbacks(string provider, string argument, string expected)
     {
@@ -3576,37 +3576,37 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "String joining and concatenation observe source conversions of their actual values")]
-    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Join<HeroReadModel>(',', items);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Join<HeroReadModel>(",", new[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Join<HeroReadModel>(',', items);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Join<HeroReadModel>(",", new[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Join<HeroReadModel>(",", Array.Empty<HeroReadModel>());""", "SortKey++;", "")]
     [InlineData("""_ = string.Join<HeroReadModel>(",", new[] { new HeroReadModel() });""", "SortKey++;", "")]
     [InlineData("""_ = string.Join<HeroReadModel>(",", items);""", "_ = SortKey;", "")]
-    [InlineData("""_ = string.Join(",", new object?[] { items[0], new HeroReadModel() });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join(",", new object?[] { items[0], new HeroReadModel() });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Join(",", new object?[] { new HeroReadModel() });""", "SortKey++;", "")]
-    [InlineData("""_ = string.Join(',', (ReadOnlySpan<object?>)new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Join(',', (ReadOnlySpan<object?>)new object?[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Join(',', (ReadOnlySpan<string?>)new[] { "hero" });""", "SortKey++;", "")]
-    [InlineData("""_ = string.Concat<HeroReadModel>(items);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Concat(new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = string.Concat((ReadOnlySpan<object?>)new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = string.Concat<HeroReadModel>(items);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Concat((object)items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Concat(new object?[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = string.Concat((ReadOnlySpan<object?>)new object?[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = string.Concat((ReadOnlySpan<string?>)new[] { "hero" });""", "SortKey++;", "")]
-    [InlineData("""_ = string.Join(",", items.Select(model => { model.SortKey++; return "hero"; }));""", "_ = SortKey;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().Append(items[0]);""", "SortKey = int.MaxValue;", "PANEF143")]
+    [InlineData("""_ = string.Join(",", items.Select(model => { model.SortKey++; return "hero"; }));""", "_ = SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append(items[0]);""", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
     [InlineData("""_ = new System.Text.StringBuilder().Append(value: items[0]);""", "_ = SortKey;", "")]
     [InlineData("""_ = new System.Text.StringBuilder().Append(new HeroReadModel());""", "SortKey++;", "")]
     [InlineData("""_ = new System.Text.StringBuilder().Append((object?)null);""", "SortKey++;", "")]
-    [InlineData("""_ = new System.Text.StringBuilder().Insert(value: items[0], index: 0);""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendFormat(arg0: items[0], format: "{0}");""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().Insert(value: items[0], index: 0);""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendFormat(arg0: items[0], format: "{0}");""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = new System.Text.StringBuilder().AppendFormat("{1}", items[0], "hero");""", "SortKey++;", "")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', items.AsEnumerable());""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', new object?[] { items[0] });""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', items.AsEnumerable());""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', new object?[] { items[0] });""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""_ = new System.Text.StringBuilder().AppendJoin(',', new[] { "hero" });""", "SortKey++;", "")]
-    [InlineData("""_ = new System.Text.StringBuilder().Append($"{items[0]}");""", "SortKey++;", "PANEF143")]
-    [InlineData("""_ = new System.Text.StringBuilder().AppendLine($"{items[0]}");""", "SortKey++;", "PANEF143")]
-    [InlineData("""Func<object, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "SortKey++;", "PANEF143")]
+    [InlineData("""_ = new System.Text.StringBuilder().Append($"{items[0]}");""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""_ = new System.Text.StringBuilder().AppendLine($"{items[0]}");""", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("""Func<object, System.Text.StringBuilder> append = new System.Text.StringBuilder().Append; _ = append(items[0]);""", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("""try { _ = new System.Text.StringBuilder().Append(items[0]); } catch { }""",
-        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+        "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
     public async Task StringSequenceConversions(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3626,11 +3626,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Enumerated text observes record printers, ordinary virtual methods, and empty inputs")]
-    [InlineData("sealed partial record", "public int Display { get { SortKey++; return SortKey; } }", "items.AsEnumerable()", "PANEF143")]
+    [InlineData("sealed partial record", "public int Display { get { SortKey++; return SortKey; } }", "items.AsEnumerable()", "PEFPERSISTENCE021")]
     [InlineData("sealed partial record", "public int Display => SortKey;", "items.AsEnumerable()", "")]
     [InlineData("sealed partial class", "", "items.AsEnumerable()", "")]
-    [InlineData("sealed partial class", "public override extern string ToString();", "items.AsEnumerable()", "PANEF143")]
-    [InlineData("partial class", "public override string ToString() { SortKey++; return string.Empty; }", "items.AsEnumerable()", "PANEF143")]
+    [InlineData("sealed partial class", "public override extern string ToString();", "items.AsEnumerable()", "PEFPERSISTENCE021")]
+    [InlineData("partial class", "public override string ToString() { SortKey++; return string.Empty; }", "items.AsEnumerable()", "PEFPERSISTENCE021")]
     [InlineData("sealed partial record", "public int Display { get { SortKey++; return SortKey; } }", "Array.Empty<HeroReadModel>().AsEnumerable()", "")]
     [InlineData("sealed partial class", "", "items.Select(static item => DayOfWeek.Monday)", "")]
     [InlineData("sealed partial class", "", "new object[] { new object() }", "")]
@@ -3667,17 +3667,17 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Console and TextWriter observe the formatting of the actual written values")]
-    [InlineData("Console.WriteLine(items[0]);", "SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("Console.Write(value: items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("Action<object?> print = Console.WriteLine; print(items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("Console.WriteLine(items[0]);", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("Console.Write(value: items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Action<object?> print = Console.WriteLine; print(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("Console.WriteLine(new HeroReadModel());", "SortKey++;", "")]
     [InlineData("Console.WriteLine(items[0]);", "_ = SortKey;", "")]
-    [InlineData("Console.WriteLine(\"{0}\", items[0]);", "SortKey++;", "PANEF143")]
+    [InlineData("Console.WriteLine(\"{0}\", items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("Console.WriteLine(\"literal\", items[0]);", "SortKey++;", "")]
-    [InlineData("new System.IO.StringWriter().WriteLine(items[0]);", "SortKey++;", "PANEF143")]
-    [InlineData("System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write(\"{1}\", new object?[] { 0, items[0] });", "SortKey++;", "PANEF143")]
+    [InlineData("new System.IO.StringWriter().WriteLine(items[0]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("System.IO.TextWriter writer = new System.IO.StringWriter(); writer.Write(\"{1}\", new object?[] { 0, items[0] });", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var writer = System.IO.TextWriter.Null; writer.WriteLine(items[0]);", "SortKey++;", "")]
-    [InlineData("try { Console.WriteLine(items[0]); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PANEF143")]
+    [InlineData("try { Console.WriteLine(items[0]); } catch { }", "if (Environment.TickCount != 0) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
     public async Task TextOutputFormatting(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3706,7 +3706,7 @@ public sealed class ReadQueriesTests
                 Console.WriteLine(items[0]);
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel : ISpanFormattable
             {
                 public int SortKey { get; set; }
@@ -3719,14 +3719,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Struct copies have independent member storage and share element references")]
-    [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PANEF143")]
-    [InlineData("var copy = holder; copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("var copy = holder; copy.Model = new(); holder.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = holder; copy.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = holder; copy.Model = new(); copy.Model.SortKey++;", "")]
-    [InlineData("Holder copy = default; copy = holder; holder.Model = new(); copy.Model.SortKey++;", "PANEF143")]
+    [InlineData("Holder copy = default; copy = holder; holder.Model = new(); copy.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("ref var alias = ref holder; alias.Model = new(); holder.Model.SortKey++;", "")]
-    [InlineData("static void Clear(Holder value) => value.Model = new(); Clear(holder); holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("static void Clear(Holder value) => value.Model = new(); Clear(holder); holder.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("static void Clear(ref Holder value) => value.Model = new(); Clear(ref holder); holder.Model.SortKey++;", "")]
-    [InlineData("static void Replace(out Holder value) => value = new Holder { Model = new() }; Replace(out _); holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("static void Replace(out Holder value) => value = new Holder { Model = new() }; Replace(out _); holder.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("static void Replace(out Holder value) => value = new Holder { Model = new() }; Replace(out holder); holder.Model.SortKey++;", "")]
     public async Task StructMemberCopies(string statements, string expected)
     {
@@ -3745,16 +3745,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "LINQ extrema invoke the bound comparer when comparing multiple elements")]
-    [InlineData("_ = new[] { 1, 2 }.Min(comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.Max(comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.MinBy(value => value, comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.MaxBy(value => value, comparer);", "PANEF143")]
-    [InlineData("_ = new[] { 1, 2 }.AsQueryable().Max(comparer);", "PANEF143")]
+    [InlineData("_ = new[] { 1, 2 }.Min(comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.Max(comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.MinBy(value => value, comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.MaxBy(value => value, comparer);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1, 2 }.AsQueryable().Max(comparer);", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 1 }.AsQueryable().Max(comparer);", "")]
     [InlineData("_ = new[] { 1 }.Min(comparer);", "")]
     [InlineData("_ = Array.Empty<int>().MaxBy(value => value, comparer);", "")]
     [InlineData("_ = new[] { 1, 2 }.Max(Comparer<int>.Create((left, right) => left.CompareTo(right)));", "")]
-    [InlineData("_ = items.Max(Comparer<HeroReadModel>.Create((left, right) => ++left.SortKey));", "PANEF143")]
+    [InlineData("_ = items.Max(Comparer<HeroReadModel>.Create((left, right) => ++left.SortKey));", "PEFPERSISTENCE021")]
     public async Task ExtremumComparerCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3773,8 +3773,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Async LINQ extrema invoke the bound comparer")]
-    [InlineData("1, 2", "MinAsync(comparer)", "PANEF143")]
-    [InlineData("1, 2", "MaxByAsync(value => value, comparer)", "PANEF143")]
+    [InlineData("1, 2", "MinAsync(comparer)", "PEFPERSISTENCE021")]
+    [InlineData("1, 2", "MaxByAsync(value => value, comparer)", "PEFPERSISTENCE021")]
     [InlineData("1", "MinAsync(comparer)", "")]
     public async Task AsyncExtremumComparerCallbacks(string values, string extremum, string expected)
     {
@@ -3790,8 +3790,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Await observes effects of the bound source GetAwaiter method")]
-    [InlineData("await items[0];", "SortKey++;", "PANEF143")]
-    [InlineData("var alias = items[0]; await alias;", "SortKey++;", "PANEF143")]
+    [InlineData("await items[0];", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var alias = items[0]; await alias;", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("await items[0];", "_ = SortKey;", "")]
     [InlineData("await new HeroReadModel();", "SortKey++;", "")]
     public async Task SourceAwaiterAcquisition(string statements, string effect, string expected)
@@ -3826,7 +3826,7 @@ public sealed class ReadQueriesTests
                 await items[0];
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             internal static class HeroAwaiterExtensions
             {
@@ -3841,7 +3841,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "An incomplete awaiter preserves evidence of an independent returned sequence")]
     [InlineData("", "public void GetResult() { }", Sorted, "")]
-    [InlineData("public int IsCompleted => 1;", "public void GetResult() { }", Project, "PANEF143")]
+    [InlineData("public int IsCompleted => 1;", "public void GetResult() { }", Project, "PEFPERSISTENCE021")]
     [InlineData("public bool IsCompleted => true;", "", Sorted, "")]
     public async Task IncompleteAwaiterMembers(string completion, string result, string query, string expected)
     {
@@ -3867,9 +3867,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Custom await observes completion on the acquired awaiter")]
-    [InlineData("return true;", "SortKey++;", "", "PANEF143")]
-    [InlineData("SortKey++; return true;", "", "", "PANEF143")]
-    [InlineData("return false;", "", "SortKey++;", "PANEF143")]
+    [InlineData("return true;", "SortKey++;", "", "PEFPERSISTENCE021")]
+    [InlineData("SortKey++; return true;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("return false;", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("return true;", "", "SortKey++;", "")]
     [InlineData("return false;", "", "", "")]
     public async Task SourceAwaiterCompletion(string completed, string getResult, string onCompleted, string expected)
@@ -3898,16 +3898,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Caller handlers observe mutations before an exception from a custom awaiter")]
-    [InlineData("Change(); return this;", "return true;", "", "", "PANEF143")]
-    [InlineData("return this;", "Change(); return true;", "", "", "PANEF143")]
-    [InlineData("return this;", "return true;", "Change();", "", "PANEF143")]
-    [InlineData("return this;", "return false;", "", "Change();", "PANEF143")]
+    [InlineData("Change(); return this;", "return true;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "Change(); return true;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "return true;", "Change();", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "return false;", "", "Change();", "PEFPERSISTENCE021")]
     [InlineData("return this;", "return true;", "", "Change();", "")]
-    [InlineData("SortKey++; throw new Exception();", "return true;", "", "", "PANEF143")]
-    [InlineData("return this;", "SortKey++; throw new Exception();", "", "", "PANEF143")]
-    [InlineData("return this;", "return true;", "SortKey++; throw new Exception();", "", "PANEF143")]
-    [InlineData("return this;", "return false;", "", "if (continuation is not null) { SortKey++; throw new Exception(); }", "PANEF143")]
-    [InlineData("return this;", "return Choice;", "", "SortKey++;", "PANEF143")]
+    [InlineData("SortKey++; throw new Exception();", "return true;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "SortKey++; throw new Exception();", "", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "return true;", "SortKey++; throw new Exception();", "", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "return false;", "", "if (continuation is not null) { SortKey++; throw new Exception(); }", "PEFPERSISTENCE021")]
+    [InlineData("return this;", "return Choice;", "", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("return this;", "return Choice;", "", "", "")]
     public async Task CustomAwaiterExceptionalPaths(string acquire, string complete, string result, string register, string expected)
     {
@@ -3941,20 +3941,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Lifted read-model operations invoke the underlying method only for present operands")]
-    [InlineData("_ = known + known;", "PANEF143")]
+    [InlineData("_ = known + known;", "PEFPERSISTENCE021")]
     [InlineData("_ = known + missing;", "")]
     [InlineData("_ = missing + known;", "")]
     [InlineData("known += missing;", "")]
-    [InlineData("known += known;", "PANEF143")]
-    [InlineData("_ = -known;", "PANEF143")]
+    [InlineData("known += known;", "PEFPERSISTENCE021")]
+    [InlineData("_ = -known;", "PEFPERSISTENCE021")]
     [InlineData("_ = -missing;", "")]
-    [InlineData("_ = known++;", "PANEF143")]
-    [InlineData("_ = ++known;", "PANEF143")]
+    [InlineData("_ = known++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = ++known;", "PEFPERSISTENCE021")]
     [InlineData("_ = missing++;", "")]
-    [InlineData("_ = (int?)known;", "PANEF143")]
+    [InlineData("_ = (int?)known;", "PEFPERSISTENCE021")]
     [InlineData("_ = (int?)missing;", "")]
-    [InlineData("_ = -new Operand(items[0]);", "PANEF143")]
-    [InlineData("var value = new Operand(items[0]); Operand? copy = value; value = new Operand(new HeroReadModel()); _ = -copy;", "PANEF143")]
+    [InlineData("_ = -new Operand(items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("var value = new Operand(items[0]); Operand? copy = value; value = new Operand(new HeroReadModel()); _ = -copy;", "PEFPERSISTENCE021")]
     public async Task LiftedModelEffects(string operation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -3998,7 +3998,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Lifted operators read synthesized but respect explicitly initialized positional record properties")]
-    [InlineData("", "PANEF143")]
+    [InlineData("", "PEFPERSISTENCE021")]
     [InlineData("public HeroReadModel Model { get; } = new();", "")]
     public async Task LiftedRecordProperties(string property, string expected)
     {
@@ -4035,7 +4035,7 @@ public sealed class ReadQueriesTests
                 await items[0];
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel
             {
                 public int SortKey { get; set; }
@@ -4052,7 +4052,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Critical awaiters register the continuation through UnsafeOnCompleted")]
-    [InlineData("", "SortKey++;", "PANEF143")]
+    [InlineData("", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("SortKey++;", "", "")]
     public async Task CriticalAwaiterCompletion(string safeRegistration, string unsafeRegistration, string expected)
     {
@@ -4078,8 +4078,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "The result of a custom await comes from its bound GetResult")]
     [InlineData(Sorted + ".ToArray()", "")]
-    [InlineData(Project + ".ToArray()", "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }", "PANEF143,PANEF145")]
+    [InlineData(Project + ".ToArray()", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task QueryAwaiterCompletion(string result, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4136,7 +4136,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A closed generic awaitable uses the continuation of the bound awaiter")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task ClosedGenericAwaiter(string model, string expected)
     {
@@ -4173,20 +4173,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Value-type fields and properties preserve the references of nested members")]
-    [InlineData("var box = new Box { Value = holder }; box.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = new Holder { Model = items[0] } }; box.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Property = holder }; box.Property.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; box.Nested.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; box.Nested.Value.Model = new(); copy.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = new Holder { Model = items[0] } }; box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Property = holder }; box.Property.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; box.Nested.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; box.Nested.Value.Model = new(); copy.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; var copy = box.Nested; copy.Value.Model = new(); box.Nested.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var box = new Box { Value = holder }; var copy = box.Value; copy.Model = new(); copy.Model.SortKey++;", "")]
-    [InlineData("var box = new Box { Value = holder }; holder.Model = new(); box.Value.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; holder.Model = new(); box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var box = new Box { Value = holder }; box.Value = new Holder { Model = new() }; box.Value.Model.SortKey++;", "")]
     [InlineData("var box = new Box { Nested = new Outer { Value = holder } }; box.Nested = new Outer { Value = new Holder { Model = new() } }; box.Nested.Value.Model.SortKey++;", "")]
-    [InlineData("var box = new Box { Value = holder }; var other = box; other.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = holder }; static void Edit(Holder value) => value.Model.SortKey++; Edit(box.Value);", "PANEF143")]
-    [InlineData("var box = new Box { Value = holder }; static void Clear(Holder value) => value.Model = new(); Clear(box.Value); box.Value.Model.SortKey++;", "PANEF143")]
-    [InlineData("var box = new Box { Value = holder }; ref var alias = ref box.Value; alias.Model.SortKey++;", "PANEF143")]
+    [InlineData("var box = new Box { Value = holder }; var other = box; other.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = holder }; static void Edit(Holder value) => value.Model.SortKey++; Edit(box.Value);", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = holder }; static void Clear(Holder value) => value.Model = new(); Clear(box.Value); box.Value.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var box = new Box { Value = holder }; ref var alias = ref box.Value; alias.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var box = new Box { Value = holder }; ref var alias = ref box.Value; alias.Model = new(); box.Value.Model.SortKey++;", "")]
     [InlineData("var box = new Box { Value = holder }; static void Clear(ref Holder value) => value.Model = new(); Clear(ref box.Value); box.Value.Model.SortKey++;", "")]
     public async Task NestedStructMemberCopies(string statements, string expected)
@@ -4214,14 +4214,14 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Assignments through a conditional struct reference merge possible member values")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData(Sorted, "", true)]
-    [InlineData(Project, "PANEF143", true)]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145", true)]
+    [InlineData(Project, "PEFPERSISTENCE021", true)]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022", true)]
     [InlineData(Sorted, "", false, true)]
-    [InlineData(Project, "PANEF143", false, true)]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145", false, true)]
+    [InlineData(Project, "PEFPERSISTENCE021", false, true)]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022", false, true)]
     public async Task ConditionalStructMemberCopies(string replacement, string expected, bool memberOnly = false, bool deconstruct = false)
     {
         var value = $"new Holder {{ Query = {replacement} }}";
@@ -4241,9 +4241,9 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Struct member assignments preserve the original value across possible receivers")]
     [InlineData("selected.Payload = first.Payload;", "")]
-    [InlineData("selected.Payload = second.Payload;", "PANEF143")]
+    [InlineData("selected.Payload = second.Payload;", "PEFPERSISTENCE021")]
     [InlineData("(selected.Payload, choice) = (first.Payload, false);", "")]
-    [InlineData("(selected.Payload, choice) = (second.Payload, false);", "PANEF143")]
+    [InlineData("(selected.Payload, choice) = (second.Payload, false);", "PEFPERSISTENCE021")]
     public async Task ConditionalStructFieldReceivers(string assignment, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4263,8 +4263,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Assignments through a conditional tuple reference merge each possible component")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task ConditionalTupleMemberCopies(string replacement, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4281,18 +4281,18 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A tuple component retains the returned sequence's ordering and mapping")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task TupleSequenceComponentEvidence(string sequence, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read() {{ var tuple = (Query: {sequence}, Marker: 0); return tuple.Query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Replacing a tuple drops evidence for a query supplied by a caller")]
-    [InlineData("tuple = supplied;", "PANEF143,PANEF145")]
-    [InlineData("tuple = choice ? supplied : tuple;", "PANEF143,PANEF145")]
+    [InlineData("tuple = supplied;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("tuple = choice ? supplied : tuple;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("tuple = choice ? (" + Sorted + ", 1) : tuple;", "")]
-    [InlineData("tuple = choice ? (" + Project + ", 1) : tuple;", "PANEF143")]
+    [InlineData("tuple = choice ? (" + Project + ", 1) : tuple;", "PEFPERSISTENCE021")]
     public async Task UnknownTupleReplacement(string statement, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4307,8 +4307,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A tuple value is captured before subsequent arguments while a ref follows storage")]
     [InlineData("ReadCopy(choice ? first : second, Replace())", "")]
-    [InlineData("ReadRef(ref (choice ? ref first : ref second), Replace())", "PANEF143")]
-    [InlineData("ReadIn(in first, Replace())", "PANEF143")]
+    [InlineData("ReadRef(ref (choice ? ref first : ref second), Replace())", "PEFPERSISTENCE021")]
+    [InlineData("ReadIn(in first, Replace())", "PEFPERSISTENCE021")]
     [InlineData("ReadIn(in first, 0)", "")]
     [InlineData("ReadIn((first.Query, 0), Replace())", "")]
     public async Task ConditionalTupleArgument(string call, string expected)
@@ -4348,7 +4348,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A source helper can mutate its model when a scalar ref has no tracked storage")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task SourceHelperWithRefScalarField(string value, string expected)
     {
@@ -4367,10 +4367,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Using statements preserve the actual receiver of source disposal")]
-    [InlineData("using (items[0]) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
-    [InlineData("using var first = items[0]; return items;", "public void Dispose() => SortKey++;", "PANEF143")]
-    [InlineData("IDisposable disposable = items[0]; using (disposable) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
-    [InlineData("using (items[0]) { return items; }", "void IDisposable.Dispose() => SortKey++;", "PANEF143")]
+    [InlineData("using (items[0]) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("using var first = items[0]; return items;", "public void Dispose() => SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IDisposable disposable = items[0]; using (disposable) { } return items;", "void IDisposable.Dispose() => SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("using (items[0]) { return items; }", "void IDisposable.Dispose() => SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("using (items[0]) { } return items;", "public void Dispose() => _ = SortKey;", "")]
     [InlineData("using (new HeroReadModel()) { } return items;", "public void Dispose() => SortKey++;", "")]
     public async Task SourceDisposalEffects(string statements, string implementation, string expected)
@@ -4389,7 +4389,7 @@ public sealed class ReadQueriesTests
                 await using var first = items[0];
                 return items;
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed partial record HeroReadModel : IAsyncDisposable
             {
                 public int SortKey { get; set; }
@@ -4403,7 +4403,7 @@ public sealed class ReadQueriesTests
     {
         await AnalyzeAsync("""
             public HeroReadModel[] Read(bool choice) => WrongSorter.ApplySorting(HeroMapper.ProjectTo(Query), SortingParameters.None).ToArray();
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed record OtherReadModel : IReadModel;
             internal sealed class WrongSorter : IReadModelSorting<OtherReadModel>
             {
@@ -4415,9 +4415,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Branch assignments and unused calls are tracked separately")]
-    [InlineData("if (choice) query = " + Project + ";", "PANEF143")]
+    [InlineData("if (choice) query = " + Project + ";", "PEFPERSISTENCE021")]
     [InlineData("if (choice) query = " + Sorted + ";", "")]
-    [InlineData("if (choice) query = " + Project + "; else query = " + Project + "; _ = " + Sorted + ";", "PANEF143")]
+    [InlineData("if (choice) query = " + Project + "; else query = " + Project + "; _ = " + Sorted + ";", "PEFPERSISTENCE021")]
     public async Task Assignments(string branch, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4433,7 +4433,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Async wrappers and pagination preserve sorting and mapping evidence")]
     [InlineData("Task<HeroReadModel[]>", "Task.FromResult(" + Sorted + ".ToArray())", "")]
     [InlineData("ValueTask<Result<HeroReadModel[]>>", "new(Result.Success(" + Sorted + ".ToArray()))", "")]
-    [InlineData("Result<HeroReadModel[]>", "Result.Success(" + Project + ".ToArray())", "PANEF143")]
+    [InlineData("Result<HeroReadModel[]>", "Result.Success(" + Project + ".ToArray())", "PEFPERSISTENCE021")]
     [InlineData("Result<HeroReadModel[]>", "Result.Failure<HeroReadModel[]>(Array.Empty<Error>())", "")]
     [InlineData("Task<PaginationResult<HeroReadModel>>", "GetPagedResultAsync<HeroReadModel, HeroMapper, HeroSorter>(Query, default!, SortingParameters.None, default)", "")]
     [InlineData("CursorPaginationResult<HeroReadModel>", "CursorPaginationResult<HeroReadModel>.Empty(5)", "")]
@@ -4543,7 +4543,7 @@ public sealed class ReadQueriesTests
         var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(compilation.RemoveReferences(runtime).AddReferences(library),
             new PersistenceWorkspace.Configuration(["query"]), compile: true);
 
-        Assert.Equal(["PANEF143", "PANEF145", "PANEF145", "PANEF145", "PANEF145"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE021", "PEFPERSISTENCE022", "PEFPERSISTENCE022", "PEFPERSISTENCE022", "PEFPERSISTENCE022"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Fact(DisplayName = "An unrelated same-named repository helper cannot establish projection")]
@@ -4552,7 +4552,7 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync("""
             public HeroReadModel? Read(bool choice) => GetByIdAsync<HeroReadModel>(choice);
             private static HeroReadModel GetByIdAsync<T>(bool choice) where T : class => new();
-            """, "PANEF145");
+            """, "PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "Constructed source helpers retain matching mapper and sorter contracts")]
@@ -4583,21 +4583,21 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synchronous parallel calls observe their callbacks before returning")]
-    [InlineData("Parallel.Invoke(() => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke(actions);", "PANEF143")]
-    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke([.. actions]);", "PANEF143")]
-    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions, () => { }]; Parallel.Invoke([.. group]);", "PANEF143")]
-    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions]; Parallel.Invoke([.. group, .. group]);", "PANEF143")]
-    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action Reset() { actions = []; return () => { }; } Parallel.Invoke([.. actions, Reset()]);", "PANEF143")]
+    [InlineData("Parallel.Invoke(() => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke(actions);", "PEFPERSISTENCE021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke([.. actions]);", "PEFPERSISTENCE021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions, () => { }]; Parallel.Invoke([.. group]);", "PEFPERSISTENCE021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions]; Parallel.Invoke([.. group, .. group]);", "PEFPERSISTENCE021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action Reset() { actions = []; return () => { }; } Parallel.Invoke([.. actions, Reset()]);", "PEFPERSISTENCE021")]
     [InlineData("Action[] actions = []; Action Reset() { actions = [() => { query = " + Project + "; }]; return () => { }; } Parallel.Invoke([.. actions, Reset()]);", "")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] unused = [.. actions];", "")]
-    [InlineData("Action action = () => { query = " + Project + "; }; Action[] actions = [action]; action = () => { }; Parallel.Invoke(actions);", "PANEF143")]
-    [InlineData("Parallel.Invoke(() => { query = " + Project + "; }, () => { });", "PANEF143")]
+    [InlineData("Action action = () => { query = " + Project + "; }; Action[] actions = [action]; action = () => { }; Parallel.Invoke(actions);", "PEFPERSISTENCE021")]
+    [InlineData("Parallel.Invoke(() => { query = " + Project + "; }, () => { });", "PEFPERSISTENCE021")]
     [InlineData("Parallel.Invoke(() => { }, () => { });", "")]
-    [InlineData("Parallel.For(0, 2, _ => { query = " + Project + "; });", "PANEF143")]
+    [InlineData("Parallel.For(0, 2, _ => { query = " + Project + "; });", "PEFPERSISTENCE021")]
     [InlineData("Parallel.For(0, 0, _ => { query = " + Project + "; });", "")]
-    [InlineData("Parallel.ForEach(new[] { 0, 1 }, _ => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("var items = query.ToList(); Parallel.ForEach(items, item => item.SortKey++); query = items.AsQueryable();", "PANEF143")]
+    [InlineData("Parallel.ForEach(new[] { 0, 1 }, _ => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var items = query.ToList(); Parallel.ForEach(items, item => item.SortKey++); query = items.AsQueryable();", "PEFPERSISTENCE021")]
     public async Task SynchronousParallelCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4615,7 +4615,7 @@ public sealed class ReadQueriesTests
     {
         await AnalyzeAsync("""
             public HeroReadModel Read(bool choice) => new Wrapper();
-            """, "PANEF145", """
+            """, "PEFPERSISTENCE022", """
             internal readonly record struct Wrapper
             {
                 public static implicit operator HeroReadModel(Wrapper wrapper) => new();
@@ -4626,9 +4626,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Explicit implementations and async iterator elements are verified")]
     [InlineData("await foreach (var item in " + Sorted + ".AsAsyncEnumerable()) yield return item;", "")]
     [InlineData("await foreach (var item in " + Sorted + ".AsAsyncEnumerable().WithCancellation(default).ConfigureAwait(false)) yield return item;", "")]
-    [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable().ConfigureAwait(false)) yield return item;", "PANEF143")]
-    [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable()) yield return item;", "PANEF143")]
-    [InlineData("yield return new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable().ConfigureAwait(false)) yield return item;", "PEFPERSISTENCE021")]
+    [InlineData("await foreach (var item in " + Project + ".AsAsyncEnumerable()) yield return item;", "PEFPERSISTENCE021")]
+    [InlineData("yield return new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task AsyncSequence(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -4642,8 +4642,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Cleanup propagates only the query changes it actually makes")]
     [InlineData("try { GC.KeepAlive(choice); } finally { GC.KeepAlive(choice); }", "")]
     [InlineData("using (var disposable = new System.IO.MemoryStream()) { GC.KeepAlive(choice); }", "")]
-    [InlineData("try { GC.KeepAlive(choice); } finally { query = " + Project + "; }", "PANEF143")]
-    [InlineData("try { GC.KeepAlive(choice); } finally { if (choice) query = " + Project + "; }", "PANEF143")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { query = " + Project + "; }", "PEFPERSISTENCE021")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { if (choice) query = " + Project + "; }", "PEFPERSISTENCE021")]
     [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } finally { query = " + Sorted + "; }", "")]
     public async Task Cleanup(string cleanup, string expected)
     {
@@ -4661,62 +4661,62 @@ public sealed class ReadQueriesTests
     [InlineData("return new List<HeroReadModel>(" + Sorted + ");", "")]
     [InlineData("return new List<HeroReadModel>();", "")]
     [InlineData("return new List<HeroReadModel>(4);", "")]
-    [InlineData("return new List<HeroReadModel> { new HeroReadModel() };", "PANEF143,PANEF145")]
-    [InlineData("return new List<HeroReadModel>(" + Sorted + ") { new HeroReadModel() };", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); list.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); list[0] = new HeroReadModel(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); ICollection<HeroReadModel> alias = list; alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); var alias = choice ? list : new List<HeroReadModel>(); alias.Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array); return array;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.Shuffle(array); return array;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Random.Shared.Shuffle(alias.AsSpan()); return array;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> shuffle = Random.Shared.Shuffle; shuffle(array); return array;", "PANEF143")]
+    [InlineData("return new List<HeroReadModel> { new HeroReadModel() };", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("return new List<HeroReadModel>(" + Sorted + ") { new HeroReadModel() };", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); list.Add(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); list[0] = new HeroReadModel(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); ICollection<HeroReadModel> alias = list; alias.Add(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); var alias = choice ? list : new List<HeroReadModel>(); alias.Add(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array); return array;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.Shuffle(array); return array;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Random.Shared.Shuffle(alias.AsSpan()); return array;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> shuffle = Random.Shared.Shuffle; shuffle(array); return array;", "PEFPERSISTENCE021")]
     [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.Shuffle(new HeroReadModel[2]); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.GetItems(new HeroReadModel[1], array.AsSpan()); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.GetItems(new HeroReadModel[1], array.AsSpan()); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var array = " + Sorted + ".ToArray(); _ = Random.Shared.GetItems(array.AsSpan(), 1); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); try { Random.Shared.GetItems(Array.Empty<HeroReadModel>(), array.AsSpan()); } catch (ArgumentException) { } return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Random.Shared.GetItems(new HeroReadModel[1], array.AsSpan(0, 0)); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel()); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(destinationArray: array, sourceArray: new HeroReadModel[1], length: 1); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Array.ConstrainedCopy(new HeroReadModel[1], 0, alias, 0, 1); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); new HeroReadModel[1].CopyTo(array, 0); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel()); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(destinationArray: array, sourceArray: new HeroReadModel[1], length: 1); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; Array.ConstrainedCopy(new HeroReadModel[1], 0, alias, 0, 1); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); new HeroReadModel[1].CopyTo(array, 0); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Fill(array, new HeroReadModel(), 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(new HeroReadModel[1], array, 0L); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(new HeroReadModel[1], array, 1L); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(new HeroReadModel[1], array, 1L); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.ConstrainedCopy(new HeroReadModel[1], 0, array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Reverse(array, 0, 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(array, 0, 0); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(new int[array.Length], array); return array;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); new int[array.Length].AsSpan().Sort(array.AsSpan()); return array;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(array, items: (HeroReadModel[]?)null, Comparer<HeroReadModel>.Create((x, y) => 0)); return array;", "PANEF143")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(new int[array.Length], array); return array;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); new int[array.Length].AsSpan().Sort(array.AsSpan()); return array;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Sort(array, items: (HeroReadModel[]?)null, Comparer<HeroReadModel>.Create((x, y) => 0)); return array;", "PEFPERSISTENCE021")]
     [InlineData("var array = " + Sorted + ".ToArray(); new List<HeroReadModel> { new() }.CopyTo(0, array, 0, 0); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array, 0, choice ? 0 : 1); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); array.SetValue(new HeroReadModel(), 0); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Array alias = array; alias.SetValue(index: 0L, value: new HeroReadModel()); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Action<object?, int> set = array.SetValue; set(new HeroReadModel(), 0); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array.Clear(array, 0, choice ? 0 : 1); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); array.SetValue(new HeroReadModel(), 0); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Array alias = array; alias.SetValue(index: 0L, value: new HeroReadModel()); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Action<object?, int> set = array.SetValue; set(new HeroReadModel(), 0); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var array = " + Sorted + ".ToArray(); var other = new HeroReadModel[1]; Action<object?, int> set = other.SetValue; set(new HeroReadModel(), 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); new HeroReadModel[1].SetValue(new HeroReadModel(), 0); return array;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); Array.Copy(array, new HeroReadModel[1], 1); return array;", "")]
-    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; new List<HeroReadModel> { new() }.CopyTo(array); return alias;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); ICollection<HeroReadModel> values = new List<HeroReadModel> { new() }; values.CopyTo(array, 0); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> copy = new List<HeroReadModel> { new() }.CopyTo; copy(array); return array;", "PANEF143,PANEF145")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var alias = array; new List<HeroReadModel> { new() }.CopyTo(array); return alias;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); ICollection<HeroReadModel> values = new List<HeroReadModel> { new() }; values.CopyTo(array, 0); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); Action<HeroReadModel[]> copy = new List<HeroReadModel> { new() }.CopyTo; copy(array); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); list.CopyTo(new HeroReadModel[10]); return list.ToArray();", "")]
-    [InlineData("var list = " + Sorted + ".ToList(); list.Reverse(); return list;", "PANEF143")]
-    [InlineData("var array = " + Sorted + ".ToArray(); array[0] = new HeroReadModel(); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); (array[0], choice) = (new HeroReadModel(), false); return array;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); (list[0], choice) = (new HeroReadModel(), false); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); try { GC.KeepAlive(choice); } finally { list.Insert(0, new HeroReadModel()); } return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list.Add(new HeroReadModel()); }", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); list.Reverse(); return list;", "PEFPERSISTENCE021")]
+    [InlineData("var array = " + Sorted + ".ToArray(); array[0] = new HeroReadModel(); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); (array[0], choice) = (new HeroReadModel(), false); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); (list[0], choice) = (new HeroReadModel(), false); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); try { GC.KeepAlive(choice); } finally { list.Insert(0, new HeroReadModel()); } return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list.Add(new HeroReadModel()); }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); try { return list; } finally { list = new List<HeroReadModel>(); }", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var unused = new List<HeroReadModel>(); unused.Add(new HeroReadModel()); return list;", "")]
-    [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).Add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; view.Insert(0, new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; Func<object?, int> add = view.Add; _ = add(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).Add(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; view.Insert(0, new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); System.Collections.IList view = list; Func<object?, int> add = view.Add; _ = add(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); ((System.Collections.IList)list).RemoveAt(0); return list;", "")]
-    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); alias.Add(new()); return items;", "PANEF143,PANEF145")]
-    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); items.Reverse(); return alias;", "PANEF143")]
+    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); alias.Add(new()); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); items.Reverse(); return alias;", "PEFPERSISTENCE021")]
     [InlineData("List<HeroReadModel> items; var alias = items = " + Sorted + ".ToList(); alias = []; alias.Add(new()); return items;", "")]
     [InlineData("return [.." + Sorted + "];", "")]
     public async Task Mutations(string statements, string expected)
@@ -4725,36 +4725,36 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Writes through span and memory views invalidate aliases of the backing array")]
-    [InlineData("items.AsSpan()[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("var view = items.AsSpan().Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("items.AsMemory().Slice(0, 1).Span[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; MemoryMarshal.AsMemory(view).Span[0] = new();", "PANEF143,PANEF145")]
-    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; var writable = MemoryMarshal.AsMemory(view).Slice(0, 1); writable.Span[0] = new();", "PANEF143,PANEF145")]
+    [InlineData("items.AsSpan()[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var view = items.AsSpan().Slice(0, 1); view[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("items.AsMemory().Slice(0, 1).Span[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; MemoryMarshal.AsMemory(view).Span[0] = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; var writable = MemoryMarshal.AsMemory(view).Slice(0, 1); writable.Span[0] = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = new HeroReadModel[1]; MemoryMarshal.AsMemory(view).Span[0] = new();", "")]
-    [InlineData("new Span<HeroReadModel>(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("new Memory<HeroReadModel>(length: 1, array: items, start: 0).Span[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("new Span<HeroReadModel>(items)[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("new Memory<HeroReadModel>(length: 1, array: items, start: 0).Span[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("new Memory<HeroReadModel>(length: 1, array: new HeroReadModel[1], start: 0).Span[0] = new HeroReadModel();", "")]
-    [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PANEF143,PANEF145")]
-    [InlineData("items.AsSpan().Replace(items[0], new HeroReadModel());", "PANEF143,PANEF145")]
-    [InlineData("MemoryExtensions.Replace(newValue: new HeroReadModel(), oldValue: items[0], span: alias.AsSpan());", "PANEF143,PANEF145")]
-    [InlineData("ReadOnlySpan<HeroReadModel> source = new HeroReadModel[items.Length]; source.Replace(items.AsSpan(), new(), new());", "PANEF143,PANEF145")]
+    [InlineData("Span<HeroReadModel> view = items; view[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("items.AsSpan().Fill(new HeroReadModel());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("items.AsSpan().Replace(items[0], new HeroReadModel());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("MemoryExtensions.Replace(newValue: new HeroReadModel(), oldValue: items[0], span: alias.AsSpan());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ReadOnlySpan<HeroReadModel> source = new HeroReadModel[items.Length]; source.Replace(items.AsSpan(), new(), new());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("ReadOnlySpan<HeroReadModel> source = items; source.Replace(new HeroReadModel[items.Length], items[0], new());", "")]
-    [InlineData("new HeroReadModel[] { new() }.AsSpan().CopyTo(items);", "PANEF143,PANEF145")]
-    [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsSpan());", "PANEF143,PANEF145")]
-    [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsMemory());", "PANEF143,PANEF145")]
-    [InlineData("MemoryExtensions.CopyTo(destination: items.AsSpan(), source: new HeroReadModel[] { new() });", "PANEF143,PANEF145")]
-    [InlineData("var source = new HeroReadModel[1]; Action<Span<HeroReadModel>> copy = source.CopyTo; copy(items.AsSpan());", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[] { new() }.AsSpan().CopyTo(items);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsSpan());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("new HeroReadModel[] { new() }.CopyTo(items.AsMemory());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("MemoryExtensions.CopyTo(destination: items.AsSpan(), source: new HeroReadModel[] { new() });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var source = new HeroReadModel[1]; Action<Span<HeroReadModel>> copy = source.CopyTo; copy(items.AsSpan());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("items.CopyTo(new HeroReadModel[items.Length].AsSpan());", "")]
     [InlineData("items.CopyTo(new HeroReadModel[items.Length].AsMemory());", "")]
     [InlineData("Action<Span<HeroReadModel>> copy = items.CopyTo; copy(new HeroReadModel[items.Length].AsSpan());", "")]
-    [InlineData("new HeroReadModel[items.Length].AsMemory().CopyTo(items.AsMemory());", "PANEF143,PANEF145")]
-    [InlineData("ReadOnlyMemory<HeroReadModel> source = new HeroReadModel[items.Length]; _ = source.TryCopyTo(items.AsMemory());", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel[items.Length].AsMemory().CopyTo(items.AsMemory());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> source = new HeroReadModel[items.Length]; _ = source.TryCopyTo(items.AsMemory());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("items.AsMemory().CopyTo(new HeroReadModel[items.Length]);", "")]
-    [InlineData("items.AsSpan().Reverse();", "PANEF143")]
+    [InlineData("items.AsSpan().Reverse();", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel[1].AsSpan()[0] = new HeroReadModel();", "")]
-    [InlineData("Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, items.AsSpan());", "PANEF143,PANEF145")]
-    [InlineData("Random.Shared.GetItems<HeroReadModel>(destination: alias.AsSpan(), choices: new HeroReadModel[] { new() });", "PANEF143,PANEF145")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, items.AsSpan());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("Random.Shared.GetItems<HeroReadModel>(destination: alias.AsSpan(), choices: new HeroReadModel[] { new() });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("Random.Shared.GetItems<HeroReadModel>(items, new HeroReadModel[1].AsSpan());", "")]
     [InlineData("_ = Random.Shared.GetItems<HeroReadModel>(items, length: 1);", "")]
     [InlineData("Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, items.AsSpan(0, 0));", "")]
@@ -4765,26 +4765,26 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Writing a projected element can change the order of its collection")]
-    [InlineData("items[0].SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("var element = items[0]; element.SortKey++;", "PANEF143")]
-    [InlineData("var element = items.First(); element.SortKey += 1;", "PANEF143")]
-    [InlineData("var element = items.AsQueryable().First(); element.SortKey += 1;", "PANEF143")]
-    [InlineData("var element = items.AsQueryable().SingleOrDefault(); element!.SortKey++;", "PANEF143")]
+    [InlineData("items[0].SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("var element = items[0]; element.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var element = items.First(); element.SortKey += 1;", "PEFPERSISTENCE021")]
+    [InlineData("var element = items.AsQueryable().First(); element.SortKey += 1;", "PEFPERSISTENCE021")]
+    [InlineData("var element = items.AsQueryable().SingleOrDefault(); element!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var query = " + Sorted + "; var element = query.First(); element.SortKey++; items = query.ToArray();", "")]
-    [InlineData("var alias = items.AsSpan(); alias[0].SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("var list = items.ToList(); list[0].SortKey = int.MaxValue; items = list.ToArray();", "PANEF143")]
-    [InlineData("var list = items.ToList(); list.ForEach(item => item.SortKey = -item.SortKey); items = list.ToArray();", "PANEF143")]
-    [InlineData("Array.ForEach(items, item => { var alias = item; alias.SortKey++; });", "PANEF143")]
-    [InlineData("_ = items.Any(item => { item.SortKey++; return true; });", "PANEF143")]
-    [InlineData("_ = items.Aggregate((accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PANEF143")]
+    [InlineData("var alias = items.AsSpan(); alias[0].SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("var list = items.ToList(); list[0].SortKey = int.MaxValue; items = list.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var list = items.ToList(); list.ForEach(item => item.SortKey = -item.SortKey); items = list.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("Array.ForEach(items, item => { var alias = item; alias.SortKey++; });", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.Any(item => { item.SortKey++; return true; });", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.Aggregate((accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Aggregate(new HeroReadModel(), (accumulator, item) => { accumulator.SortKey++; return accumulator; });", "")]
-    [InlineData("_ = items.Aggregate(seed: items[0], func: (accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PANEF143")]
+    [InlineData("_ = items.Aggregate(seed: items[0], func: (accumulator, item) => { accumulator.SortKey++; return accumulator; });", "PEFPERSISTENCE021")]
     [InlineData("var list = items.ToList(); list.ForEach(item => { var copy = item with { SortKey = 0 }; copy.SortKey++; }); items = list.ToArray();", "")]
     [InlineData("var element = items[0] with { SortKey = 0 }; element.SortKey++;", "")]
     [InlineData("new HeroReadModel().SortKey = int.MaxValue;", "")]
-    [InlineData("var sampled = new HeroReadModel[1]; Random.Shared.GetItems<HeroReadModel>(items, sampled.AsSpan()); sampled[0].SortKey++;", "PANEF143")]
+    [InlineData("var sampled = new HeroReadModel[1]; Random.Shared.GetItems<HeroReadModel>(items, sampled.AsSpan()); sampled[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var sampled = new HeroReadModel[1]; Random.Shared.GetItems<HeroReadModel>(new HeroReadModel[] { new() }, sampled.AsSpan()); sampled[0].SortKey++;", "")]
-    [InlineData("var copy = Enumerable.Reverse(items).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = Enumerable.Reverse(items).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     public async Task ElementMemberWrites(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
@@ -4792,11 +4792,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Reference aliases can change the order of their original collection")]
-    [InlineData("ISortKey element = items[0]; element.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("SortableReadModel element = items[0]; element.SortKey++;", "PANEF143")]
-    [InlineData("((ISortKey)items.First()).SortKey++;", "PANEF143")]
-    [InlineData("ISortKey element = items.ToList()[0]; update(element);", "PANEF143")]
-    [InlineData("ISortKey element = choice ? items[0] : new HeroReadModel(); element.SortKey++;", "PANEF143")]
+    [InlineData("ISortKey element = items[0]; element.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("SortableReadModel element = items[0]; element.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("((ISortKey)items.First()).SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("ISortKey element = items.ToList()[0]; update(element);", "PEFPERSISTENCE021")]
+    [InlineData("ISortKey element = choice ? items[0] : new HeroReadModel(); element.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("ISortKey element = new HeroReadModel(); element.SortKey++; update(element);", "")]
     [InlineData("var list = items.ToList(); list.Capacity++;", "")]
     public async Task ElementReferenceAliases(string statements, string expected)
@@ -4810,12 +4810,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Nested reference members can change ordering through their owning elements")]
-    [InlineData("var details = items[0].Details; details.SortKey++;", "PANEF143")]
-    [InlineData("var details = items[0].DetailField; details.SortKey++;", "PANEF143")]
-    [InlineData("var detail = items[0].Details.Inner; detail.SortKey++;", "PANEF143")]
-    [InlineData("var item = items[0]; var details = item.Details; item = new(); details.SortKey++;", "PANEF143")]
-    [InlineData("var details = choice ? items[0].Details : new HeroDetails(); details.SortKey++;", "PANEF143")]
-    [InlineData("var details = items.ToList()[0].Details; update(details);", "PANEF143")]
+    [InlineData("var details = items[0].Details; details.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var details = items[0].DetailField; details.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var detail = items[0].Details.Inner; detail.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var item = items[0]; var details = item.Details; item = new(); details.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var details = choice ? items[0].Details : new HeroDetails(); details.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var details = items.ToList()[0].Details; update(details);", "PEFPERSISTENCE021")]
     [InlineData("var details = new HeroReadModel().Details; details.SortKey++; update(details);", "")]
     [InlineData("var other = " + Sorted + ".ToArray(); var details = other[0].Details; details.SortKey++;", "")]
     [InlineData("var list = items.ToList(); list.Capacity++;", "")]
@@ -4838,14 +4838,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Unresolved callbacks can change the order of shared reference elements")]
-    [InlineData("items.ForEach(update);", "PANEF143")]
-    [InlineData("Array.ForEach(items.ToArray(), update);", "PANEF143")]
-    [InlineData("_ = items.Any(match);", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(items); copy.ForEach(update);", "PANEF143")]
-    [InlineData("Action<HeroReadModel> callback = choice ? update : item => { }; items.ForEach(callback);", "PANEF143")]
-    [InlineData("Action<HeroReadModel> callback = item => { }; callback += update; items.ForEach(callback);", "PANEF143")]
-    [InlineData("Action<Action<HeroReadModel>> each = items.ForEach; each(update);", "PANEF143")]
-    [InlineData("items.ForEach(UpdateKey);", "PANEF143")]
+    [InlineData("items.ForEach(update);", "PEFPERSISTENCE021")]
+    [InlineData("Array.ForEach(items.ToArray(), update);", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.Any(match);", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(items); copy.ForEach(update);", "PEFPERSISTENCE021")]
+    [InlineData("Action<HeroReadModel> callback = choice ? update : item => { }; items.ForEach(callback);", "PEFPERSISTENCE021")]
+    [InlineData("Action<HeroReadModel> callback = item => { }; callback += update; items.ForEach(callback);", "PEFPERSISTENCE021")]
+    [InlineData("Action<Action<HeroReadModel>> each = items.ForEach; each(update);", "PEFPERSISTENCE021")]
+    [InlineData("items.ForEach(UpdateKey);", "PEFPERSISTENCE021")]
     [InlineData("new List<HeroReadModel>().ForEach(update);", "")]
     [InlineData("var other = " + Sorted + ".ToList(); other.ForEach(update);", "")]
     [InlineData("items.ForEach(item => _ = item.SortKey);", "")]
@@ -4865,23 +4865,23 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Shallow copies share projected elements and keep independent storage")]
-    [InlineData("var copy = items.ToArray(); copy[0].SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("var copy = items.ToArray(); items[0].SortKey = int.MaxValue; items = copy;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(items); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = (HeroReadModel[])items.Clone(); var second = copy.ToList(); second[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items[1..]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("HeroReadModel[] copy = [.. items]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("HeroReadModel[] copy = [items[0]]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { items[0] }; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[,] { { items[0] } }; copy[0, 0].SortKey++;", "PANEF143")]
-    [InlineData("var model = items.First(); IReadOnlyList<HeroReadModel> copy = [model]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("HeroReadModel[] copy = [.. new[] { new HeroReadModel() }, items[0]]; copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel> { items[0] }; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToArray(); copy[0].SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToArray(); items[0].SortKey = int.MaxValue; items = copy;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(items); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = (HeroReadModel[])items.Clone(); var second = copy.ToList(); second[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items[1..]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel[] copy = [.. items]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel[] copy = [items[0]]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { items[0] }; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[,] { { items[0] } }; copy[0, 0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var model = items.First(); IReadOnlyList<HeroReadModel> copy = [model]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel[] copy = [.. new[] { new HeroReadModel() }, items[0]]; copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel> { items[0] }; copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("HeroReadModel[] copy = [items[0]]; copy[0] = new();", "")]
     [InlineData("var copy = new[] { new HeroReadModel() }; copy[0].SortKey++;", "")]
-    [InlineData("var other = " + Sorted + ".ToArray(); var copy = new List<HeroReadModel>(other) { items[0] }; copy[^1].SortKey++;", "PANEF143")]
-    [InlineData("var filtered = Array.FindAll(items, item => true); filtered[0].SortKey++;", "PANEF143")]
-    [InlineData("var list = items.ToList(); var filtered = list.FindAll(item => true); filtered[0].SortKey++;", "PANEF143")]
+    [InlineData("var other = " + Sorted + ".ToArray(); var copy = new List<HeroReadModel>(other) { items[0] }; copy[^1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var filtered = Array.FindAll(items, item => true); filtered[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var list = items.ToList(); var filtered = list.FindAll(item => true); filtered[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var filtered = Array.FindAll(items, item => true); filtered[0] = new();", "")]
     [InlineData("var copy = items.ToArray(); copy[0] = new();", "")]
     [InlineData("var copy = items.ToArray(); items[0] = new(); items = copy;", "")]
@@ -4893,14 +4893,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection additions share reference elements with their source")]
-    [InlineData("var copy = new List<HeroReadModel>(); copy.Add(items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("ICollection<HeroReadModel> copy = new List<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(); Action<HeroReadModel> add = copy.Add; add(items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(); copy.Insert(item: items[0], index: 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(); copy.AddRange(items); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel>(); copy.InsertRange(collection: new[] { items[0] }, index: 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.UnionWith(items); copy.First().SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Add(items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("ICollection<HeroReadModel> copy = new List<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(); Action<HeroReadModel> add = copy.Add; add(items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.Insert(item: items[0], index: 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.AddRange(items); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel>(); copy.InsertRange(collection: new[] { items[0] }, index: 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.Add(items[0]); copy.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HashSet<HeroReadModel>(); copy.UnionWith(items); copy.First().SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new List<HeroReadModel>(); copy.Add(items[0]); copy[0] = new();", "")]
     [InlineData("var copy = new List<HeroReadModel>(); copy.Add(new()); copy[0].SortKey++;", "")]
     public async Task CollectionAdditionOrigins(string statements, string expected)
@@ -4910,14 +4910,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Assigning a reference element shares it between the original and destination storage")]
-    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("IList<HeroReadModel> copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HeroReadModel[1]; copy[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref copy[0]; destination = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HeroReadModel[1]; copy.AsSpan()[0] = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref MemoryMarshal.GetArrayDataReference(copy); destination = items[0]; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new HeroReadModel[2]; (copy[0], copy[1]) = (items[0], items[1]); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[^1] = items[0]; copy[^1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IList<HeroReadModel> copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HeroReadModel[1]; copy[0] = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref copy[0]; destination = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HeroReadModel[1]; copy.AsSpan()[0] = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HeroReadModel[1]; ref var destination = ref MemoryMarshal.GetArrayDataReference(copy); destination = items[0]; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new HeroReadModel[2]; (copy[0], copy[1]) = (items[0], items[1]); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new List<HeroReadModel> { new() }; copy[^1] = items[0]; copy[^1].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new List<HeroReadModel> { new() }; copy[0] = items[0]; copy[0] = new();", "")]
     [InlineData("var copy = new HeroReadModel[1]; copy[0] = new(); copy[0].SortKey++;", "")]
     public async Task CollectionAssignmentOrigins(string statements, string expected)
@@ -4927,18 +4927,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Bulk writes share reference elements without sharing collection storage")]
-    [InlineData("Array.Copy(items, copy, items.Length); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("Array.ConstrainedCopy(destinationArray: copy, destinationIndex: 0, sourceArray: items, sourceIndex: 0, length: items.Length); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("items.CopyTo(copy, 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("Action<Array, int> write = items.CopyTo; write(copy, 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("items.AsSpan().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).TryCopyTo(copy); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("items.AsMemory().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("items.ToList().CopyTo(copy); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("Array.Fill(copy, items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("copy.AsSpan().Fill(items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("copy.SetValue(items[0], 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("((ReadOnlySpan<HeroReadModel>)items).Replace(copy, items[0], new()); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("Array.Copy(items, copy, items.Length); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Array.ConstrainedCopy(destinationArray: copy, destinationIndex: 0, sourceArray: items, sourceIndex: 0, length: items.Length); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("items.CopyTo(copy, 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Action<Array, int> write = items.CopyTo; write(copy, 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("items.AsSpan().CopyTo(copy); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = ((ReadOnlySpan<HeroReadModel>)items).TryCopyTo(copy); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("items.AsMemory().CopyTo(copy); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("items.ToList().CopyTo(copy); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Array.Fill(copy, items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("copy.AsSpan().Fill(items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("copy.SetValue(items[0], 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("((ReadOnlySpan<HeroReadModel>)items).Replace(copy, items[0], new()); copy[1].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("Array.Copy(items, copy, items.Length); copy[0] = new();", "")]
     [InlineData("Array.Copy(items, copy, 0); Array.Fill(copy, new HeroReadModel()); copy[0].SortKey++;", "")]
     public async Task BulkCollectionTransferOrigins(string statements, string expected)
@@ -4948,18 +4948,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Queue and stack retrieval operations retain the stored reference origins")]
-    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.Peek().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Queue<HeroReadModel>(items); var item = copy.Dequeue(); item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Peek().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Pop().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryDequeue(out var item)) item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPop(out var item)) item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Queue<HeroReadModel>(); copy.Enqueue(items[0]); copy.Dequeue().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(); copy.Push(items[0]); copy.Peek().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Stack<HeroReadModel>(items); Func<HeroReadModel> pop = copy.Pop; pop().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.ToArray()[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.Peek().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); var item = copy.Dequeue(); item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Peek().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Pop().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); if (copy.TryDequeue(out var item)) item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPeek(out var item)) item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); if (copy.TryPop(out var item)) item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Queue<HeroReadModel>(); copy.Enqueue(items[0]); copy.Dequeue().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(); copy.Push(items[0]); copy.Peek().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Stack<HeroReadModel>(items); Func<HeroReadModel> pop = copy.Pop; pop().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Queue<HeroReadModel>(items); copy.ToArray()[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new Stack<HeroReadModel>(items); copy.Pop();", "")]
     [InlineData("var copy = new Queue<HeroReadModel>(); copy.Enqueue(new()); copy.Dequeue().SortKey++;", "")]
     public async Task QueueStackElementOrigins(string statements, string expected)
@@ -4972,22 +4972,22 @@ public sealed class ReadQueriesTests
     [InlineData("return new Queue<HeroReadModel>(" + Project + ").Peek();", "")]
     [InlineData("return new Stack<HeroReadModel>(" + Project + ").Pop();", "")]
     [InlineData("var copy = new Stack<HeroReadModel>(" + Project + "); return copy.TryPop(out var value) ? value : null;", "")]
-    [InlineData("var copy = new Queue<HeroReadModel>(" + Project + "); copy.Enqueue(new()); return copy.Peek();", "PANEF145")]
-    [InlineData("var copy = new Stack<HeroReadModel>(new[] { new HeroReadModel() }); return copy.Peek();", "PANEF145")]
+    [InlineData("var copy = new Queue<HeroReadModel>(" + Project + "); copy.Enqueue(new()); return copy.Peek();", "PEFPERSISTENCE022")]
+    [InlineData("var copy = new Stack<HeroReadModel>(new[] { new HeroReadModel() }); return copy.Peek();", "PEFPERSISTENCE022")]
     public async Task QueueStackElementMapping(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read() {{ {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Dictionary values retain references returned during materialization")]
-    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("IReadOnlyDictionary<int, HeroReadModel> copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToDictionary(item => item.SortKey); if (copy.TryGetValue(value: out var item, key: 1)) item.SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.Values.First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.First().Value.SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToDictionary(elementSelector: item => item, keySelector: item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToDictionary(item => item.SortKey, item => choice ? item : new HeroReadModel()); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 1 }.ToDictionary(key => key, key => items[0]); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IReadOnlyDictionary<int, HeroReadModel> copy = items.ToDictionary(item => item.SortKey); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); if (copy.TryGetValue(value: out var item, key: 1)) item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.Values.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy.First().Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToDictionary(elementSelector: item => item, keySelector: item => item.SortKey); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToDictionary(item => item.SortKey, item => choice ? item : new HeroReadModel()); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 1 }.ToDictionary(key => key, key => items[0]); copy[1].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.ToDictionary(item => item.SortKey, item => new HeroReadModel()); copy[1].SortKey++;", "")]
     [InlineData("var copy = items.ToDictionary(item => item.SortKey); copy[1] = new();", "")]
     public async Task DictionaryValueOrigins(string statements, string expected)
@@ -5003,13 +5003,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dictionary additions and copies retain the references of inserted values")]
-    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("IDictionary<int, HeroReadModel> copy = new Dictionary<int, HeroReadModel>(); copy.Add(value: items[0], key: 0); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new SortedDictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); Action<int, HeroReadModel> add = copy.Add; add(0, items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); _ = copy.TryAdd(0, items[0]); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new Dictionary<int, HeroReadModel>(items.ToDictionary(item => item.SortKey)); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IDictionary<int, HeroReadModel> copy = new Dictionary<int, HeroReadModel>(); copy.Add(value: items[0], key: 0); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new SortedDictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); Action<int, HeroReadModel> add = copy.Add; add(0, items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(); _ = copy.TryAdd(0, items[0]); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new Dictionary<int, HeroReadModel>(items.ToDictionary(item => item.SortKey)); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, items[0]); copy[0] = new();", "")]
     [InlineData("var copy = new Dictionary<int, HeroReadModel>(); copy.Add(0, new()); copy[0].SortKey++;", "")]
     public async Task DictionaryAdditionOrigins(string statements, string expected)
@@ -5031,16 +5031,16 @@ public sealed class ReadQueriesTests
     [InlineData("var values = await " + Project + ".ToDictionaryAsync(item => item.GetHashCode(), item => item); return values[0];", "")]
     [InlineData("var values = await " + Project + ".AsAsyncEnumerable().ToDictionaryAsync((item, token) => ValueTask.FromResult(0), (item, token) => ValueTask.FromResult(item)); return values[0];", "")]
     [InlineData("var pending = " + Project + ".AsAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode()); var values = await pending; return values[0];", "")]
-    [InlineData("var values = await " + Project + ".AsAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode(), item => new HeroReadModel()); return values[0];", "PANEF145")]
-    [InlineData("var values = await new[] { new HeroReadModel() }.ToAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode()); return values[0];", "PANEF145")]
+    [InlineData("var values = await " + Project + ".AsAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode(), item => new HeroReadModel()); return values[0];", "PEFPERSISTENCE022")]
+    [InlineData("var values = await new[] { new HeroReadModel() }.ToAsyncEnumerable().ToDictionaryAsync(item => item.GetHashCode()); return values[0];", "PEFPERSISTENCE022")]
     public async Task AsyncDictionaryLookupMapping(string statements, string expected)
     {
         await AnalyzeAsync($"public async Task<HeroReadModel> Read() {{ {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Completed dictionary materialization can share the source collection's reference values")]
-    [InlineData("var copy = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item.SortKey); copy[1].SortKey++;", "PANEF143")]
-    [InlineData("var copy = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item.SortKey, item => item); copy[1].SortKey++;", "PANEF143")]
+    [InlineData("var copy = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item.SortKey); copy[1].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item.SortKey, item => item); copy[1].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item.SortKey, item => new HeroReadModel()); copy[1].SortKey++;", "")]
     public async Task AsyncDictionaryValueOrigins(string statements, string expected)
     {
@@ -5049,12 +5049,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Retrieving and removing dictionary values preserve the origins of shared references")]
-    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PANEF143")]
-    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(value: out var removed, key: 1)) removed.SortKey++;", "PANEF143")]
-    [InlineData("IDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PANEF143")]
-    [InlineData("IReadOnlyDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.GetValueOrDefault(1) is { } value) value.SortKey++;", "PANEF143")]
-    [InlineData("var values = items.ToDictionary(item => item.SortKey); var value = values.GetValueOrDefault(1); if (value is not null) value.SortKey++;", "PANEF143")]
-    [InlineData("var values = new Dictionary<int, HeroReadModel>(); values.GetValueOrDefault(1, items[0]).SortKey++;", "PANEF143")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); if (values.Remove(value: out var removed, key: 1)) removed.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.Remove(1, out var removed)) removed.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IReadOnlyDictionary<int, HeroReadModel> values = items.ToDictionary(item => item.SortKey); if (values.GetValueOrDefault(1) is { } value) value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var values = items.ToDictionary(item => item.SortKey); var value = values.GetValueOrDefault(1); if (value is not null) value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var values = new Dictionary<int, HeroReadModel>(); values.GetValueOrDefault(1, items[0]).SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var values = items.ToDictionary(item => item.SortKey); values.Remove(1, out _);", "")]
     [InlineData("var values = items.ToDictionary(item => item.SortKey, item => new HeroReadModel()); if (values.Remove(1, out var removed)) removed.SortKey++;", "")]
     public async Task DictionaryReturnedValuesOrigins(string statements, string expected)
@@ -5070,9 +5070,9 @@ public sealed class ReadQueriesTests
     [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "")]
     [InlineData("return values.GetValueOrDefault(0) switch { HeroReadModel matched => matched, _ => null };", "")]
     [InlineData("if (values.GetValueOrDefault(0) is HeroReadModel matched) return matched; return null;", "")]
-    [InlineData("return values.GetValueOrDefault(0, new HeroReadModel());", "PANEF145")]
-    [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : null;", "PANEF145")]
-    [InlineData("return values.GetValueOrDefault(0);", "PANEF145", true)]
+    [InlineData("return values.GetValueOrDefault(0, new HeroReadModel());", "PEFPERSISTENCE022")]
+    [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : null;", "PEFPERSISTENCE022")]
+    [InlineData("return values.GetValueOrDefault(0);", "PEFPERSISTENCE022", true)]
     [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "", true)]
     public async Task DictionaryReturnedValuesMapping(string statements, string expected, bool valueModel = false)
     {
@@ -5081,18 +5081,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Keyed collections keep references to keys separate from their values")]
-    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.Keys.First().SortKey++;", "PANEF143")]
-    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.First().Key.SortKey++;", "PANEF143")]
-    [InlineData("var map = items.ToDictionary(item => item, _ => 0); foreach (var pair in map) pair.Key.SortKey++;", "PANEF143")]
-    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys.ToArray(); keys[0].SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<HeroReadModel, int>(items.ToDictionary(item => item, _ => 0)); map.Keys.First().SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<HeroReadModel, int>(); var keys = map.Keys; map.Add(items[0], 0); keys.First().SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<HeroReadModel, int>(); map[items[0]] = 0; map.Keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.Keys.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); map.First().Key.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); foreach (var pair in map) pair.Key.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys.ToArray(); keys[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(items.ToDictionary(item => item, _ => 0)); map.Keys.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(); var keys = map.Keys; map.Add(items[0], 0); keys.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<HeroReadModel, int>(); map[items[0]] = 0; map.Keys.First().SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var map = items.ToDictionary(item => item, _ => new HeroReadModel()); map.Values.First().SortKey++;", "")]
     [InlineData("var map = items.ToDictionary(item => new HeroReadModel(), item => item); map.Keys.First().SortKey++;", "")]
-    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys; map = new(); keys.First().SortKey++;", "PANEF143")]
-    [InlineData("var lookup = items.ToLookup(item => item, _ => 0); lookup.First().Key.SortKey++;", "PANEF143")]
-    [InlineData("var map = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item, _ => 0); map.Keys.First().SortKey++;", "PANEF143")]
+    [InlineData("var map = items.ToDictionary(item => item, _ => 0); var keys = map.Keys; map = new(); keys.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var lookup = items.ToLookup(item => item, _ => 0); lookup.First().Key.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = await items.ToAsyncEnumerable().ToDictionaryAsync(item => item, _ => 0); map.Keys.First().SortKey++;", "PEFPERSISTENCE021")]
     public async Task KeyedCollectionKeysOrigins(string statements, string expected)
     {
         var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
@@ -5105,17 +5105,17 @@ public sealed class ReadQueriesTests
     [InlineData(Project + ".ToDictionary(item => item, _ => 0).First().Key", "")]
     [InlineData(Project + ".ToLookup(item => item, _ => 0).First().Key", "")]
     [InlineData("(choice ? " + Project + ".ToDictionary(item => item, _ => 0) : " + Project + ".ToDictionary(item => item, _ => 1)).Keys.First()", "")]
-    [InlineData(Project + ".ToDictionary(item => new HeroReadModel(), item => item).Keys.First()", "PANEF145")]
+    [InlineData(Project + ".ToDictionary(item => new HeroReadModel(), item => item).Keys.First()", "PEFPERSISTENCE022")]
     public async Task KeyedCollectionKeysMapping(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) => {expression};", expected);
     }
 
     [Theory(DisplayName = "Repeat retains the reference origins of the repeated element")]
-    [InlineData("var copy = Enumerable.Repeat(items[0], 1).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("Enumerable.Repeat(count: 2, element: items[0]).First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = await AsyncEnumerable.Repeat(items[0], 1).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("_ = Enumerable.Repeat(items[0], 1).AsQueryable().Where(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("var copy = Enumerable.Repeat(items[0], 1).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Enumerable.Repeat(count: 2, element: items[0]).First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = await AsyncEnumerable.Repeat(items[0], 1).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.Repeat(items[0], 1).AsQueryable().Where(item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("Enumerable.Repeat(new HeroReadModel(), 1).First().SortKey++;", "")]
     [InlineData("Enumerable.Repeat(items[0], 0).Concat(new[] { new HeroReadModel() }).First().SortKey++;", "")]
     [InlineData("Enumerable.Repeat(new HeroReadModel(), 1).DefaultIfEmpty(items[0]).First().SortKey++;", "")]
@@ -5129,20 +5129,20 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Repeat preserves mapping of the repeated values and accepts an empty result")]
     [InlineData("HeroReadModel", "Enumerable.Repeat(" + Project + ".First(), 1).First()", "")]
-    [InlineData("HeroReadModel", "Enumerable.Repeat(new HeroReadModel(), 1).First()", "PANEF145")]
+    [InlineData("HeroReadModel", "Enumerable.Repeat(new HeroReadModel(), 1).First()", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "Enumerable.Repeat(new HeroReadModel(), 0).ToArray()", "")]
-    [InlineData("HeroReadModel[]", "Enumerable.Repeat(" + Project + ".First(), 1).ToArray()", "PANEF143")]
+    [InlineData("HeroReadModel[]", "Enumerable.Repeat(" + Project + ".First(), 1).ToArray()", "PEFPERSISTENCE021")]
     public async Task RepeatedElementMapping(string type, string expression, string expected)
     {
         await AnalyzeAsync($"public {type} Read() => {expression};", expected);
     }
 
     [Theory(DisplayName = "Append and Prepend preserve the owner of an added reference element")]
-    [InlineData("var copy = Array.Empty<HeroReadModel>().Append(items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = Array.Empty<HeroReadModel>().Prepend(element: items[0]).ToList(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().Append(items[0]).First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = Array.Empty<HeroReadModel>().AsQueryable().Append(items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = await Array.Empty<HeroReadModel>().ToAsyncEnumerable().Prepend(items[0]).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().Append(items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().Prepend(element: items[0]).ToList(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().Append(items[0]).First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = Array.Empty<HeroReadModel>().AsQueryable().Append(items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = await Array.Empty<HeroReadModel>().ToAsyncEnumerable().Prepend(items[0]).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = Array.Empty<HeroReadModel>().Append(new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
     public async Task AppendedElementOrigins(string statements, string expected)
     {
@@ -5152,12 +5152,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "GroupBy output selectors obtain reference origins from group keys and elements")]
-    [InlineData("var copy = items.GroupBy(item => 0, (key, group) => group.First()).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.GroupBy(item => item, _ => 0, (key, group) => key).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.GroupBy(item => item, (key, group) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.GroupBy(item => 0, (key, group) => group.First()).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.GroupBy(item => item, _ => 0, (key, group) => key).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.GroupBy(item => item, (key, group) => items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.GroupBy(item => item, (key, group) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
     [InlineData("var copy = items.GroupBy(item => item, _ => new HeroReadModel(), (key, group) => group.First()).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var copy = await items.ToAsyncEnumerable().GroupBy(item => 0, (key, group) => group.First()).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = await items.ToAsyncEnumerable().GroupBy(item => 0, (key, group) => group.First()).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     public async Task GroupResultOrigins(string statements, string expected)
     {
         var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
@@ -5169,7 +5169,7 @@ public sealed class ReadQueriesTests
     [InlineData("new[] { 0 }.GroupBy(item => item, (key, group) => " + Project + ".First()).First()", "")]
     [InlineData("items.GroupBy(item => 0, (key, group) => group.First()).First()", "")]
     [InlineData("items.GroupBy(item => item, _ => 0, (key, group) => key).First()", "")]
-    [InlineData("items.GroupBy(item => 0, _ => new HeroReadModel(), (key, group) => group.First()).First()", "PANEF145")]
+    [InlineData("items.GroupBy(item => 0, _ => new HeroReadModel(), (key, group) => group.First()).First()", "PEFPERSISTENCE022")]
     public async Task GroupResultMapping(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read() {{ var items = {Project}.ToArray(); return {expression}; }}", expected);
@@ -5178,8 +5178,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Chunks preserve the evidence for their original elements")]
     [InlineData("HeroReadModel", Project + ".AsEnumerable().Chunk(2).First()[0]", "")]
     [InlineData("HeroReadModel[]", Sorted + ".AsEnumerable().Chunk(2).First()", "")]
-    [InlineData("HeroReadModel[]", Project + ".AsEnumerable().Chunk(2).First()", "PANEF143")]
-    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Chunk(2).First()[0]", "PANEF145")]
+    [InlineData("HeroReadModel[]", Project + ".AsEnumerable().Chunk(2).First()", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel", "new[] { new HeroReadModel() }.Chunk(2).First()[0]", "PEFPERSISTENCE022")]
     [InlineData("async Task<HeroReadModel>", "(await " + Project + ".AsAsyncEnumerable().Chunk(2).FirstAsync())[0]", "")]
     public async Task ChunkElementMapping(string type, string expression, string expected)
     {
@@ -5187,15 +5187,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Chunks share element references and keep their array slots independent")]
-    [InlineData("items.Chunk(2).First()[0].SortKey++;", "PANEF143")]
-    [InlineData("var chunk = items.Chunk(2).First(); chunk[0].SortKey++;", "PANEF143")]
+    [InlineData("items.Chunk(2).First()[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var chunk = items.Chunk(2).First(); chunk[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var chunk = items.Chunk(2).First(); chunk[0] = new();", "")]
-    [InlineData("foreach (var chunk in items.Chunk(2)) chunk[0].SortKey++;", "PANEF143")]
-    [InlineData("(await items.ToAsyncEnumerable().Chunk(2).FirstAsync())[0].SortKey++;", "PANEF143")]
-    [InlineData("_ = items.Chunk(2).Select(chunk => ++chunk[0].SortKey).ToArray();", "PANEF143")]
+    [InlineData("foreach (var chunk in items.Chunk(2)) chunk[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("(await items.ToAsyncEnumerable().Chunk(2).FirstAsync())[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.Chunk(2).Select(chunk => ++chunk[0].SortKey).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = items.Chunk(2).Select(chunk => chunk[0]).ToArray();", "")]
     [InlineData("_ = items.Chunk(2).Select(chunk => { chunk[0] = new(); return chunk; }).ToArray();", "")]
-    [InlineData("_ = items.Chunk(2).AsQueryable().Select(chunk => chunk[0].Change()).ToArray();", "PANEF143")]
+    [InlineData("_ = items.Chunk(2).AsQueryable().Select(chunk => chunk[0].Change()).ToArray();", "PEFPERSISTENCE021")]
     public async Task ChunkElementOrigins(string statements, string expected)
     {
         var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
@@ -5204,19 +5204,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Tuple literals retain the references of their individual components")]
-    [InlineData("var pair = (Model: items[0], Other: 0); pair.Model.SortKey++;", "PANEF143")]
-    [InlineData("var pair = (0, items[0]); pair.Item2.SortKey++;", "PANEF143")]
-    [InlineData("var pair = ((Model: items[0], Other: 0), 1); pair.Item1.Model.SortKey++;", "PANEF143")]
-    [InlineData("var pair = (Model: items[0], Other: 0); var (model, _) = pair; model.SortKey++;", "PANEF143")]
-    [InlineData("var pair = choice ? (Model: items[0], Other: 0) : (Model: new HeroReadModel(), Other: 1); pair.Model.SortKey++;", "PANEF143")]
+    [InlineData("var pair = (Model: items[0], Other: 0); pair.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pair = (0, items[0]); pair.Item2.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pair = ((Model: items[0], Other: 0), 1); pair.Item1.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pair = (Model: items[0], Other: 0); var (model, _) = pair; model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pair = choice ? (Model: items[0], Other: 0) : (Model: new HeroReadModel(), Other: 1); pair.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var pair = (Model: items[0], Other: new HeroReadModel()); pair.Other.SortKey++;", "")]
     [InlineData("var pair = (Model: items[0], Other: 0); pair.Model = new(); pair.Model.SortKey++;", "")]
-    [InlineData("var pair = (Model: items[0], Other: 0); var copy = pair; copy.Model = new(); pair.Model.SortKey++;", "PANEF143")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); tuple.Rest.Item1.SortKey++;", "PANEF143")]
+    [InlineData("var pair = (Model: items[0], Other: 0); var copy = pair; copy.Model = new(); pair.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); tuple.Rest.Item1.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, new HeroReadModel()); tuple.Rest.Item1.SortKey++;", "")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); var tail = tuple.Rest; tail.Item1.SortKey++;", "PANEF143")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); var tail = tuple.Rest; tail.Item1.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); tuple.Rest.Item1 = new(); tuple.Item8.SortKey++;", "")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); var tail = tuple.Rest; tail.Item1 = new(); tuple.Item8.SortKey++;", "PANEF143")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, items[0]); var tail = tuple.Rest; tail.Item1 = new(); tuple.Item8.SortKey++;", "PEFPERSISTENCE021")]
     public async Task LiteralTupleOrigins(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} return items; }}", expected,
@@ -5225,15 +5225,15 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Tuple literal reads and writes keep their own projection evidence")]
     [InlineData("var pair = (Model: " + Project + ".First(), Other: 0); return pair.Model;", "")]
-    [InlineData("var pair = (Model: " + Project + ".First(), Other: 0); pair.Model = new(); return pair.Model;", "PANEF145")]
-    [InlineData("var pair = (Model: " + Project + ".First(), Other: new HeroReadModel()); return pair.Other;", "PANEF145")]
+    [InlineData("var pair = (Model: " + Project + ".First(), Other: 0); pair.Model = new(); return pair.Model;", "PEFPERSISTENCE022")]
+    [InlineData("var pair = (Model: " + Project + ".First(), Other: new HeroReadModel()); return pair.Other;", "PEFPERSISTENCE022")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, Model: " + Project + ".First()); return tuple.Item8;", "")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, Model: " + Project + ".First()); return tuple.Rest.Item1;", "")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, " + Project + ".First()); return tuple.Rest.Rest.Item1;", "")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, new HeroReadModel(), " + Project + ".First()); return tuple.Rest.Item1;", "PANEF145")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, new HeroReadModel(), " + Project + ".First()); return tuple.Rest.Item1;", "PEFPERSISTENCE022")]
     [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, " + Project + ".First()); var tail = tuple.Rest; return tail.Item1;", "")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, " + Project + ".First()); tuple.Rest.Item1 = new(); return tuple.Item8;", "PANEF145")]
-    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, " + Project + ".First()); var other = (0, 1, 2, 3, 4, 5, 6, new HeroReadModel()); tuple.Rest = other.Rest; return tuple.Item8;", "PANEF145")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, " + Project + ".First()); tuple.Rest.Item1 = new(); return tuple.Item8;", "PEFPERSISTENCE022")]
+    [InlineData("var tuple = (0, 1, 2, 3, 4, 5, 6, " + Project + ".First()); var other = (0, 1, 2, 3, 4, 5, 6, new HeroReadModel()); tuple.Rest = other.Rest; return tuple.Item8;", "PEFPERSISTENCE022")]
     public async Task LiteralTupleMapping(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read() {{ {body} }}", expected);
@@ -5256,11 +5256,11 @@ public sealed class ReadQueriesTests
                 tuple.Rest = Sample.External.Values.Choose(tuple.Rest, new ValueTuple<HeroReadModel>(new()));
                 return tuple.Item8;
             }
-            """, "PANEF145", references: reference);
+            """, "PEFPERSISTENCE022", references: reference);
     }
 
     [Theory(DisplayName = "Replacing the tail of an aliased tuple joins the evidence of each possible owner")]
-    [InlineData("new HeroReadModel()", "PANEF145")]
+    [InlineData("new HeroReadModel()", "PEFPERSISTENCE022")]
     [InlineData(Project + ".First()", "")]
     public async Task AliasedTupleTailReplacement(string replacement, string expected)
     {
@@ -5284,18 +5284,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Tuple Zip keeps the references of its individual inputs separate")]
-    [InlineData("new[] { 0 }.Zip(items).First().Second.SortKey++;", "PANEF143")]
-    [InlineData("var pair = new[] { 0 }.Zip(items).First(); pair.Item2.SortKey++;", "PANEF143")]
-    [InlineData("Enumerable.Zip(third: items, second: new[] { 0 }, first: new[] { 0 }).First().Third.SortKey++;", "PANEF143")]
+    [InlineData("new[] { 0 }.Zip(items).First().Second.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pair = new[] { 0 }.Zip(items).First(); pair.Item2.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Enumerable.Zip(third: items, second: new[] { 0 }, first: new[] { 0 }).First().Third.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("new[] { new HeroReadModel() }.Zip(items).First().First.SortKey++;", "")]
-    [InlineData("var pairs = new[] { 0 }.Zip(items).ToArray(); pairs[0].Second.SortKey++;", "PANEF143")]
-    [InlineData("var pairs = new[] { 0 }.Zip(items).ToList(); pairs[0].Second.SortKey++;", "PANEF143")]
-    [InlineData("new[] { 0 }.Zip(items).OrderBy(pair => pair.First).First().Second.SortKey++;", "PANEF143")]
-    [InlineData("new[] { 0 }.Zip(items).Where(pair => pair.First == 0).First().Second.SortKey++;", "PANEF143")]
-    [InlineData("var (_, item) = new[] { 0 }.Zip(items).First(); item.SortKey++;", "PANEF143")]
-    [InlineData("new[] { 0 }.Zip(items).Select(pair => pair.Second).First().SortKey++;", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.AsQueryable().Zip(items).Where(pair => Change(pair.Second)).ToArray();", "PANEF143")]
-    [InlineData("(await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable()).FirstAsync()).Second.SortKey++;", "PANEF143")]
+    [InlineData("var pairs = new[] { 0 }.Zip(items).ToArray(); pairs[0].Second.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var pairs = new[] { 0 }.Zip(items).ToList(); pairs[0].Second.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { 0 }.Zip(items).OrderBy(pair => pair.First).First().Second.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { 0 }.Zip(items).Where(pair => pair.First == 0).First().Second.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var (_, item) = new[] { 0 }.Zip(items).First(); item.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("new[] { 0 }.Zip(items).Select(pair => pair.Second).First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.AsQueryable().Zip(items).Where(pair => Change(pair.Second)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("(await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable()).FirstAsync()).Second.SortKey++;", "PEFPERSISTENCE021")]
     public async Task TupleZipOrigins(string statements, string expected)
     {
         var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
@@ -5306,7 +5306,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Tuple Zip reads the mapping evidence of the selected input")]
     [InlineData("return new[] { 0 }.Zip(items).First().Second;", "")]
-    [InlineData("return items.Zip(new[] { new HeroReadModel() }).First().Second;", "PANEF145")]
+    [InlineData("return items.Zip(new[] { new HeroReadModel() }).First().Second;", "PEFPERSISTENCE022")]
     [InlineData("var (_, item) = new[] { 0 }.Zip(items).First(); return item;", "")]
     [InlineData("return new[] { 0 }.Zip(items).ToArray()[0].Second;", "")]
     public async Task TupleZipMapping(string body, string expected)
@@ -5315,14 +5315,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Zip and join result selectors determine the exposed references")]
-    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.Zip(items, (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }.Select(_ => items[0]), (left, right) => right).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.Zip(items, (left, right) => right).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.Zip(new[] { 0 }.Select(_ => items[0]), (left, right) => right).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.Zip(new[] { 0 }, (left, right) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var copy = items.Join(new[] { 0 }, left => 0, right => 0, (left, right) => left).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.GroupJoin(items, left => 0, right => 0, (left, right) => right.First()).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = items.Join(new[] { 0 }, left => 0, right => 0, (left, right) => left).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.GroupJoin(items, left => 0, right => 0, (left, right) => right.First()).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.Join(new[] { 0 }, left => left, right => new HeroReadModel(), (left, right) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable(), (left, right) => right).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Zip(items.ToAsyncEnumerable(), (left, right) => right).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.Zip(new[] { 0 }, (left, right) => items[0]);", "")]
     public async Task ZippedReturnedElementOrigins(string statements, string expected)
     {
@@ -5333,7 +5333,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Zip and join results use the result selector's projection evidence")]
     [InlineData("new[] { 0 }.Zip(items, (left, right) => right).First()", "")]
-    [InlineData("items.Zip(new[] { 0 }, (left, right) => new HeroReadModel()).First()", "PANEF145")]
+    [InlineData("items.Zip(new[] { 0 }, (left, right) => new HeroReadModel()).First()", "PEFPERSISTENCE022")]
     [InlineData("items.Join(new[] { 0 }, left => 0, right => 0, (left, right) => left).First()", "")]
     [InlineData("new[] { 0 }.GroupJoin(items, left => 0, right => 0, (left, right) => right.First()).First()", "")]
     public async Task ZippedReturnedElementMapping(string expression, string expected)
@@ -5342,14 +5342,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "SelectMany retains the actual references returned by its collection and result selectors")]
-    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.SelectMany(_ => new[] { items[0] }).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items, (_, item) => item).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.SelectMany(_ => new[] { 0 }, (item, _) => item).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => new[] { items[0] }).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.SelectMany(_ => items, (_, item) => item).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.SelectMany(_ => new[] { 0 }, (item, _) => item).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new[] { 0 }.SelectMany(_ => items, (_, _) => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
     [InlineData("var copy = items.SelectMany(_ => new[] { new HeroReadModel() }).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var copy = new[] { 0 }.AsQueryable().SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable()).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.AsQueryable().SelectMany(_ => items).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable()).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.SelectMany(_ => items);", "")]
     public async Task FlattenedReturnedElementOrigins(string statements, string expected)
     {
@@ -5361,25 +5361,25 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Flattening uses the mapping evidence of the actual elements")]
     [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items).First();", "")]
     [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items, (_, item) => item).First();", "")]
-    [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items, (_, _) => new HeroReadModel()).First();", "PANEF145")]
-    [InlineData("IEnumerable<HeroReadModel>", "return new[] { 0 }.SelectMany(_ => items);", "PANEF143")]
-    [InlineData("IAsyncEnumerable<HeroReadModel>", "return new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable());", "PANEF143")]
+    [InlineData("HeroReadModel", "return new[] { 0 }.SelectMany(_ => items, (_, _) => new HeroReadModel()).First();", "PEFPERSISTENCE022")]
+    [InlineData("IEnumerable<HeroReadModel>", "return new[] { 0 }.SelectMany(_ => items);", "PEFPERSISTENCE021")]
+    [InlineData("IAsyncEnumerable<HeroReadModel>", "return new[] { 0 }.ToAsyncEnumerable().SelectMany(_ => items.ToAsyncEnumerable());", "PEFPERSISTENCE021")]
     public async Task FlattenedReturnedElementMapping(string type, string statements, string expected)
     {
         await AnalyzeAsync($"public {type} Read() {{ var items = {Project}.ToArray(); {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Materialized Select results retain the reference origins returned by their selectors")]
-    [InlineData("var copy = new[] { 0 }.Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.Select((_, index) => items[index]).ToList(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.Select(item => choice ? item : new HeroReadModel()).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var copy = new[] { 0 }.Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.Select((_, index) => items[index]).ToList(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.Select(item => choice ? item : new HeroReadModel()).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.Select(item => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var select = new[] { 0 }.Select(_ => items[0]); select.First().SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.AsQueryable().Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = new[] { 0 }.Order().AsQueryable().Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var select = new[] { 0 }.Select(_ => items[0]); select.First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.AsQueryable().Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new[] { 0 }.Order().AsQueryable().Select(_ => items[0]).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new[] { 0 }.Order().AsQueryable().Select(_ => new HeroReadModel()).ToArray(); copy[0].SortKey++;", "")]
-    [InlineData("var query = items.AsQueryable().Select(item => item).Where(item => Change(item)); _ = query.ToArray();", "PANEF143")]
-    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]).ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("var query = items.AsQueryable().Select(item => item).Where(item => Change(item)); _ = query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var copy = await new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]).ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.Select(_ => items[0]);", "")]
     public async Task SelectReturnedElementOrigins(string statements, string expected)
     {
@@ -5392,23 +5392,23 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Actual selected values establish mapping independently of identity ordering")]
     [InlineData("HeroReadModel", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]).First();", "")]
     [InlineData("HeroReadModel[]", "return " + Sorted + ".AsEnumerable().Select(item => item).ToArray();", "")]
-    [InlineData("HeroReadModel[]", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]).ToArray();", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]);", "PANEF143")]
-    [InlineData("IAsyncEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]);", "PANEF143")]
-    [InlineData("HeroReadModel", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => choice ? items[0] : new HeroReadModel()).First();", "PANEF145")]
+    [InlineData("HeroReadModel[]", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("IAsyncEnumerable<HeroReadModel>", "var items = " + Project + ".ToArray(); return new[] { 0 }.ToAsyncEnumerable().Select(_ => items[0]);", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel", "var items = " + Project + ".ToArray(); return new[] { 0 }.Select(_ => choice ? items[0] : new HeroReadModel()).First();", "PEFPERSISTENCE022")]
     public async Task SelectReturnedElementMapping(string type, string statements, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Explicit fallback values keep their reference origins when read from a sequence")]
-    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).First()", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().AsQueryable().DefaultIfEmpty(defaultValue: items[0]).First()", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().FirstOrDefault(defaultValue: items[0])", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().LastOrDefault(items[0])", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().SingleOrDefault(items[0])", "PANEF143")]
-    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).ToArray()[0]", "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.FirstOrDefault(item => false, defaultValue: items[0])", "PANEF143")]
+    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).First()", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().AsQueryable().DefaultIfEmpty(defaultValue: items[0]).First()", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().FirstOrDefault(defaultValue: items[0])", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().LastOrDefault(items[0])", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().SingleOrDefault(items[0])", "PEFPERSISTENCE021")]
+    [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(items[0]).ToArray()[0]", "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.FirstOrDefault(item => false, defaultValue: items[0])", "PEFPERSISTENCE021")]
     [InlineData("Array.Empty<HeroReadModel>().DefaultIfEmpty(new HeroReadModel()).First()", "")]
     [InlineData("new[] { new HeroReadModel() }.DefaultIfEmpty(items[0]).First()", "")]
     public async Task ExplicitFallbackOrigins(string expression, string expected)
@@ -5418,21 +5418,21 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "In-memory queryable callbacks affect shared elements when the query is executed")]
-    [InlineData("_ = items.AsQueryable().Where(item => Change(item)).ToArray();", "PANEF143")]
-    [InlineData("var query = items.AsQueryable().Where(item => Change(item)); _ = query.Any();", "PANEF143")]
-    [InlineData("var source = items.AsQueryable(); var query = choice ? source.Select(item => item) : source.Select(item => item); _ = query.Where(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.AsQueryable().Where(item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var query = items.AsQueryable().Where(item => Change(item)); _ = query.Any();", "PEFPERSISTENCE021")]
+    [InlineData("var source = items.AsQueryable(); var query = choice ? source.Select(item => item) : source.Select(item => item); _ = query.Where(item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("var source = items.AsQueryable(); var query = choice ? source.Select(item => item) : source.Select(item => item); _ = query.Where(item => item.SortKey > 0).Any();", "")]
-    [InlineData("_ = items.AsQueryable().Any(item => Change(item));", "PANEF143")]
-    [InlineData("_ = Queryable.Where(items.AsQueryable(), item => Change(item)).ToArray();", "PANEF143")]
-    [InlineData("var query = items.AsQueryable().Where(item => true).Where(item => Change(item)); _ = query.First();", "PANEF143")]
-    [InlineData("var query = items.AsQueryable(); _ = query.OrderBy(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.AsQueryable().Any(item => Change(item));", "PEFPERSISTENCE021")]
+    [InlineData("_ = Queryable.Where(items.AsQueryable(), item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var query = items.AsQueryable().Where(item => true).Where(item => Change(item)); _ = query.First();", "PEFPERSISTENCE021")]
+    [InlineData("var query = items.AsQueryable(); _ = query.OrderBy(item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = items.AsQueryable().Where(item => Change(item));", "")]
     [InlineData("_ = items.AsQueryable().Where(item => item.SortKey > 0).ToArray();", "")]
     [InlineData("var first = items[0]; _ = Query.AsQueryable().Where(item => Change(first)).ToArray();", "")]
     [InlineData("var first = items[0]; _ = " + Project + ".Where(item => Change(first)).ToArray();", "")]
-    [InlineData("_ = items.Chunk(2).AsQueryable().Select(chunk => Change(chunk[0])).ToArray();", "PANEF143")]
-    [InlineData("_ = items.AsQueryable().Select(item => item).Where(item => Change(item)).Where(item => true).ToArray();", "PANEF143")]
-    [InlineData("var q = items.AsQueryable(); _ = q.Concat(q).Where(item => Change(item)).ToArray();", "PANEF143")]
+    [InlineData("_ = items.Chunk(2).AsQueryable().Select(chunk => Change(chunk[0])).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = items.AsQueryable().Select(item => item).Where(item => Change(item)).Where(item => true).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var q = items.AsQueryable(); _ = q.Concat(q).Where(item => Change(item)).ToArray();", "PEFPERSISTENCE021")]
     public async Task InMemoryQueryableCallbacks(string statements, string expected)
     {
         const string helper = "private static bool Change(HeroReadModel item) { item.SortKey = -item.SortKey; return true; }";
@@ -5441,19 +5441,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Deferred grouping keeps shared keys and selected elements distinct")]
-    [InlineData("var groups = items.GroupBy(_ => 0); groups.First().First().SortKey++;", "PANEF143")]
-    [InlineData("var groups = items.GroupBy(item => 0, item => item); groups.First().First().SortKey++;", "PANEF143")]
-    [InlineData("var groups = items.GroupBy(keySelector: item => 0, elementSelector: item => choice ? item : new HeroReadModel()); groups.First().First().SortKey++;", "PANEF143")]
-    [InlineData("var groups = new[] { 0 }.GroupBy(_ => 0, _ => items[0]); groups.First().First().SortKey++;", "PANEF143")]
-    [InlineData("var groups = items.GroupBy(item => item, _ => 0); groups.First().Key.SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(_ => 0); groups.First().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var groups = items.GroupBy(item => 0, item => item); groups.First().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var groups = items.GroupBy(keySelector: item => 0, elementSelector: item => choice ? item : new HeroReadModel()); groups.First().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var groups = new[] { 0 }.GroupBy(_ => 0, _ => items[0]); groups.First().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var groups = items.GroupBy(item => item, _ => 0); groups.First().Key.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var groups = items.GroupBy(item => 0, item => new HeroReadModel()); groups.First().First().SortKey++;", "")]
     [InlineData("var groups = items.GroupBy(item => item, _ => new HeroReadModel()); groups.First().First().SortKey++;", "")]
     [InlineData("var groups = items.GroupBy(item => new HeroReadModel(), item => item); groups.First().Key.SortKey++;", "")]
     [InlineData("var groups = items.GroupBy(item => item, item => item); groups.First();", "")]
     [InlineData("_ = items.GroupBy(item => { item.SortKey++; return 0; });", "")]
-    [InlineData("var groups = items.GroupBy(item => { item.SortKey++; return 0; }); _ = groups.ToArray();", "PANEF143")]
-    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => 0, item => item); (await groups.FirstAsync()).First().SortKey++;", "PANEF143")]
-    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => item, item => 0); (await groups.FirstAsync()).Key.SortKey++;", "PANEF143")]
+    [InlineData("var groups = items.GroupBy(item => { item.SortKey++; return 0; }); _ = groups.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => 0, item => item); (await groups.FirstAsync()).First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => item, item => 0); (await groups.FirstAsync()).Key.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var groups = items.ToAsyncEnumerable().GroupBy(item => 0, item => new HeroReadModel()); (await groups.FirstAsync()).First().SortKey++;", "")]
     public async Task GroupByElementOrigins(string statements, string expected)
     {
@@ -5466,20 +5466,20 @@ public sealed class ReadQueriesTests
     [InlineData(Project + ".AsEnumerable().GroupBy(item => 0).First().First()", "")]
     [InlineData(Project + ".AsEnumerable().GroupBy(item => 0, item => item).First().First()", "")]
     [InlineData(Project + ".AsEnumerable().GroupBy(item => item, _ => 0).First().Key", "")]
-    [InlineData(Project + ".AsEnumerable().GroupBy(item => 0, _ => new HeroReadModel()).First().First()", "PANEF145")]
+    [InlineData(Project + ".AsEnumerable().GroupBy(item => 0, _ => new HeroReadModel()).First().First()", "PEFPERSISTENCE022")]
     public async Task GroupByElementMapping(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read() => {expression};", expected);
     }
 
     [Theory(DisplayName = "Lookup groups preserve the materialized references of their elements")]
-    [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
-    [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PANEF143")]
-    [InlineData("var lookup = items.ToLookup(keySelector: item => 0, elementSelector: item => item); lookup[0].First().SortKey++;", "PANEF143")]
-    [InlineData("var lookup = items.ToLookup(item => 0, item => choice ? item : new HeroReadModel()); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = items.ToLookup(item => 0); lookup[0].First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var lookup = items.ToLookup(item => 0); lookup.First().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var lookup = items.ToLookup(keySelector: item => 0, elementSelector: item => item); lookup[0].First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var lookup = items.ToLookup(item => 0, item => choice ? item : new HeroReadModel()); lookup[0].First().SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var lookup = items.ToLookup(item => 0, item => new HeroReadModel()); lookup[0].First().SortKey++;", "")]
-    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0); lookup[0].First().SortKey++;", "PANEF143")]
-    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0, item => item); lookup[0].First().SortKey++;", "PANEF143")]
+    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0); lookup[0].First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var lookup = await items.ToAsyncEnumerable().ToLookupAsync(item => 0, item => item); lookup[0].First().SortKey++;", "PEFPERSISTENCE021")]
     public async Task LookupElementOrigins(string statements, string expected)
     {
         var signature = statements.Contains("await", StringComparison.Ordinal) ? "async Task<HeroReadModel[]>" : "HeroReadModel[]";
@@ -5498,25 +5498,25 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Converters share returned references and keep collection storage independent")]
-    [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PANEF143")]
+    [InlineData("var copy = items.ConvertAll(item => item); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ConvertAll(item => item); items[0].SortKey++; return copy;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.ConvertAll(item => item); copy[0] = new(); return items;", "")]
     [InlineData("var copy = items.ConvertAll(item => item); items[0] = new(); return copy;", "")]
     [InlineData("var copy = items.ConvertAll(item => item with { SortKey = 0 }); copy[0].SortKey++; return items;", "")]
-    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => item); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => item); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("return Array.ConvertAll(items.ToArray(), item => item);", "")]
     [InlineData("HeroReadModel Identity(HeroReadModel item) => item; return items.ConvertAll(Identity);", "")]
-    [InlineData("Func<Converter<HeroReadModel, HeroReadModel>, List<HeroReadModel>> convert = items.ConvertAll; var copy = convert(item => item); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("Converter<HeroReadModel, HeroReadModel> converter = choice ? item => item : item => new(); var copy = items.ConvertAll(converter); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("var copy = items.ConvertAll(item => choice ? item : new HeroReadModel()); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => choice ? new HeroReadModel() : item); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("HeroReadModel Select(HeroReadModel item) => choice ? item : new HeroReadModel(); var copy = items.ConvertAll(Select); copy[0].SortKey++; return items;", "PANEF143")]
-    [InlineData("var other = new List<HeroReadModel> { new() }; var copy = other.ConvertAll(item => items[0]); copy[0].SortKey++; return items;", "PANEF143")]
+    [InlineData("Func<Converter<HeroReadModel, HeroReadModel>, List<HeroReadModel>> convert = items.ConvertAll; var copy = convert(item => item); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("Converter<HeroReadModel, HeroReadModel> converter = choice ? item => item : item => new(); var copy = items.ConvertAll(converter); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ConvertAll(item => choice ? item : new HeroReadModel()); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = Array.ConvertAll(items.ToArray(), item => choice ? new HeroReadModel() : item); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel Select(HeroReadModel item) => choice ? item : new HeroReadModel(); var copy = items.ConvertAll(Select); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
+    [InlineData("var other = new List<HeroReadModel> { new() }; var copy = other.ConvertAll(item => items[0]); copy[0].SortKey++; return items;", "PEFPERSISTENCE021")]
     [InlineData("var copy = items.ConvertAll(item => choice ? item : new HeroReadModel()); copy[0] = new(); return items;", "")]
     [InlineData("var copy = items.ConvertAll(item => choice ? new HeroReadModel() : item with { }); copy[0].SortKey++; return items;", "")]
-    [InlineData("return items.ConvertAll(item => choice ? item : " + Project + ".First());", "PANEF143")]
+    [InlineData("return items.ConvertAll(item => choice ? item : " + Project + ".First());", "PEFPERSISTENCE021")]
     [InlineData("return new List<HeroReadModel>().ConvertAll(item => new HeroReadModel());", "")]
-    [InlineData("return items.ConvertAll(item => new HeroReadModel());", "PANEF143,PANEF145")]
+    [InlineData("return items.ConvertAll(item => new HeroReadModel());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task CollectionConversionAliases(string statements, string expected)
     {
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ var items = {Sorted}.ToList(); {statements} }}", expected,
@@ -5532,8 +5532,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Set lookups return the stored projection")]
     [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out var found) ? found : null;", "")]
     [InlineData("var set = new SortedSet<HeroReadModel>(" + Project + "); return set.TryGetValue(actualValue: out var found, equalValue: candidate) ? found : null;", "")]
-    [InlineData("var set = " + Project + ".ToHashSet(); set.Add(new()); return set.TryGetValue(candidate, out var found) ? found : null;", "PANEF145")]
-    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out _) ? candidate : null;", "PANEF145")]
+    [InlineData("var set = " + Project + ".ToHashSet(); set.Add(new()); return set.TryGetValue(candidate, out var found) ? found : null;", "PEFPERSISTENCE022")]
+    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out _) ? candidate : null;", "PEFPERSISTENCE022")]
     public async Task SetLookupElements(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(HeroReadModel candidate) {{ {body} }}", expected);
@@ -5542,8 +5542,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Set lookup writes projection evidence to a field or a reference property")]
     [InlineData(Project, "_matched", "")]
     [InlineData(Project, "Matched", "")]
-    [InlineData("new[] { candidate }.AsQueryable()", "_matched", "PANEF145")]
-    [InlineData("new[] { candidate }.AsQueryable()", "Matched", "PANEF145")]
+    [InlineData("new[] { candidate }.AsQueryable()", "_matched", "PEFPERSISTENCE022")]
+    [InlineData("new[] { candidate }.AsQueryable()", "Matched", "PEFPERSISTENCE022")]
     public async Task SetLookupMemberOutput(string source, string output, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5560,7 +5560,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A bound set lookup invoked through a delegate preserves its projected output")]
     [InlineData(Project, "")]
-    [InlineData("new[] { candidate }.AsQueryable()", "PANEF145")]
+    [InlineData("new[] { candidate }.AsQueryable()", "PEFPERSISTENCE022")]
     public async Task SetLookupThroughDelegate(string source, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5577,7 +5577,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Collection expressions apply the available partial Add implementation")]
     [InlineData("", "")]
-    [InlineData("partial void Add(HeroReadModel model) => model.SortKey++;", "PANEF143")]
+    [InlineData("partial void Add(HeroReadModel model) => model.SortKey++;", "PEFPERSISTENCE021")]
     public async Task CollectionExpressionPartialAdd(string implementation, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5601,9 +5601,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A collection expression targeting a set retains mapping without inheriting ordering")]
-    [InlineData("SortedSet", Sorted, "PANEF143")]
-    [InlineData("HashSet", Sorted, "PANEF143")]
-    [InlineData("SortedSet", "new[] { new HeroReadModel() }", "PANEF143,PANEF145")]
+    [InlineData("SortedSet", Sorted, "PEFPERSISTENCE021")]
+    [InlineData("HashSet", Sorted, "PEFPERSISTENCE021")]
+    [InlineData("SortedSet", "new[] { new HeroReadModel() }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("List", Sorted, "")]
     public async Task CollectionExpressionTargetOrdering(string type, string source, string expected)
     {
@@ -5611,25 +5611,25 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection expressions apply default comparer effects when inserting elements")]
-    [InlineData("HashSet<HeroReadModel> set = [items[0]];", "SortKey = int.MaxValue;", "", "", "PANEF143")]
-    [InlineData("HashSet<HeroReadModel> set = [.. items];", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("HashSet<HeroReadModel> set = [.. new[] { items[0] }];", "SortKey++;", "", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0]];", "SortKey = int.MaxValue;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("HashSet<HeroReadModel> set = [.. items];", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("HashSet<HeroReadModel> set = [.. new[] { items[0] }];", "SortKey++;", "", "", "PEFPERSISTENCE021")]
     [InlineData("HashSet<HeroReadModel> set = [];", "SortKey++;", "", "", "")]
     [InlineData("HashSet<HeroReadModel> set = [.. Array.Empty<HeroReadModel>()];", "SortKey++;", "", "", "")]
     [InlineData("HashSet<HeroReadModel> set = [new HeroReadModel()];", "SortKey++;", "", "", "")]
     [InlineData("List<HeroReadModel> list = [items[0]];", "SortKey++;", "", "", "")]
     [InlineData("HashSet<HeroReadModel> set = [items[0]];", "", "SortKey++;", "", "")]
-    [InlineData("HashSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("SortedSet<HeroReadModel> set = [items[0]];", "", "", "SortKey++;", "")]
     [InlineData("SortedSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "", "SortKey++;", "")]
-    [InlineData("SortedSet<HeroReadModel> set = [new HeroReadModel(), items[0]];", "", "", "SortKey++;", "PANEF143")]
-    [InlineData("SortedSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "", "other!.SortKey++;", "PANEF143")]
+    [InlineData("SortedSet<HeroReadModel> set = [new HeroReadModel(), items[0]];", "", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("SortedSet<HeroReadModel> set = [items[0], new HeroReadModel()];", "", "", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("SortedSet<HeroReadModel> set = [.. new[] { items[0] }];", "", "", "SortKey++;", "")]
-    [InlineData("SortedSet<HeroReadModel> set = [.. items];", "", "", "SortKey++;", "PANEF143")]
-    [InlineData("HashSet<HeroReadModel> set = []; set.Add(items[0]);", "SortKey++;", "", "", "PANEF143")]
-    [InlineData("HashSet<HeroReadModel> set = [items[0]]; _ = Enumerable.Contains(set, new HeroReadModel());", "", "SortKey++;", "", "PANEF143")]
+    [InlineData("SortedSet<HeroReadModel> set = [.. items];", "", "", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("HashSet<HeroReadModel> set = []; set.Add(items[0]);", "SortKey++;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("HashSet<HeroReadModel> set = [items[0]]; _ = Enumerable.Contains(set, new HeroReadModel());", "", "SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("try { HashSet<HeroReadModel> set = [items[0]]; } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "", "", "PEFPERSISTENCE021")]
     public async Task CollectionExpressionComparerEffects(string operation, string hash, string equals, string compare, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5651,14 +5651,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection expressions analyze a bound source collection builder")]
-    [InlineData("TouchSequence value = [1];", "Holder.Model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("TouchSequence value = [];", "Holder.Model.SortKey++;", "PANEF143")]
-    [InlineData("TouchSequence value = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "PANEF143")]
+    [InlineData("TouchSequence value = [1];", "Holder.Model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("TouchSequence value = [];", "Holder.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("TouchSequence value = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("TouchSequence value = [1];", "_ = Holder.Model.SortKey;", "")]
     [InlineData("Holder.Model = new HeroReadModel(); TouchSequence value = [1];", "Holder.Model.SortKey++;", "")]
     [InlineData("try { TouchSequence value = [1]; } catch (InvalidOperationException) { }",
-        "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
-    [InlineData("TouchSequence value = [1];", "", "PANEF143", "static TouchBuilder() { Holder.Model.SortKey++; }")]
+        "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
+    [InlineData("TouchSequence value = [1];", "", "PEFPERSISTENCE021", "static TouchBuilder() { Holder.Model.SortKey++; }")]
     public async Task CollectionBuilderEffects(string statement, string effect, string expected, string initializer = "")
     {
         await AnalyzeAsync($$"""
@@ -5687,8 +5687,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source collection builders receive the captured element origins")]
-    [InlineData("items[0]", "PANEF143")]
-    [InlineData(".. items", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
+    [InlineData(".. items", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task CollectionBuilderElementEffects(string elements, string expected)
     {
@@ -5719,13 +5719,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection expressions execute source constructors before evaluating elements")]
-    [InlineData("TouchCollection values = [1];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
-    [InlineData("TouchCollection values = [];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
-    [InlineData("TouchCollection values = [.. new[] { 1 }];", "", "private readonly int _state = Holder.Mutate();", "PANEF143")]
-    [InlineData("TouchCollection values = [Switch()];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PANEF143")]
+    [InlineData("TouchCollection values = [1];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PEFPERSISTENCE021")]
+    [InlineData("TouchCollection values = [];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PEFPERSISTENCE021")]
+    [InlineData("TouchCollection values = [.. new[] { 1 }];", "", "private readonly int _state = Holder.Mutate();", "PEFPERSISTENCE021")]
+    [InlineData("TouchCollection values = [Switch()];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "PEFPERSISTENCE021")]
     [InlineData("Holder.Model = new HeroReadModel(); TouchCollection values = [1];", "public TouchCollection() { Holder.Model.SortKey++; }", "", "")]
     [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }",
-        "public TouchCollection() { if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); } }", "", "PANEF143")]
+        "public TouchCollection() { if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); } }", "", "PEFPERSISTENCE021")]
     public async Task CollectionExpressionSourceConstructorEffects(string operation, string constructor, string initializer, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5756,19 +5756,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection expression insertions follow the bound Add overload")]
-    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey = int.MaxValue;", "", "PANEF143")]
-    [InlineData("TouchCollection values = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "", "PANEF143")]
+    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey = int.MaxValue;", "", "PEFPERSISTENCE021")]
+    [InlineData("TouchCollection values = [.. new[] { 1 }];", "Holder.Model.SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("TouchCollection values = [];", "Holder.Model.SortKey++;", "", "")]
     [InlineData("TouchCollection values = [.. Array.Empty<int>()];", "Holder.Model.SortKey++;", "", "")]
     [InlineData("TouchCollection values = [1.0];", "Holder.Model.SortKey++;", "", "", "double")]
-    [InlineData("TouchCollection values = [1.0];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
-    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "PANEF143", "double")]
-    [InlineData("TouchCollection values = [.. new[] { 1.0 }];", "", "Holder.Model.SortKey++;", "PANEF143", "double")]
+    [InlineData("TouchCollection values = [1.0];", "", "Holder.Model.SortKey++;", "PEFPERSISTENCE021", "double")]
+    [InlineData("TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "PEFPERSISTENCE021", "double")]
+    [InlineData("TouchCollection values = [.. new[] { 1.0 }];", "", "Holder.Model.SortKey++;", "PEFPERSISTENCE021", "double")]
     [InlineData("InheritedCollection values = [1];", "Holder.Model.SortKey++;", "", "")]
-    [InlineData("InheritedCollection values = [.. items.Select(item => { item.SortKey++; return 1; })];", "", "", "PANEF143")]
-    [InlineData("TouchCollection values = [1, Switch()];", "Holder.Model.SortKey++;", "", "PANEF143")]
+    [InlineData("InheritedCollection values = [.. items.Select(item => { item.SortKey++; return 1; })];", "", "", "PEFPERSISTENCE021")]
+    [InlineData("TouchCollection values = [1, Switch()];", "Holder.Model.SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("Holder.Model = new HeroReadModel(); TouchCollection values = [1];", "Holder.Model.SortKey++;", "", "")]
-    [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }", "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "", "PANEF143")]
+    [InlineData("try { TouchCollection values = [1]; } catch (InvalidOperationException) { }", "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "", "PEFPERSISTENCE021")]
     public async Task CollectionExpressionInsertionEffects(string operation, string integral, string real, string expected, string element = "int")
     {
         await AnalyzeAsync($$"""
@@ -5795,9 +5795,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection expression insertions bind generic extension Add arguments")]
-    [InlineData("T", "T", "items[0]", "PANEF143")]
-    [InlineData("T, TValue", "TValue", "items[0]", "PANEF143")]
-    [InlineData("T, TValue", "TValue", ".. items", "PANEF143")]
+    [InlineData("T", "T", "items[0]", "PEFPERSISTENCE021")]
+    [InlineData("T, TValue", "TValue", "items[0]", "PEFPERSISTENCE021")]
+    [InlineData("T, TValue", "TValue", ".. items", "PEFPERSISTENCE021")]
     [InlineData("T, TValue", "TValue", "new HeroReadModel()", "")]
     public async Task CollectionExpressionExtensionInsertion(string parameters, string valueType, string elements, string expected)
     {
@@ -5826,10 +5826,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Collection insertion binds null elements to the applicable overload")]
-    [InlineData("null", "PANEF143")]
-    [InlineData("(string?)null", "PANEF143")]
+    [InlineData("null", "PEFPERSISTENCE021")]
+    [InlineData("(string?)null", "PEFPERSISTENCE021")]
     [InlineData("(object?)null", "")]
-    [InlineData(".. new string?[] { null }", "PANEF143")]
+    [InlineData(".. new string?[] { null }", "PEFPERSISTENCE021")]
     public async Task CollectionExpressionNullInsertion(string elements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5854,19 +5854,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dictionary value searches use the stored values and the searched value")]
-    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(items[1]);", "SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("var map = new SortedDictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; var alias = map; _ = alias.ContainsValue(new());", "SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<int, HeroReadModel>(); map.TryAdd(0, items[0]); _ = map.ContainsValue(new());", "SortKey++;", "PANEF143")]
-    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = new() }; _ = map.ContainsValue(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(items[1]);", "SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new SortedDictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsValue(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { { 0, items[0] } }; var alias = map; _ = alias.ContainsValue(new());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel>(); map.TryAdd(0, items[0]); _ = map.ContainsValue(new());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = new() }; _ = map.ContainsValue(items[0]);", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = new() }; _ = map.ContainsValue(items[0]);", "SortKey++;", "")]
     [InlineData("var map = new Dictionary<int, HeroReadModel>(); _ = map.ContainsValue(items[0]);", "other!.SortKey++;", "")]
     [InlineData("var map = new Dictionary<int, HeroReadModel?> { [0] = items[0] }; _ = map.ContainsValue(null);", "SortKey++;", "")]
     [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; map.Clear(); map.Add(1, new()); _ = map.ContainsValue(new());", "SortKey++;", "")]
     [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; _ = map.ContainsKey(0);", "SortKey++;", "")]
-    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; var copy = new Dictionary<int, HeroReadModel>(map); _ = copy.ContainsValue(new());", "SortKey++;", "PANEF143")]
+    [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; var copy = new Dictionary<int, HeroReadModel>(map); _ = copy.ContainsValue(new());", "SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var map = new Dictionary<int, HeroReadModel> { [0] = items[0] }; try { _ = map.ContainsValue(new()); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task DictionaryValueComparerEffects(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5887,26 +5887,26 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Queue, stack and linked-list searches apply equality to the stored and searched elements")]
-    [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
-    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PANEF143")]
-    [InlineData("var collection = new Queue<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(new()); _ = collection.Contains(item: items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); _ = collection.Contains(items[1]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var collection = new Queue<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(new()); _ = collection.Contains(item: items[0]);", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var collection = new Queue<HeroReadModel>(); collection.Enqueue(new()); _ = collection.Contains(items[0]);", "SortKey++;", "")]
     [InlineData("var collection = new Queue<HeroReadModel>(); _ = collection.Contains(items[0]);", "other!.SortKey++;", "")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); collection.Clear(); collection.Push(new()); _ = collection.Contains(items[1]);", "SortKey++;", "")]
     [InlineData("var collection = new Queue<HeroReadModel?>(); collection.Enqueue(items[0]); _ = collection.Contains(null);", "SortKey++;", "")]
-    [InlineData("var collection = new LinkedList<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PANEF143")]
-    [InlineData("var collection = new LinkedList<HeroReadModel>(); collection.AddLast(new HeroReadModel()); _ = collection.FindLast(items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(items); _ = collection.Contains(new HeroReadModel());", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(); collection.AddLast(new HeroReadModel()); _ = collection.FindLast(items[0]);", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(); _ = collection.Find(items[0]);", "other!.SortKey++;", "")]
-    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { items[0] }); _ = collection.Remove(items[1]);", "SortKey++;", "PANEF143")]
-    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { new HeroReadModel() }); _ = collection.Remove(value: items[0]);", "other!.SortKey++;", "PANEF143")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { items[0] }); _ = collection.Remove(items[1]);", "SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var collection = new LinkedList<HeroReadModel>(new[] { new HeroReadModel() }); _ = collection.Remove(value: items[0]);", "other!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(items); collection.Remove(collection.First!);", "SortKey++;", "")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(); _ = collection.Remove(items[0]);", "other!.SortKey++;", "")]
     [InlineData("var collection = new LinkedList<HeroReadModel?>(items); _ = collection.Remove(value: null);", "SortKey++;", "")]
     [InlineData("var collection = new LinkedList<HeroReadModel>(items); try { _ = collection.Remove(new HeroReadModel()); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     [InlineData("var collection = new Stack<HeroReadModel>(); collection.Push(items[0]); try { _ = collection.Contains(new()); } catch (InvalidOperationException) { }",
-        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PANEF143")]
+        "if (SortKey >= 0) { SortKey++; throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
     public async Task QueueStackComparerEffects(string operation, string effect, string expected)
     {
         await AnalyzeAsync($$"""
@@ -5927,9 +5927,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "MemoryMarshal.TryGetArray preserves the origins of its output segment")]
-    [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
-    [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
-    [InlineData("GetArray get = MemoryMarshal.TryGetArray; if (get(items, out var segment)) segment[0] = new(); return items;", "PANEF143,PANEF145")]
+    [InlineData("if (MemoryMarshal.TryGetArray<HeroReadModel>(items.AsMemory(), out var segment)) segment.Array![0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("GetArray get = MemoryMarshal.TryGetArray; if (get(items, out var segment)) segment[0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = new HeroReadModel[1]; if (MemoryMarshal.TryGetArray(view, out var segment)) segment[0] = new(); return items;", "")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items; return MemoryMarshal.TryGetArray(view, out var segment) ? segment.ToArray() : [];", "")]
     public async Task RecoveredArraySegments(string statements, string expected)
@@ -5940,9 +5940,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An array recovered into an instance field still has its original aliases")]
-    [InlineData("items", "_segment", "PANEF143,PANEF145")]
+    [InlineData("items", "_segment", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("new HeroReadModel[1]", "_segment", "")]
-    [InlineData("items", "holder.Segment", "PANEF143,PANEF145")]
+    [InlineData("items", "holder.Segment", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("new HeroReadModel[1]", "holder.Segment", "")]
     public async Task RecoveredArraySegmentField(string backing, string storage, string expected)
     {
@@ -5968,14 +5968,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Reinterpreted spans retain the identity of their backing array")]
-    [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
-    [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PANEF143,PANEF145")]
-    [InlineData("var value = new HeroReadModel(); MemoryMarshal.Write(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PANEF143,PANEF145")]
-    [InlineData("var value = new HeroReadModel(); _ = MemoryMarshal.TryWrite(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PANEF143,PANEF145")]
+    [InlineData("MemoryMarshal.AsBytes(items.AsSpan())[0] = 42; return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("MemoryMarshal.Cast<HeroReadModel, byte>(items.AsSpan())[0] = 42; return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var value = new HeroReadModel(); MemoryMarshal.Write(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var value = new HeroReadModel(); _ = MemoryMarshal.TryWrite(MemoryMarshal.AsBytes(items.AsSpan()), in value); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var value = new HeroReadModel(); MemoryMarshal.Write(MemoryMarshal.AsBytes(new HeroReadModel[1].AsSpan()), in value); return items;", "")]
-    [InlineData("MemoryMarshal.AsBytes(items.AsSpan()).ReplaceAny(System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PANEF143,PANEF145")]
-    [InlineData("MemoryMarshal.AsBytes(items.AsSpan()).ReplaceAnyExcept(System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PANEF143,PANEF145")]
-    [InlineData("MemoryExtensions.ReplaceAny((ReadOnlySpan<byte>)new byte[] { 0 }, MemoryMarshal.AsBytes(items.AsSpan()), System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PANEF143,PANEF145")]
+    [InlineData("MemoryMarshal.AsBytes(items.AsSpan()).ReplaceAny(System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("MemoryMarshal.AsBytes(items.AsSpan()).ReplaceAnyExcept(System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("MemoryExtensions.ReplaceAny((ReadOnlySpan<byte>)new byte[] { 0 }, MemoryMarshal.AsBytes(items.AsSpan()), System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("ReadOnlySpan<byte> source = MemoryMarshal.AsBytes(items.AsSpan()); source.ReplaceAnyExcept(new byte[source.Length], System.Buffers.SearchValues.Create(new byte[] { 0 }), (byte)42); return items;", "")]
     [InlineData("return MemoryMarshal.Cast<HeroReadModel, HeroReadModel>(items.AsSpan()).ToArray();", "")]
     public async Task ReinterpretedSpans(string statements, string expected)
@@ -5984,11 +5984,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Array segments share the backing array and preserve evidence when copied")]
-    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); segment[0] = new(); return items;", "PANEF143,PANEF145")]
-    [InlineData("var segment = new ArraySegment<HeroReadModel>(items, 0, 1).Slice(0, 1); segment[0] = new(); return items;", "PANEF143,PANEF145")]
-    [InlineData("ArraySegment<HeroReadModel> segment = items; segment.Array![0] = new(); return items;", "PANEF143,PANEF145")]
-    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); new ArraySegment<HeroReadModel>(new HeroReadModel[1]).CopyTo(segment); return items;", "PANEF143,PANEF145")]
-    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); items[0] = new(); return segment.ToArray();", "PANEF143,PANEF145")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); segment[0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items, 0, 1).Slice(0, 1); segment[0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ArraySegment<HeroReadModel> segment = items; segment.Array![0] = new(); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); new ArraySegment<HeroReadModel>(new HeroReadModel[1]).CopyTo(segment); return items;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var segment = new ArraySegment<HeroReadModel>(items); items[0] = new(); return segment.ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var segment = new ArraySegment<HeroReadModel>(items).Slice(0, 1); return segment.ToArray();", "")]
     [InlineData("var segment = new ArraySegment<HeroReadModel>(items); var copy = segment.ToArray(); segment[0] = new(); return copy;", "")]
     [InlineData("var segment = new ArraySegment<HeroReadModel>(new HeroReadModel[1]); segment[0] = new(); return items;", "")]
@@ -5998,8 +5998,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "CollectionsMarshal span writes invalidate the backing list")]
-    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)[0] = new HeroReadModel();", "PANEF143,PANEF145")]
-    [InlineData("var view = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items).Slice(0, 1); view[0] = new HeroReadModel();", "PANEF143,PANEF145")]
+    [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var view = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items).Slice(0, 1); view[0] = new HeroReadModel();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("System.Runtime.InteropServices.CollectionsMarshal.AsSpan(new List<HeroReadModel> { new() })[0] = new HeroReadModel();", "")]
     public async Task ListSpanViews(string statements, string expected)
     {
@@ -6007,15 +6007,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "CollectionsMarshal dictionary references distinguish the slot and its stored value")]
-    [InlineData("CollectionsMarshal.GetValueRefOrNullRef(map, 0).SortKey++;", "PANEF143")]
-    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(key: 0, dictionary: map); value.SortKey++;", "PANEF143")]
-    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(map, 0, out var exists); if (exists) value!.SortKey++;", "PANEF143")]
+    [InlineData("CollectionsMarshal.GetValueRefOrNullRef(map, 0).SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(key: 0, dictionary: map); value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(map, 0, out var exists); if (exists) value!.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(map, 0); value = new(); value.SortKey++;", "")]
-    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(map, 0); value = items[1]; value.SortKey++;", "PANEF143")]
+    [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrNullRef(map, 0); value = items[1]; value.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var other = new Dictionary<int, HeroReadModel> { [0] = new() }; CollectionsMarshal.GetValueRefOrNullRef(other, 0).SortKey++;", "")]
-    [InlineData("static void Touch(ref HeroReadModel value) => value.SortKey++; Touch(ref CollectionsMarshal.GetValueRefOrNullRef(map, 0));", "PANEF143")]
+    [InlineData("static void Touch(ref HeroReadModel value) => value.SortKey++; Touch(ref CollectionsMarshal.GetValueRefOrNullRef(map, 0));", "PEFPERSISTENCE021")]
     [InlineData("ref var value = ref CollectionsMarshal.GetValueRefOrAddDefault(map, 1, out _); value = new();", "")]
-    [InlineData("var comparer = new MutatingDictionaryComparer(); var compared = new Dictionary<int, HeroReadModel>(comparer) { [0] = new() }; comparer.Model = items[0]; _ = CollectionsMarshal.GetValueRefOrNullRef(compared, 0);", "PANEF143")]
+    [InlineData("var comparer = new MutatingDictionaryComparer(); var compared = new Dictionary<int, HeroReadModel>(comparer) { [0] = new() }; comparer.Model = items[0]; _ = CollectionsMarshal.GetValueRefOrNullRef(compared, 0);", "PEFPERSISTENCE021")]
     public async Task DictionaryMarshalReferences(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6045,7 +6045,7 @@ public sealed class ReadQueriesTests
     [InlineData("GetValueRefOrNullRef(map, 0)", false, "")]
     [InlineData("GetValueRefOrNullRef(map, 0)", true, "")]
     [InlineData("GetValueRefOrAddDefault(map, 1, out _)", false, "")]
-    [InlineData("GetValueRefOrAddDefault(map, 1, out _)", true, "PANEF145")]
+    [InlineData("GetValueRefOrAddDefault(map, 1, out _)", true, "PEFPERSISTENCE022")]
     public async Task DictionaryMarshalProjection(string lookup, bool valueModel, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6058,19 +6058,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "CollectionsMarshal.SetCount invalidates the list when its length can grow")]
-    [InlineData("CollectionsMarshal.SetCount(items, items.Count + 1);", "PANEF143,PANEF145")]
-    [InlineData("CollectionsMarshal.SetCount(count: items.Count + 1, list: alias);", "PANEF143,PANEF145")]
-    [InlineData("Action<List<HeroReadModel>, int> resize = CollectionsMarshal.SetCount; resize(alias, items.Count + 1);", "PANEF143,PANEF145")]
-    [InlineData("var prior = items.Count; items.RemoveAt(0); CollectionsMarshal.SetCount(items, prior);", "PANEF143,PANEF145")]
+    [InlineData("CollectionsMarshal.SetCount(items, items.Count + 1);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("CollectionsMarshal.SetCount(count: items.Count + 1, list: alias);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("Action<List<HeroReadModel>, int> resize = CollectionsMarshal.SetCount; resize(alias, items.Count + 1);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var prior = items.Count; items.RemoveAt(0); CollectionsMarshal.SetCount(items, prior);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("CollectionsMarshal.SetCount(items, items.Count - 1);", "")]
     [InlineData("CollectionsMarshal.SetCount(items, items.Count + -1);", "")]
-    [InlineData("CollectionsMarshal.SetCount(items, items.Count - -1);", "PANEF143,PANEF145")]
+    [InlineData("CollectionsMarshal.SetCount(items, items.Count - -1);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("CollectionsMarshal.SetCount(items, alias.Count);", "")]
     [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(selected, selected.Count);", "")]
     [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(count: selected.Count - 1, list: selected);", "")]
-    [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(selected, selected.Count + 1);", "PANEF143,PANEF145")]
-    [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(selected, alias.Count);", "PANEF143,PANEF145")]
-    [InlineData("var other = new List<HeroReadModel> { new(), new() }; CollectionsMarshal.SetCount(items, other.Count);", "PANEF143,PANEF145")]
+    [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(selected, selected.Count + 1);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var selected = choice ? items : new List<HeroReadModel>(); CollectionsMarshal.SetCount(selected, alias.Count);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var other = new List<HeroReadModel> { new(), new() }; CollectionsMarshal.SetCount(items, other.Count);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("CollectionsMarshal.SetCount(items, 0);", "")]
     [InlineData("var other = new List<HeroReadModel>(); CollectionsMarshal.SetCount(other, 1);", "")]
     public async Task ListCountChanges(string statements, string expected)
@@ -6080,16 +6080,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Replacing a collection element through a ref invalidates the backing array")]
-    [InlineData("ref var first = ref items[0]; first = new();", "PANEF143,PANEF145")]
-    [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PANEF143,PANEF145")]
-    [InlineData("var iterator = items.AsSpan().GetEnumerator(); if (iterator.MoveNext()) { ref var first = ref iterator.Current; first = new(); }", "PANEF143,PANEF145")]
-    [InlineData("ref var first = ref MemoryMarshal.GetArrayDataReference(items); first = new();", "PANEF143,PANEF145")]
-    [InlineData("ref var first = ref MemoryMarshal.GetReference(items.AsSpan()); first = new();", "PANEF143,PANEF145")]
-    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref MemoryMarshal.GetArrayDataReference(items));", "PANEF143,PANEF145")]
-    [InlineData("ArrayReference get = MemoryMarshal.GetArrayDataReference; ref var first = ref get(items); first = new();", "PANEF143,PANEF145")]
+    [InlineData("ref var first = ref items[0]; first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ref var first = ref items.AsSpan()[0]; first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); if (iterator.MoveNext()) { ref var first = ref iterator.Current; first = new(); }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ref var first = ref MemoryMarshal.GetArrayDataReference(items); first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ref var first = ref MemoryMarshal.GetReference(items.AsSpan()); first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref MemoryMarshal.GetArrayDataReference(items));", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ArrayReference get = MemoryMarshal.GetArrayDataReference; ref var first = ref get(items); first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var other = new HeroReadModel[1]; ref var first = ref MemoryMarshal.GetArrayDataReference(other); first = new();", "")]
-    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref items[0]);", "PANEF143,PANEF145")]
-    [InlineData("static ref HeroReadModel Element(HeroReadModel[] values) => ref values[0]; ref var first = ref Element(items); first = new();", "PANEF143,PANEF145")]
+    [InlineData("static void Replace(ref HeroReadModel value) => value = new(); Replace(ref items[0]);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("static ref HeroReadModel Element(HeroReadModel[] values) => ref values[0]; ref var first = ref Element(items); first = new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var other = new HeroReadModel[1]; ref var first = ref other[0]; first = new();", "")]
     public async Task RefElements(string body, string expected)
     {
@@ -6100,25 +6100,25 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Catch handlers preserve input evidence across possible exceptional paths")]
     [InlineData("var result = query.ToArray(); try { return result; } catch { return [new()]; }", "")]
     [InlineData("var result = query.ToArray(); try { if (choice) return result; return result; } catch { return [new()]; }", "")]
-    [InlineData("var result = query.ToArray(); try { GC.KeepAlive(choice); return result; } catch { return [new()]; }", "PANEF143,PANEF145")]
+    [InlineData("var result = query.ToArray(); try { GC.KeepAlive(choice); return result; } catch { return [new()]; }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("try { GC.KeepAlive(choice); } catch { return query.ToArray(); }", "")]
-    [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { query = " + Project + "; GC.KeepAlive(choice); } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("try { GC.KeepAlive(choice); } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "")]
-    [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PANEF143")]
-    [InlineData("try { throw new Exception(); } catch (Exception) when (choice && (query = " + Project + ") == null) { throw; } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
+    [InlineData("try { throw new Exception(); } catch (Exception) when (choice && (query = " + Project + ") == null) { throw; } catch (Exception) when (choice) { return query.ToArray(); } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("try { throw new Exception(); } catch (Exception) when ((query = " + Sorted + ") == null) { throw; } catch { return query.ToArray(); }", "")]
-    [InlineData("try { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } } catch { return query.ToArray(); }", "PANEF143")]
-    [InlineData("try { try { throw new Exception(); } finally { query = " + Project + "; } } catch (Exception) when ((query = " + Sorted + ") != null) { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { throw; } } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
+    [InlineData("try { try { throw new Exception(); } finally { query = " + Project + "; } } catch (Exception) when ((query = " + Sorted + ") != null) { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("try { try { throw new Exception(); } finally { query = prior; } } catch (Exception) when ((query = " + Project + ") != null) { return query.ToArray(); }", "")]
-    [InlineData("try { try { throw new Exception(); } finally { query = prior; if (choice) throw new InvalidOperationException(); } } catch (Exception) when ((query = " + Project + ") != null) { return query.ToArray(); }", "PANEF143")]
-    [InlineData("try { try { throw new Exception(); } finally { query = prior; } } catch (Exception) when ((prior = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PANEF143")]
-    [InlineData("bool Reject() { query = " + Project + "; throw new InvalidOperationException(); } try { throw new Exception(); } catch (Exception) when (Reject()) { throw; } catch { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { try { throw new Exception(); } finally { query = prior; if (choice) throw new InvalidOperationException(); } } catch (Exception) when ((query = " + Project + ") != null) { return query.ToArray(); }", "PEFPERSISTENCE021")]
+    [InlineData("try { try { throw new Exception(); } finally { query = prior; } } catch (Exception) when ((prior = " + Project + ") == null) { throw; } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
+    [InlineData("bool Reject() { query = " + Project + "; throw new InvalidOperationException(); } try { throw new Exception(); } catch (Exception) when (Reject()) { throw; } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("bool Reject() { query = " + Project + "; throw new InvalidOperationException(); } try { throw new Exception(); } catch (Exception) when (Reject()) { throw; } catch { return " + Sorted + ".ToArray(); }", "")]
-    [InlineData("try { try { throw new ArgumentException(); } finally { query = " + Project + "; throw new InvalidOperationException(); } } catch (InvalidOperationException) { return query.ToArray(); }", "PANEF143")]
+    [InlineData("try { try { throw new ArgumentException(); } finally { query = " + Project + "; throw new InvalidOperationException(); } } catch (InvalidOperationException) { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("try { try { throw new ArgumentException(); } finally { query = " + Sorted + "; throw new InvalidOperationException(); } } catch (InvalidOperationException) { return query.ToArray(); }", "")]
-    [InlineData("do { if (choice) { query = " + Project + "; break; } } while (choice);", "PANEF143")]
-    [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PANEF143")]
-    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PANEF143")]
+    [InlineData("do { if (choice) { query = " + Project + "; break; } } while (choice);", "PEFPERSISTENCE021")]
+    [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PEFPERSISTENCE021")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PEFPERSISTENCE021")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Sorted + "; choice = false; } }", "")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = Array.Empty<HeroReadModel>().AsQueryable(); choice = false; } }", "")]
     public async Task CatchPaths(string statement, string expected)
@@ -6127,34 +6127,34 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Caller exception handlers observe effects of synchronous helpers on throwing paths")]
-    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch { }", "PANEF143")]
-    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } void Outer() => Change(); try { Outer(); } catch { }", "PANEF143")]
-    [InlineData("void Change() { if (choice) { query = " + Project + "; GC.KeepAlive(choice); query = " + Sorted + "; } } try { Change(); } catch { }", "PANEF143")]
-    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch (Exception) when (choice) { return query.ToArray(); }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } void Outer() => Change(); try { Outer(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; GC.KeepAlive(choice); query = " + Sorted + "; } } try { Change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch (Exception) when (choice) { return query.ToArray(); }", "PEFPERSISTENCE021")]
     [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } try { Change(); } catch { query = " + Sorted + "; }", "")]
     [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } Change();", "")]
     [InlineData("void Change() { if (choice) { try { query = " + Project + "; throw new Exception(); } catch { query = prior; } } } try { Change(); } catch { }", "")]
-    [InlineData("void Change() { if (choice) { try { throw new Exception(); } finally { query = " + Project + "; } } } try { Change(); } catch { }", "PANEF143")]
-    [InlineData("void Change() { if (choice) { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { query = prior; } } } try { Change(); } catch { }", "PANEF143")]
+    [InlineData("void Change() { if (choice) { try { throw new Exception(); } finally { query = " + Project + "; } } } try { Change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("void Change() { if (choice) { try { throw new Exception(); } catch (Exception) when ((query = " + Project + ") == null) { query = prior; } } } try { Change(); } catch { }", "PEFPERSISTENCE021")]
     [InlineData("try { throw new InvalidOperationException(); } catch (InvalidOperationException) when (false) { query = " + Project + "; } catch (InvalidOperationException) { }", "")]
-    [InlineData("try { throw new InvalidOperationException(); } catch (InvalidOperationException) when (true) { query = " + Project + "; }", "PANEF143")]
-    [InlineData("bool Reject() { query = " + Project + "; return false; } try { throw new InvalidOperationException(); } catch (Exception) when (Reject()) { } catch { }", "PANEF143")]
+    [InlineData("try { throw new InvalidOperationException(); } catch (InvalidOperationException) when (true) { query = " + Project + "; }", "PEFPERSISTENCE021")]
+    [InlineData("bool Reject() { query = " + Project + "; return false; } try { throw new InvalidOperationException(); } catch (Exception) when (Reject()) { } catch { }", "PEFPERSISTENCE021")]
     [InlineData("bool Reject() { query = prior; return false; } try { throw new InvalidOperationException(); } catch (Exception) when (Reject()) { query = " + Project + "; } catch { }", "")]
     [InlineData("bool Reject() { if (choice) return false; return false; } try { throw new Exception(); } catch (Exception) when (Reject()) { query = " + Project + "; } catch { }", "")]
-    [InlineData("bool Accept() { if (choice) return true; return true; } try { throw new Exception(); } catch (Exception) when (Accept()) { query = " + Project + "; } catch { }", "PANEF143")]
-    [InlineData("bool Maybe() { if (choice) return false; return true; } try { throw new Exception(); } catch (Exception) when (Maybe()) { query = " + Project + "; } catch { }", "PANEF143")]
-    [InlineData("bool Verify() => choice; try { throw new Exception(); } catch (Exception) when (Verify()) { query = " + Project + "; } catch { }", "PANEF143")]
+    [InlineData("bool Accept() { if (choice) return true; return true; } try { throw new Exception(); } catch (Exception) when (Accept()) { query = " + Project + "; } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("bool Maybe() { if (choice) return false; return true; } try { throw new Exception(); } catch (Exception) when (Maybe()) { query = " + Project + "; } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("bool Verify() => choice; try { throw new Exception(); } catch (Exception) when (Verify()) { query = " + Project + "; } catch { }", "PEFPERSISTENCE021")]
     public async Task HelperExceptionalPaths(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statements} return query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Dynamic operator binding can leave a different query on the caught path")]
-    [InlineData("_ = unknown + 0;", "PANEF143")]
-    [InlineData("_ = 0 + unknown;", "PANEF143")]
-    [InlineData("_ = ~unknown;", "PANEF143")]
-    [InlineData("_ = null + unknown;", "PANEF143")]
-    [InlineData("unknown++;", "PANEF143")]
+    [InlineData("_ = unknown + 0;", "PEFPERSISTENCE021")]
+    [InlineData("_ = 0 + unknown;", "PEFPERSISTENCE021")]
+    [InlineData("_ = ~unknown;", "PEFPERSISTENCE021")]
+    [InlineData("_ = null + unknown;", "PEFPERSISTENCE021")]
+    [InlineData("unknown++;", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked(number + 1);", "")]
     public async Task DynamicArithmeticExceptionalPaths(string statement, string expected)
     {
@@ -6179,14 +6179,14 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Reading storage on the containing instance cannot reach a null-receiver catch path")]
     [InlineData("_marker", "")]
     [InlineData("this._marker", "")]
-    [InlineData("other!._marker", "PANEF143")]
+    [InlineData("other!._marker", "PEFPERSISTENCE021")]
     [InlineData("Marker", "")]
     [InlineData("this.Marker", "")]
-    [InlineData("other!.Marker", "PANEF143")]
-    [InlineData("CustomMarker", "PANEF143")]
-    [InlineData("FieldBackedMarker", "PANEF143")]
-    [InlineData("PartialMarker", "PANEF143")]
-    [InlineData("WritableMarker", "PANEF143")]
+    [InlineData("other!.Marker", "PEFPERSISTENCE021")]
+    [InlineData("CustomMarker", "PEFPERSISTENCE021")]
+    [InlineData("FieldBackedMarker", "PEFPERSISTENCE021")]
+    [InlineData("PartialMarker", "PEFPERSISTENCE021")]
+    [InlineData("WritableMarker", "PEFPERSISTENCE021")]
     public async Task MemberReadExceptionalPaths(string member, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6223,7 +6223,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Writing through a ref property executes its getter before the write")]
-    [InlineData("Reference = 0;", "PANEF143")]
+    [InlineData("Reference = 0;", "PEFPERSISTENCE021")]
     [InlineData("Ordinary = 0;", "")]
     public async Task ReferencePropertyGetterEffects(string statement, string expected)
     {
@@ -6253,9 +6253,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A ref property writes the evidence in the storage returned by its getter")]
-    [InlineData(Sorted, "Reference = " + Project + ";", "_stored", "PANEF143")]
+    [InlineData(Sorted, "Reference = " + Project + ";", "_stored", "PEFPERSISTENCE021")]
     [InlineData(Project, "Reference = " + Sorted + ";", "_stored", "")]
-    [InlineData(Sorted, "ref var alias = ref Reference; alias = " + Project + ";", "_stored", "PANEF143")]
+    [InlineData(Sorted, "ref var alias = ref Reference; alias = " + Project + ";", "_stored", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "", "ReadOnlyReference", "")]
     [InlineData(Sorted, "", "_stored", "")]
     [InlineData(Sorted, "", "this._stored", "")]
@@ -6276,9 +6276,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Incoming and outgoing references prove query evidence only after a matching assignment")]
-    [InlineData("IQueryable<HeroReadModel>", "", "PANEF143,PANEF145")]
-    [InlineData("in IQueryable<HeroReadModel>", "", "PANEF143,PANEF145")]
-    [InlineData("ref IQueryable<HeroReadModel>", "query = " + Project + ";", "PANEF143")]
+    [InlineData("IQueryable<HeroReadModel>", "", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("in IQueryable<HeroReadModel>", "", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ref IQueryable<HeroReadModel>", "query = " + Project + ";", "PEFPERSISTENCE021")]
     [InlineData("out IQueryable<HeroReadModel>", "query = " + Sorted + ";", "")]
     public async Task IncomingAndOutgoingQueryReferences(string declaration, string assignment, string expected)
     {
@@ -6292,57 +6292,57 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Checked built-in operations preserve state at a caught overflow")]
-    [InlineData("_ = checked(value + 1);", "", "PANEF143")]
-    [InlineData("_ = checked(value - 1);", "", "PANEF143")]
-    [InlineData("_ = checked(value * 2);", "", "PANEF143")]
-    [InlineData("_ = checked(value / divisor);", "", "PANEF143")]
+    [InlineData("_ = checked(value + 1);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked(value - 1);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked(value * 2);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked(value / divisor);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked(value / 2);", "", "")]
     [InlineData("_ = value / -2;", "", "")]
     [InlineData("_ = value % 2;", "", "")]
-    [InlineData("_ = value / -1;", "", "PANEF143")]
-    [InlineData("_ = value % -1;", "", "PANEF143")]
-    [InlineData("_ = wide % -1L;", "", "PANEF143")]
+    [InlineData("_ = value / -1;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = value % -1;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = wide % -1L;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked(wide / 2L);", "", "")]
     [InlineData("_ = checked(unsigned / 2u);", "", "")]
     [InlineData("_ = wideUnsigned % 2UL;", "", "")]
     [InlineData("_ = checked(optional / (int?)2);", "", "")]
-    [InlineData("_ = optional / unchecked((int?)4294967295L);", "", "PANEF143")]
-    [InlineData("_ = optional / unchecked((int?)wideOptional);", "", "PANEF143")]
+    [InlineData("_ = optional / unchecked((int?)4294967295L);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = optional / unchecked((int?)wideOptional);", "", "PEFPERSISTENCE021")]
     [InlineData("checked { value /= 2; }", "", "")]
-    [InlineData("checked { value %= -1; }", "", "PANEF143")]
+    [InlineData("checked { value %= -1; }", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked(value >> divisor);", "", "")]
     [InlineData("_ = checked(value & divisor);", "", "")]
-    [InlineData("_ = checked(-value);", "", "PANEF143")]
+    [InlineData("_ = checked(-value);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked(int.MaxValue - 1);", "", "")]
     [InlineData("_ = checked(-12);", "", "")]
     [InlineData("_ = checked(-default(int?));", "", "")]
-    [InlineData("_ = checked((byte)value);", "", "PANEF143")]
-    [InlineData("_ = checked((byte?)optional);", "", "PANEF143")]
+    [InlineData("_ = checked((byte)value);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked((byte?)optional);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked((long?)optional);", "", "")]
     [InlineData("_ = checked((byte?)(int?)null);", "", "")]
     [InlineData("_ = unchecked((byte?)optional);", "", "")]
     [InlineData("_ = checked((DayOfWeek)value);", "", "")]
-    [InlineData("_ = checked((byte)day);", "", "PANEF143")]
-    [InlineData("checked { _ = (byte)day; }", "", "PANEF143")]
+    [InlineData("_ = checked((byte)day);", "", "PEFPERSISTENCE021")]
+    [InlineData("checked { _ = (byte)day; }", "", "PEFPERSISTENCE021")]
     [InlineData("unchecked { _ = (byte)day; }", "", "")]
     [InlineData("_ = unchecked((byte)day);", "", "")]
     [InlineData("_ = (byte)day;", "", "")]
     [InlineData("checked { _ = unchecked((byte)day); }", "", "")]
-    [InlineData("_ = checked((DayOfWeek)(long)value);", "", "PANEF143")]
-    [InlineData("_ = checked((int)(dynamic)value);", "", "PANEF143")]
-    [InlineData("_ = checked((nuint)value);", "", "PANEF143")]
+    [InlineData("_ = checked((DayOfWeek)(long)value);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked((int)(dynamic)value);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked((nuint)value);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = checked((nint)value);", "", "")]
     [InlineData("_ = checked(+value);", "", "")]
     [InlineData("_ = checked(~value);", "", "")]
-    [InlineData("checked { value++; }", "", "PANEF143")]
-    [InlineData("checked { value += 1; }", "", "PANEF143")]
+    [InlineData("checked { value++; }", "", "PEFPERSISTENCE021")]
+    [InlineData("checked { value += 1; }", "", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked(value + 1);", "", "")]
     [InlineData("_ = checked(value == 1);", "", "")]
     [InlineData("_ = checked((long)value);", "", "")]
     [InlineData("_ = checked((double)value + 1);", "", "")]
     [InlineData("_ = checked(value + 1);", "query = sorted;", "")]
-    [InlineData("_ = (byte)day;", "", "PANEF143", true)]
-    [InlineData("_ = (byte?)optional;", "", "PANEF143", true)]
+    [InlineData("_ = (byte)day;", "", "PEFPERSISTENCE021", true)]
+    [InlineData("_ = (byte?)optional;", "", "PEFPERSISTENCE021", true)]
     [InlineData("unchecked { _ = (byte)day; }", "", "", true)]
     public async Task CheckedOverflowPaths(string statement, string handler, string expected, bool checkOverflow = false)
     {
@@ -6365,16 +6365,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Decimal arithmetic can overflow independently of the checked context")]
-    [InlineData("_ = unchecked(value + 1m);", "", "PANEF143")]
-    [InlineData("_ = unchecked(value - 1m);", "", "PANEF143")]
-    [InlineData("_ = unchecked(value * 2m);", "", "PANEF143")]
-    [InlineData("_ = unchecked(optional + 1m);", "", "PANEF143")]
-    [InlineData("unchecked { value += 1m; }", "", "PANEF143")]
-    [InlineData("unchecked { value -= 1m; }", "", "PANEF143")]
-    [InlineData("unchecked { value *= 2m; }", "", "PANEF143")]
-    [InlineData("unchecked { value++; }", "", "PANEF143")]
-    [InlineData("unchecked { --optional; }", "", "PANEF143")]
-    [InlineData("_ = checked(value + 1m);", "", "PANEF143")]
+    [InlineData("_ = unchecked(value + 1m);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked(value - 1m);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked(value * 2m);", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked(optional + 1m);", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { value += 1m; }", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { value -= 1m; }", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { value *= 2m; }", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { value++; }", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { --optional; }", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = checked(value + 1m);", "", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked(-value);", "", "")]
     [InlineData("_ = checked(-value);", "", "")]
     [InlineData("_ = unchecked(value + 0m);", "", "")]
@@ -6386,11 +6386,11 @@ public sealed class ReadQueriesTests
     [InlineData("value /= -2m;", "", "")]
     [InlineData("_ = value % 0.25m;", "", "")]
     [InlineData("optional %= 0.25m;", "", "")]
-    [InlineData("_ = value / value;", "", "PANEF143")]
-    [InlineData("_ = value % value;", "", "PANEF143")]
-    [InlineData("_ = value / 0.5m;", "", "PANEF143")]
-    [InlineData("_ = value / 0m;", "", "PANEF143")]
-    [InlineData("_ = value % 0m;", "", "PANEF143")]
+    [InlineData("_ = value / value;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = value % value;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = value / 0.5m;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = value / 0m;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = value % 0m;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked((decimal?)null * optional);", "", "")]
     [InlineData("_ = unchecked(optional * (decimal?)null);", "", "")]
     [InlineData("_ = unchecked(optional + (decimal?)null);", "", "")]
@@ -6423,15 +6423,15 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Decimal conversions can overflow independently of the checked context")]
-    [InlineData("_ = unchecked((int)value);", "PANEF143")]
-    [InlineData("_ = (long)value;", "PANEF143")]
-    [InlineData("_ = unchecked((int?)optional);", "PANEF143")]
-    [InlineData("_ = unchecked((DayOfWeek)value);", "PANEF143")]
-    [InlineData("_ = unchecked((decimal)floating);", "PANEF143")]
-    [InlineData("_ = unchecked((decimal)(float)floating);", "PANEF143")]
+    [InlineData("_ = unchecked((int)value);", "PEFPERSISTENCE021")]
+    [InlineData("_ = (long)value;", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked((int?)optional);", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked((DayOfWeek)value);", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked((decimal)floating);", "PEFPERSISTENCE021")]
+    [InlineData("_ = unchecked((decimal)(float)floating);", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked((decimal?)optional);", "")]
     [InlineData("_ = unchecked((decimal?)integer);", "")]
-    [InlineData("_ = unchecked((long?)optional);", "PANEF143")]
+    [InlineData("_ = unchecked((long?)optional);", "PEFPERSISTENCE021")]
     [InlineData("_ = unchecked((double)value);", "")]
     [InlineData("_ = unchecked((float)value);", "")]
     [InlineData("_ = unchecked((decimal)integer);", "")]
@@ -6457,18 +6457,18 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Potentially failing casts preserve exceptional helper state without treating safe casts as throws")]
-    [InlineData("_ = (string)value;", "InvalidCastException", "", "PANEF143")]
-    [InlineData("_ = (IComparable)value;", "InvalidCastException", "", "PANEF143")]
-    [InlineData("_ = (string[])value;", "InvalidCastException", "", "PANEF143")]
-    [InlineData("static T Convert<T>(object input) => (T)input; _ = Convert<string>(value);", "InvalidCastException", "", "PANEF143")]
-    [InlineData("static T Convert<T>(object input) where T : struct => (T)input; _ = Convert<int>(value);", "InvalidCastException", "", "PANEF143")]
-    [InlineData("_ = (string)(dynamic)value;", "Exception", "", "PANEF143")]
+    [InlineData("_ = (string)value;", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (IComparable)value;", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (string[])value;", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("static T Convert<T>(object input) => (T)input; _ = Convert<string>(value);", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("static T Convert<T>(object input) where T : struct => (T)input; _ = Convert<int>(value);", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (string)(dynamic)value;", "Exception", "", "PEFPERSISTENCE021")]
     [InlineData("_ = (dynamic)value;", "InvalidCastException", "", "")]
     [InlineData("_ = (object)(dynamic)value;", "InvalidCastException", "", "")]
-    [InlineData("_ = (int)value;", "InvalidCastException", "", "PANEF143")]
-    [InlineData("_ = (int?)value;", "InvalidCastException", "", "PANEF143")]
-    [InlineData("_ = (int)optional;", "InvalidOperationException", "", "PANEF143")]
-    [InlineData("_ = (int)(object?)null!;", "NullReferenceException", "", "PANEF143")]
+    [InlineData("_ = (int)value;", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (int?)value;", "InvalidCastException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (int)optional;", "InvalidOperationException", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = (int)(object?)null!;", "NullReferenceException", "", "PEFPERSISTENCE021")]
     [InlineData("_ = value as string;", "InvalidCastException", "", "")]
     [InlineData("_ = value is string;", "InvalidCastException", "", "")]
     [InlineData("_ = (object)text;", "InvalidCastException", "", "")]
@@ -6496,17 +6496,17 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Compound integral division and remainder expose exceptional paths through helpers")]
-    [InlineData("number /= divisor;", "", "PANEF143")]
-    [InlineData("number %= divisor;", "", "PANEF143")]
-    [InlineData("unchecked { number /= divisor; }", "", "PANEF143")]
-    [InlineData("unchecked { number %= divisor; }", "", "PANEF143")]
-    [InlineData("optional /= nullableDivisor;", "", "PANEF143")]
+    [InlineData("number /= divisor;", "", "PEFPERSISTENCE021")]
+    [InlineData("number %= divisor;", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { number /= divisor; }", "", "PEFPERSISTENCE021")]
+    [InlineData("unchecked { number %= divisor; }", "", "PEFPERSISTENCE021")]
+    [InlineData("optional /= nullableDivisor;", "", "PEFPERSISTENCE021")]
     [InlineData("optional /= default(int?);", "", "")]
     [InlineData("_ = optional % (int?)null;", "", "")]
     [InlineData("_ = (int?)null / nullableDivisor;", "", "")]
-    [InlineData("decimalNumber %= decimalDivisor;", "", "PANEF143")]
-    [InlineData("_ = number / divisor;", "", "PANEF143")]
-    [InlineData("_ = number % divisor;", "", "PANEF143")]
+    [InlineData("decimalNumber %= decimalDivisor;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = number / divisor;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = number % divisor;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = 12 / 3;", "", "")]
     [InlineData("_ = 13 % 3;", "", "")]
     [InlineData("floating /= fraction;", "", "")]
@@ -6538,12 +6538,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Caller handlers observe mutations from exceptional delegate paths")]
-    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { }", "PANEF143")]
-    [InlineData("Action change = delegate { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch (Exception) when (choice) { }", "PANEF143")]
-    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } Action change = Change; try { change(); } catch { }", "PANEF143")]
-    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action outer = () => change(); try { outer(); } catch { }", "PANEF143")]
-    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; change += () => query = prior; try { change(); } catch { }", "PANEF143")]
-    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action keep = () => query = prior; change += keep; change -= keep; try { change(); } catch { }", "PANEF143")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Action change = delegate { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch (Exception) when (choice) { }", "PEFPERSISTENCE021")]
+    [InlineData("void Change() { if (choice) { query = " + Project + "; throw new Exception(); } } Action change = Change; try { change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action outer = () => change(); try { outer(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; change += () => query = prior; try { change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; Action keep = () => query = prior; change += keep; change -= keep; try { change(); } catch { }", "PEFPERSISTENCE021")]
     [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; try { change(); } catch { query = prior; }", "")]
     [InlineData("Action change = () => { if (choice) { query = " + Project + "; throw new Exception(); } }; change();", "")]
     [InlineData("Action change = () => { if (choice) { try { query = " + Project + "; throw new Exception(); } catch { query = prior; } } }; try { change(); } catch { }", "")]
@@ -6571,13 +6571,13 @@ public sealed class ReadQueriesTests
                     throw new Exception();
                 }
             }
-            """, "PANEF143", "internal delegate void QueryChange(ref IQueryable<HeroReadModel> query, bool choice);");
+            """, "PEFPERSISTENCE021", "internal delegate void QueryChange(ref IQueryable<HeroReadModel> query, bool choice);");
     }
 
     [Theory(DisplayName = "Constant loop conditions exclude impossible backward edges")]
     [InlineData("false", "")]
     [InlineData("1 == 2", "")]
-    [InlineData("choice", "PANEF143")]
+    [InlineData("choice", "PEFPERSISTENCE021")]
     public async Task LoopConditions(string condition, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6597,10 +6597,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Explicit LINQ fallback values require their own mapper evidence")]
-    [InlineData("FirstOrDefault", "new HeroReadModel()", "PANEF145")]
-    [InlineData("SingleOrDefault", "new HeroReadModel()", "PANEF145")]
+    [InlineData("FirstOrDefault", "new HeroReadModel()", "PEFPERSISTENCE022")]
+    [InlineData("SingleOrDefault", "new HeroReadModel()", "PEFPERSISTENCE022")]
     [InlineData("SingleOrDefault", "HeroMapper.ProjectTo(Query).First()", "")]
-    [InlineData("LastOrDefault", "new HeroReadModel()", "PANEF145")]
+    [InlineData("LastOrDefault", "new HeroReadModel()", "PEFPERSISTENCE022")]
     [InlineData("LastOrDefault", "HeroMapper.ProjectTo(Query).First()", "")]
     public async Task ExplicitFallback(string method, string fallback, string expected)
     {
@@ -6609,8 +6609,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "DefaultIfEmpty checks the source and any non-null default value")]
     [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty().First()", false, "")]
-    [InlineData("HeroReadModel", Project + ".DefaultIfEmpty().First()", true, "PANEF145")]
-    [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty(new HeroReadModel()).First()", false, "PANEF145")]
+    [InlineData("HeroReadModel", Project + ".DefaultIfEmpty().First()", true, "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty(new HeroReadModel()).First()", false, "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel?", Project + ".DefaultIfEmpty(" + Project + ".First()).First()", false, "")]
     [InlineData("IEnumerable<HeroReadModel?>", Sorted + ".DefaultIfEmpty()", false, "")]
     public async Task DefaultIfEmpty(string type, string expression, bool modelAsStruct, string expected)
@@ -6619,12 +6619,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Element selectors validate implicit value-type defaults")]
-    [InlineData("HeroReadModel", "FirstOrDefault()", "PANEF145")]
-    [InlineData("HeroReadModel", "SingleOrDefault()", "PANEF145")]
-    [InlineData("HeroReadModel", "LastOrDefault()", "PANEF145")]
-    [InlineData("HeroReadModel", "ElementAtOrDefault(0)", "PANEF145")]
-    [InlineData("Task<HeroReadModel>", "FirstOrDefaultAsync()", "PANEF145")]
-    [InlineData("Task<HeroReadModel>", "LastOrDefaultAsync()", "PANEF145")]
+    [InlineData("HeroReadModel", "FirstOrDefault()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "SingleOrDefault()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "LastOrDefault()", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "ElementAtOrDefault(0)", "PEFPERSISTENCE022")]
+    [InlineData("Task<HeroReadModel>", "FirstOrDefaultAsync()", "PEFPERSISTENCE022")]
+    [InlineData("Task<HeroReadModel>", "LastOrDefaultAsync()", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel", "FirstOrDefault(" + Project + ".First())", "")]
     [InlineData("HeroReadModel", "First()", "")]
     public async Task StructFallback(string type, string selector, string expected)
@@ -6633,8 +6633,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Nullable value-type read models still require mapping")]
-    [InlineData("HeroReadModel?", "new HeroReadModel()", "PANEF145")]
-    [InlineData("Task<HeroReadModel?>", "Task.FromResult<HeroReadModel?>(new HeroReadModel())", "PANEF145")]
+    [InlineData("HeroReadModel?", "new HeroReadModel()", "PEFPERSISTENCE022")]
+    [InlineData("Task<HeroReadModel?>", "Task.FromResult<HeroReadModel?>(new HeroReadModel())", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel?", Project + ".First()", "")]
     public async Task NullableValueModel(string result, string expression, string expected)
     {
@@ -6676,24 +6676,24 @@ public sealed class ReadQueriesTests
                 public HeroReadModel[] Sorted(IQueryable<HeroReadDbModel> query) => HeroSorter.ApplySorting(HeroMapper.ProjectTo(query), SortingParameters.None).ToArray();
             }
             """)], ["query"]);
-        Assert.Equal(["PANEF143"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE021"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Inherited public queries are analyzed in their concrete repository context")]
-    [InlineData("public HeroReadModel[] Read() => [new()];", "", "PANEF143")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "", "PEFPERSISTENCE021")]
     [InlineData("public HeroReadModel[] Read() => [];", "", "")]
     [InlineData("protected HeroReadModel[] Read() => [new()];", "", "")]
     [InlineData("public static HeroReadModel[] Read() => [new()];", "", "")]
     [InlineData("public virtual HeroReadModel[] Read() => [new()];", "public override HeroReadModel[] Read() => [];", "")]
     [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];", "")]
-    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read() => [];", "PANEF143")]
+    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read() => [];", "PEFPERSISTENCE021")]
     [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public new HeroReadModel[] Read<TOther>(TOther argument) => [];", "")]
-    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public HeroReadModel[] Read(int argument) => [];", "PANEF143")]
-    [InlineData("public HeroReadModel[] Read(ref int count) => [new()];", "public HeroReadModel[] Read(int count) => [];", "PANEF143")]
-    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read(long count) => [];", "PANEF143")]
+    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public HeroReadModel[] Read(int argument) => [];", "PEFPERSISTENCE021")]
+    [InlineData("public HeroReadModel[] Read(ref int count) => [new()];", "public HeroReadModel[] Read(int count) => [];", "PEFPERSISTENCE021")]
+    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read(long count) => [];", "PEFPERSISTENCE021")]
     [InlineData("public HeroReadModel[] Read() => [new()];", "public int Read => 0;", "")]
-    [InlineData("public T[] Read() => [new()];", "", "PANEF143")]
-    [InlineData("public partial T[] Read(); public partial T[] Read() => [new()];", "", "PANEF143")]
+    [InlineData("public T[] Read() => [new()];", "", "PEFPERSISTENCE021")]
+    [InlineData("public partial T[] Read(); public partial T[] Read() => [new()];", "", "PEFPERSISTENCE021")]
     [InlineData("public partial T[] Read(); public partial T[] Read() => [];", "", "")]
     [InlineData("public extern HeroReadModel[] Read();", "", "")]
     public async Task InheritedPlainQueries(string baseMethod, string repositoryMethod, string expected)
@@ -6757,8 +6757,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Inherited generic EF queries use the constructed model and repository receiver")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task InheritedEfQueries(string source, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -6776,7 +6776,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An inherited query with the same repository contract and pagination is reported once")]
-    [InlineData(Project, "PANEF143")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
     [InlineData(Sorted, "")]
     public async Task InheritedQueryDoesNotDuplicateDeclaration(string query, string expected)
     {
@@ -6808,8 +6808,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Inherited overloads are exposed unless a declaration hides the same signature")]
-    [InlineData("long", "", "PANEF143")]
-    [InlineData("int", "ref ", "PANEF143")]
+    [InlineData("long", "", "PEFPERSISTENCE021")]
+    [InlineData("int", "ref ", "PEFPERSISTENCE021")]
     [InlineData("int", "", "")]
     public async Task InheritedQueryOverload(string parameterType, string refKind, string expected)
     {
@@ -6829,7 +6829,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A generic inherited overload is hidden only by matching parameter types")]
     [InlineData("TItem", "new ", "")]
-    [InlineData("TItem[]", "", "PANEF143")]
+    [InlineData("TItem[]", "", "PEFPERSISTENCE021")]
     public async Task InheritedGenericQueryOverload(string parameterType, string modifier, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -6873,7 +6873,7 @@ public sealed class ReadQueriesTests
         if (reported)
         {
             var diagnostic = Assert.Single(diagnostics);
-            Assert.Equal("PANEF143", diagnostic.Id);
+            Assert.Equal("PEFPERSISTENCE021", diagnostic.Id);
             Assert.EndsWith(repositoryPath, diagnostic.Location.SourceTree!.FilePath, StringComparison.Ordinal);
         }
         else
@@ -6884,7 +6884,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Inherited queries bind array identifiers and nested database model type arguments")]
     [InlineData("T", "")]
-    [InlineData("long", "PANEF145")]
+    [InlineData("long", "PEFPERSISTENCE022")]
     public async Task InheritedConstructedMapper(string itemType, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -6913,7 +6913,7 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "public HeroReadModel[] Read() => [];")]
     public async Task InheritedInterfaceQueries(string baseMethod, string repositoryMethod)
     {
-        await AnalyzeAsync("", "PANEF143", $$"""
+        await AnalyzeAsync("", "PEFPERSISTENCE021", $$"""
             internal interface IQueries { HeroReadModel[] Read(); }
             internal class QueryBase : IQueries
             {
@@ -6930,7 +6930,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Reimplementing an interface replaces the inherited explicit query")]
     [InlineData("public HeroReadModel[] Read() => [];", "")]
-    [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "PANEF143")]
+    [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "PEFPERSISTENCE021")]
     public async Task ReimplementedInterfaceQueries(string implementation, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -6955,7 +6955,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Read repository query diagnostics honor the method's source location and opt-in")]
-    [InlineData("Repository.cs", true, "PANEF143,PANEF145")]
+    [InlineData("Repository.cs", true, "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("Repository.cs", false, "")]
     [InlineData("Generated/Repository.cs", true, "")]
     [InlineData("Persistence/Core/Migrations/Repository.cs", true, "")]
@@ -6965,12 +6965,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Mutating a source affects its deferred and wrapped results, while copies keep their evidence")]
-    [InlineData("IEnumerable<HeroReadModel>", "list.AsEnumerable()", "PANEF143,PANEF145")]
-    [InlineData("IEnumerable<HeroReadModel>", "list.Where(item => choice).Take(1)", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "list.AsEnumerable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("IEnumerable<HeroReadModel>", "list.Where(item => choice).Take(1)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("IEnumerable<HeroReadModel>", "list.Where(item => choice).ToList()", "")]
-    [InlineData("Task<List<HeroReadModel>>", "Task.FromResult(list)", "PANEF143,PANEF145")]
-    [InlineData("Result<List<HeroReadModel>>", "Result.Success(list)", "PANEF143,PANEF145")]
-    [InlineData("PaginationResult<HeroReadModel>", "PaginationResult<HeroReadModel>.Create(list, 1, 1, 1)", "PANEF143,PANEF145")]
+    [InlineData("Task<List<HeroReadModel>>", "Task.FromResult(list)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("Result<List<HeroReadModel>>", "Result.Success(list)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("PaginationResult<HeroReadModel>", "PaginationResult<HeroReadModel>.Create(list, 1, 1, 1)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task DeferredReturn(string resultType, string expression, string expected)
     {
         await AnalyzeAsync($$"""
@@ -6985,10 +6985,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Deconstruction reassigns flow evidence simultaneously")]
-    [InlineData("(query, choice) = (" + Project + ", false);", "PANEF143")]
+    [InlineData("(query, choice) = (" + Project + ", false);", "PEFPERSISTENCE021")]
     [InlineData("(query, choice) = (" + Sorted + ", false);", "")]
-    [InlineData("var unsorted = " + Project + "; (query, unsorted) = (unsorted, query);", "PANEF143")]
-    [InlineData("(query, choice) = Change();", "PANEF143,PANEF145")]
+    [InlineData("var unsorted = " + Project + "; (query, unsorted) = (unsorted, query);", "PEFPERSISTENCE021")]
+    [InlineData("(query, choice) = Change();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var (mapped, count) = (" + Sorted + ", 0); count++; count += 1; query = mapped.Take(count);", "")]
     [InlineData("var (mapped, (sorted, unused)) = (" + Project + ", (query, false)); (query, choice) = (sorted, unused);", "")]
     public async Task Deconstruction(string assignment, string expected)
@@ -7007,9 +7007,9 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Nested deconstruction follows the tuple returned by the bound source method")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
     [InlineData(Sorted, "", false)]
-    [InlineData(Project, "PANEF143", false)]
+    [InlineData(Project, "PEFPERSISTENCE021", false)]
     public async Task NestedSourceDeconstruction(string source, string expected, bool nested = true)
     {
         var assignment = nested ? $"var ((query, _), _) = new Selection({source}); return query.ToArray();"
@@ -7053,7 +7053,7 @@ public sealed class ReadQueriesTests
                 (tuple, _) = new Sample.External.Selection<IQueryable<HeroReadModel>>({{Project}});
                 return tuple.Query.ToArray();
             }
-            """, "PANEF143,PANEF145", references: reference);
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022", references: reference);
     }
 
     [Theory(DisplayName = "An incomplete tuple member access does not fail query analysis")]
@@ -7072,14 +7072,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Invoked delegates transfer captured writes and collection argument origins")]
-    [InlineData("Action change = () => query = " + Project + "; change();", "PANEF143")]
+    [InlineData("Action change = () => query = " + Project + "; change();", "PEFPERSISTENCE021")]
     [InlineData("Action change = () => query = " + Project + ";", "")]
-    [InlineData("Action change = choice ? () => query = " + Project + " : () => query = " + Sorted + "; change();", "PANEF143")]
-    [InlineData("void Reset() => query = " + Project + "; Action change = Reset; change();", "PANEF143")]
-    [InlineData("Action change = () => { Action inner = () => query = " + Project + "; inner(); }; change();", "PANEF143")]
+    [InlineData("Action change = choice ? () => query = " + Project + " : () => query = " + Sorted + "; change();", "PEFPERSISTENCE021")]
+    [InlineData("void Reset() => query = " + Project + "; Action change = Reset; change();", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { Action inner = () => query = " + Project + "; inner(); }; change();", "PEFPERSISTENCE021")]
     [InlineData("Action change = () => GC.KeepAlive(choice); change();", "")]
     [InlineData("Action log = Console.WriteLine; log();", "")]
-    [InlineData("Action change = choice ? Console.WriteLine : () => query = " + Project + "; change();", "PANEF143")]
+    [InlineData("Action change = choice ? Console.WriteLine : () => query = " + Project + "; change();", "PEFPERSISTENCE021")]
     [InlineData("Action change = choice ? Console.WriteLine : () => query = " + Sorted + "; change();", "")]
     public async Task DelegateEffects(string statements, string expected)
     {
@@ -7097,26 +7097,26 @@ public sealed class ReadQueriesTests
                 append(list);
                 return list;
             }
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "Returned method-group invocations follow the bound mapper, sorter and sequence operators")]
-    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query).ToArray();", "PANEF143")]
-    [InlineData("Func<IQueryable<HeroReadDbModel>, bool, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query, false).ToArray();", "PANEF143,PANEF145")]
-    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; _ = project(Query); return [new()];", "PANEF143,PANEF145")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, bool, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query, false).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; _ = project(Query); return [new()];", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(" + Project + ", SortingParameters.None).ToArray();", "")]
     [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(Array.Empty<HeroReadModel>().AsQueryable(), SortingParameters.None).ToArray();", "")]
-    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(new[] { new HeroReadModel() }.AsQueryable(), SortingParameters.None).ToArray();", "PANEF145")]
+    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(new[] { new HeroReadModel() }.AsQueryable(), SortingParameters.None).ToArray();", "PEFPERSISTENCE022")]
     [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; return materialize(" + Sorted + ");", "")]
     [InlineData("var query = " + Sorted + "; Func<HeroReadModel[]> materialize = query.ToArray; return materialize();", "")]
-    [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel, IEnumerable<HeroReadModel>> fallback = Enumerable.DefaultIfEmpty; return fallback(" + Sorted + ", new());", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); Func<HeroReadModel[]> materialize = list.ToArray; list.Add(new()); return materialize();", "PANEF143,PANEF145")]
+    [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel, IEnumerable<HeroReadModel>> fallback = Enumerable.DefaultIfEmpty; return fallback(" + Sorted + ", new());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<HeroReadModel[]> materialize = list.ToArray; list.Add(new()); return materialize();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); Func<HeroReadModel[]> materialize = list.ToArray; list = [new()]; return materialize();", "")]
-    [InlineData("var list = " + Sorted + ".ToList(); Func<IReadOnlyList<HeroReadModel>> view = list.AsReadOnly; var alias = view(); list.Add(new()); return alias;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IReadOnlyList<HeroReadModel>> view = list.AsReadOnly; var alias = view(); list.Add(new()); return alias;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); var other = list.ToList(); Func<HeroReadModel[]> materialize = choice ? list.ToArray : other.ToArray; return materialize();", "")]
-    [InlineData("var list = " + Sorted + ".ToList(); var other = new List<HeroReadModel> { new() }; Func<HeroReadModel[]> materialize = choice ? list.ToArray : other.ToArray; return materialize();", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, Func<HeroReadModel, bool>, IEnumerable<HeroReadModel>> filter = Enumerable.Where; var sequence = filter(list, item => { list.Add(new()); return true; }); _ = sequence.ToArray(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; _ = materialize(list.Where(item => { list.Add(new()); return true; })); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); var other = new List<HeroReadModel> { new() }; Func<HeroReadModel[]> materialize = choice ? list.ToArray : other.ToArray; return materialize();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, Func<HeroReadModel, bool>, IEnumerable<HeroReadModel>> filter = Enumerable.Where; var sequence = filter(list, item => { list.Add(new()); return true; }); _ = sequence.ToArray(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; _ = materialize(list.Where(item => { list.Add(new()); return true; })); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task DelegateQueryResult(string statements, string expected)
     {
         await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ {statements} }}", expected);
@@ -7137,9 +7137,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Delegate factories preserve the callable targets of their returned values")]
     [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => HeroMapper.ProjectTo; var project = Create(); return project(Query).First();", "")]
     [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => input => HeroMapper.ProjectTo(input); return Create()(Query).First();", "")]
-    [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => choice ? HeroMapper.ProjectTo : UnknownProjection.Create(); return Create()(Query).First();", "PANEF145")]
+    [InlineData("HeroReadModel", "Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> Create() => choice ? HeroMapper.ProjectTo : UnknownProjection.Create(); return Create()(Query).First();", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel", "var project = Task.FromResult<Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>>>(HeroMapper.ProjectTo).GetAwaiter().GetResult(); return project(Query).First();", "")]
-    [InlineData("HeroReadModel", "var project = Task.FromResult<Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>>>(UnknownProjection.Create()).GetAwaiter().GetResult(); return project(Query).First();", "PANEF145")]
+    [InlineData("HeroReadModel", "var project = Task.FromResult<Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>>>(UnknownProjection.Create()).GetAwaiter().GetResult(); return project(Query).First();", "PEFPERSISTENCE022")]
     [InlineData("async Task<HeroReadModel>", "var project = await Task.FromResult<Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>>>(HeroMapper.ProjectTo); return project(Query).First();", "")]
     [InlineData("HeroReadModel[]", "static HeroReadModel Keep(HeroReadModel item) => item; Func<HeroReadModel, HeroReadModel> Create() => Keep; return " + Sorted + ".AsEnumerable().Select(Create()).ToArray();", "")]
     [InlineData("HeroReadModel[]", "var query = " + Project + "; Action<int> Create() => item => query = " + Sorted + "; new List<int> { 0 }.ForEach(Create()); return query.ToArray();", "")]
@@ -7155,7 +7155,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Control flow in a nested action preserves evidence for the independent returned query")]
-    [InlineData("choice ? 1 : 0", Project, "PANEF143")]
+    [InlineData("choice ? 1 : 0", Project, "PEFPERSISTENCE021")]
     [InlineData("choice ? 1 : 0", Sorted, "")]
     [InlineData("number.GetValueOrDefault() + 1", Sorted, "")]
     [InlineData("number ?? 0", Sorted, "")]
@@ -7163,7 +7163,7 @@ public sealed class ReadQueriesTests
     [InlineData("Convert.ToInt32(choice || number.HasValue)", Sorted, "")]
     [InlineData("number?.ToString().Length ?? 0", Sorted, "", false)]
     [InlineData("number switch { null => 0, _ => 1 }", Sorted, "", false)]
-    [InlineData("number ?? throw new InvalidOperationException()", Project, "PANEF143", false)]
+    [InlineData("number ?? throw new InvalidOperationException()", Project, "PEFPERSISTENCE021", false)]
     public async Task MaterializedActionWithControlFlow(string argument, string returnedQuery, string expected, bool compile = true)
     {
         await AnalyzeAsync($$"""
@@ -7181,18 +7181,18 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Multicast removal preserves the effects of the remaining callbacks")]
     [InlineData("Action<List<HeroReadModel>> handlers = Observe; handlers += Reverse; handlers -= Reverse; handlers(items);", "")]
-    [InlineData("Action<List<HeroReadModel>> handlers = Reverse; handlers += Observe; handlers -= Observe; handlers(items);", "PANEF143")]
-    [InlineData("Action<List<HeroReadModel>> reverse = Reverse; Action<List<HeroReadModel>> observe = Observe; var pair = observe + reverse; var handlers = pair + pair; handlers -= pair; handlers(items);", "PANEF143")]
+    [InlineData("Action<List<HeroReadModel>> handlers = Reverse; handlers += Observe; handlers -= Observe; handlers(items);", "PEFPERSISTENCE021")]
+    [InlineData("Action<List<HeroReadModel>> reverse = Reverse; Action<List<HeroReadModel>> observe = Observe; var pair = observe + reverse; var handlers = pair + pair; handlers -= pair; handlers(items);", "PEFPERSISTENCE021")]
     [InlineData("Action<List<HeroReadModel>> handlers = Observe; handlers += ReverseInstance; handlers -= this.ReverseInstance; handlers(items);", "")]
-    [InlineData("var other = new Adapter(context); Action<List<HeroReadModel>> handlers = Observe; handlers += ReverseInstance; handlers -= other.ReverseInstance; handlers(items);", "PANEF143")]
-    [InlineData("var other = new Adapter(context); Action<List<HeroReadModel>> handlers = Observe; handlers += other.ReverseInstance; handlers -= ReverseInstance; handlers(items);", "PANEF143")]
-    [InlineData("Action<List<HeroReadModel>> handlers = Reverse; handlers += Observe; handlers -= ReverseInstance; handlers(items);", "PANEF143")]
+    [InlineData("var other = new Adapter(context); Action<List<HeroReadModel>> handlers = Observe; handlers += ReverseInstance; handlers -= other.ReverseInstance; handlers(items);", "PEFPERSISTENCE021")]
+    [InlineData("var other = new Adapter(context); Action<List<HeroReadModel>> handlers = Observe; handlers += other.ReverseInstance; handlers -= ReverseInstance; handlers(items);", "PEFPERSISTENCE021")]
+    [InlineData("Action<List<HeroReadModel>> handlers = Reverse; handlers += Observe; handlers -= ReverseInstance; handlers(items);", "PEFPERSISTENCE021")]
     [InlineData("Action<List<HeroReadModel>> reverse = values => values.Reverse(); Action<List<HeroReadModel>> handlers = Observe; handlers += reverse; handlers -= reverse; handlers(items);", "")]
     [InlineData("void ReverseLocal(List<HeroReadModel> values) => values.Reverse(); Action<List<HeroReadModel>> handlers = Observe; handlers += ReverseLocal; handlers -= ReverseLocal; handlers(items);", "")]
-    [InlineData("Action<List<HeroReadModel>>? none = null; Action<List<HeroReadModel>> handlers = Reverse; handlers -= none; handlers?.Invoke(items);", "PANEF143")]
+    [InlineData("Action<List<HeroReadModel>>? none = null; Action<List<HeroReadModel>> handlers = Reverse; handlers -= none; handlers?.Invoke(items);", "PEFPERSISTENCE021")]
     [InlineData("Action<List<HeroReadModel>>? none = null; Action<List<HeroReadModel>> handlers = Observe; handlers -= none; handlers?.Invoke(items);", "")]
-    [InlineData("static void Insert(List<HeroReadModel> values) => values.Add(new()); Action<List<HeroReadModel>>? handlers = Observe; for (var i = 0; i < 2; i++) handlers += Insert; handlers -= Insert; handlers?.Invoke(items);", "PANEF143,PANEF145")]
-    [InlineData("static void Insert(List<HeroReadModel> values) => values.Add(new()); Action<List<HeroReadModel>>? handlers = Observe; for (var i = 0; i < 2; i++) handlers += Insert; handlers?.Invoke(items);", "PANEF143,PANEF145")]
+    [InlineData("static void Insert(List<HeroReadModel> values) => values.Add(new()); Action<List<HeroReadModel>>? handlers = Observe; for (var i = 0; i < 2; i++) handlers += Insert; handlers -= Insert; handlers?.Invoke(items);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("static void Insert(List<HeroReadModel> values) => values.Add(new()); Action<List<HeroReadModel>>? handlers = Observe; for (var i = 0; i < 2; i++) handlers += Insert; handlers?.Invoke(items);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task MulticastRemoval(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7210,7 +7210,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Removing a reduced extension delegate respects the captured receiver")]
     [InlineData("reverse", "")]
-    [InlineData("other.Reverse", "PANEF143")]
+    [InlineData("other.Reverse", "PEFPERSISTENCE021")]
     public async Task ReducedDelegateRemoval(string removed, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7229,7 +7229,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Removing an unbound extension delegate compares the static methods")]
     [InlineData("Enumerable.Reverse", "")]
-    [InlineData("Enumerable.AsEnumerable", "PANEF143")]
+    [InlineData("Enumerable.AsEnumerable", "PEFPERSISTENCE021")]
     public async Task UnboundExtensionDelegateRemoval(string removed, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7263,11 +7263,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A collection mutation through a method group follows the bound receiver or argument")]
-    [InlineData("Action<HeroReadModel> add = list.Add; add(new());", "PANEF143,PANEF145", false)]
-    [InlineData("Action reverse = list.Reverse; reverse();", "PANEF143", false)]
-    [InlineData("var alias = list; Action<HeroReadModel> add = alias.Add; alias = []; add(new());", "PANEF143,PANEF145", false)]
+    [InlineData("Action<HeroReadModel> add = list.Add; add(new());", "PEFPERSISTENCE021,PEFPERSISTENCE022", false)]
+    [InlineData("Action reverse = list.Reverse; reverse();", "PEFPERSISTENCE021", false)]
+    [InlineData("var alias = list; Action<HeroReadModel> add = alias.Add; alias = []; add(new());", "PEFPERSISTENCE021,PEFPERSISTENCE022", false)]
     [InlineData("var separate = new List<HeroReadModel>(); Action<HeroReadModel> add = separate.Add; add(new());", "", false)]
-    [InlineData("Action<HeroReadModel[], HeroReadModel> fill = Array.Fill; fill(array, new());", "PANEF143,PANEF145", true)]
+    [InlineData("Action<HeroReadModel[], HeroReadModel> fill = Array.Fill; fill(array, new());", "PEFPERSISTENCE021,PEFPERSISTENCE022", true)]
     public async Task DelegateCollectionMutation(string statement, string expected, bool useArray)
     {
         await AnalyzeAsync($$"""
@@ -7282,11 +7282,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Local functions propagate ref writes and mutations to aliased collections")]
-    [InlineData("void Change(ref List<HeroReadModel> items) => items.Add(new()); Change(ref list); return alias;", "PANEF143,PANEF145")]
-    [InlineData("void Change(ref List<HeroReadModel> items) => items.Reverse(); Change(ref list); return alias;", "PANEF143")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items.Add(new()); Change(ref list); return alias;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items.Reverse(); Change(ref list); return alias;", "PEFPERSISTENCE021")]
     [InlineData("void Change(ref List<HeroReadModel> items) => GC.KeepAlive(items); Change(ref list); return list;", "")]
     [InlineData("void Change(ref List<HeroReadModel> items) => items = [new()]; Change(ref list); return alias;", "")]
-    [InlineData("void Change(ref List<HeroReadModel> items) => items = [new()]; Change(ref list); return list;", "PANEF143,PANEF145")]
+    [InlineData("void Change(ref List<HeroReadModel> items) => items = [new()]; Change(ref list); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("void Change(out List<HeroReadModel> items) => items = " + Sorted + ".ToList(); Change(out list); return list;", "")]
     [InlineData("int Reset() { list = []; return 1; } void Change(ref List<HeroReadModel> items, int count) => items.Add(new()); Change(ref list, Reset()); return alias;", "")]
     [InlineData("void Change(out List<HeroReadModel> items) { items = []; items.Add(new()); } Change(out list); return alias;", "")]
@@ -7296,13 +7296,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Ref locals share storage with the variables they reference")]
-    [InlineData("ref var alias = ref query; alias = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("ref var alias = ref query; query = " + Project + "; return alias.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref query; alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("ref var alias = ref query; query = " + Project + "; return alias.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("ref var alias = ref query; var other = query; alias = ref other; alias = " + Project + "; return query.ToArray();", "")]
-    [InlineData("ref var alias = ref query; ref var second = ref alias; second = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("var other = query; ref var alias = ref (choice ? ref query : ref other); alias = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("var other = query; ref var alias = ref query; if (choice) alias = ref other; alias = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("ref var alias = ref query; void Change(ref IQueryable<HeroReadModel> value) => value = " + Project + "; Change(ref alias); return query.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref query; ref var second = ref alias; second = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var other = query; ref var alias = ref (choice ? ref query : ref other); alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var other = query; ref var alias = ref query; if (choice) alias = ref other; alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("ref var alias = ref query; void Change(ref IQueryable<HeroReadModel> value) => value = " + Project + "; Change(ref alias); return query.ToArray();", "PEFPERSISTENCE021")]
     public async Task RefLocals(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} }}", expected);
@@ -7310,13 +7310,13 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "By-reference parameters share live caller storage")]
     [InlineData(Sorted, "void Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = " + Project
-        + "; Reset(ref query, ref query); return query.ToArray();", "PANEF143")]
+        + "; Reset(ref query, ref query); return query.ToArray();", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "IQueryable<HeroReadModel> Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) { first = "
-        + Project + "; return second; } return Reset(ref query, ref query).ToArray();", "PANEF143")]
+        + Project + "; return second; } return Reset(ref query, ref query).ToArray();", "PEFPERSISTENCE021")]
     [InlineData(Project, "IQueryable<HeroReadModel> Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) { first = "
         + Sorted + "; return second; } return Reset(ref query, ref query).ToArray();", "")]
     [InlineData(Sorted, "ref var alias = ref query; void Reset(out IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = "
-        + Project + "; Reset(out alias, ref query); return query.ToArray();", "PANEF143")]
+        + Project + "; Reset(out alias, ref query); return query.ToArray();", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "var other = query; void Reset(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => first = "
         + Project + "; Reset(ref other, ref query); return query.ToArray();", "")]
     public async Task SharedRefParameters(string initial, string statements, string expected)
@@ -7325,11 +7325,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "By-reference assignments update the field that owns the returned query")]
-    [InlineData(Sorted, Project, "ref", "holder.Query", "PANEF143")]
+    [InlineData(Sorted, Project, "ref", "holder.Query", "PEFPERSISTENCE021")]
     [InlineData(Project, Sorted, "ref", "holder.Query", "")]
-    [InlineData(Sorted, Project, "out", "holder.Query", "PANEF143")]
+    [InlineData(Sorted, Project, "out", "holder.Query", "PEFPERSISTENCE021")]
     [InlineData(Project, Sorted, "out", "holder.Query", "")]
-    [InlineData(Sorted, Project, "ref", "Holder.Shared", "PANEF143")]
+    [InlineData(Sorted, Project, "ref", "Holder.Shared", "PEFPERSISTENCE021")]
     [InlineData(Project, Sorted, "out", "Holder.Shared", "")]
     public async Task ByReferenceField(string initial, string replacement, string passingMode, string storage, string expected)
     {
@@ -7365,7 +7365,7 @@ public sealed class ReadQueriesTests
                 Replace(ref holder.Query, Reassign());
                 return original.Query.ToArray();
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed class Holder
             {
                 internal IQueryable<HeroReadModel> Query = null!;
@@ -7383,7 +7383,7 @@ public sealed class ReadQueriesTests
                 _ = System.Threading.Interlocked.Exchange(ref holder.Query, new HeroReadModel[] { new() }.AsQueryable());
                 return holder.Query.ToArray();
             }
-            """, "PANEF143,PANEF145", """
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022", """
             internal sealed class Holder
             {
                 internal IQueryable<HeroReadModel> Query = null!;
@@ -7392,9 +7392,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Variable argument calls preserve the effects of their bound reference arguments")]
-    [InlineData("Replace(ref query, __arglist(1));", "PANEF143")]
+    [InlineData("Replace(ref query, __arglist(1));", "PEFPERSISTENCE021")]
     [InlineData("Sample.External.Operations.Use(ref unrelated, __arglist(1));", "")]
-    [InlineData("Sample.External.Operations.Use(ref query, __arglist(1));", "PANEF143,PANEF145")]
+    [InlineData("Sample.External.Operations.Use(ref query, __arglist(1));", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task BoundReferenceArgumentsInVarargCalls(string statement, string expected)
     {
         var external = PersistenceWorkspace.CompileReference("Sample.External", """
@@ -7419,7 +7419,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A write through untracked tuple storage preserves independent query evidence")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
     public async Task OpaqueTupleStorage(string returnedQuery, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7447,7 +7447,7 @@ public sealed class ReadQueriesTests
                 alias = {{Project}};
                 return holder.Query.ToArray();
             }
-            """, "PANEF143", """
+            """, "PEFPERSISTENCE021", """
             internal sealed class Holder
             {
                 internal IQueryable<HeroReadModel> Query = null!;
@@ -7456,11 +7456,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Local ref returns preserve the caller's storage identity")]
-    [InlineData("ref var alias = ref Identity(ref query); alias = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("Identity(ref query) = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("ref var alias = ref Identity(ref query); alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("Identity(ref query) = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("var other = query; ref var alias = ref Identity(ref other); alias = " + Project + "; return query.ToArray();", "")]
-    [InlineData("ref IQueryable<HeroReadModel> Forward(ref IQueryable<HeroReadModel> value) => ref Identity(ref value); ref var alias = ref Forward(ref query); alias = " + Project + "; return query.ToArray();", "PANEF143")]
-    [InlineData("var other = query; ref IQueryable<HeroReadModel> Pick(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => ref (choice ? ref first : ref second); ref var alias = ref Pick(ref query, ref other); alias = " + Project + "; return query.ToArray();", "PANEF143")]
+    [InlineData("ref IQueryable<HeroReadModel> Forward(ref IQueryable<HeroReadModel> value) => ref Identity(ref value); ref var alias = ref Forward(ref query); alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("var other = query; ref IQueryable<HeroReadModel> Pick(ref IQueryable<HeroReadModel> first, ref IQueryable<HeroReadModel> second) => ref (choice ? ref first : ref second); ref var alias = ref Pick(ref query, ref other); alias = " + Project + "; return query.ToArray();", "PEFPERSISTENCE021")]
     public async Task LocalRefReturn(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7474,11 +7474,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Query inputs are evaluated before arguments that reassign or mutate the source")]
-    [InlineData(Project, "query = " + Sorted, "query.Take(Prepare()).ToArray()", "PANEF143")]
+    [InlineData(Project, "query = " + Sorted, "query.Take(Prepare()).ToArray()", "PEFPERSISTENCE021")]
     [InlineData(Sorted, "query = " + Project, "query.Take(Prepare()).ToArray()", "")]
-    [InlineData(Project, "query = " + Sorted, "Queryable.Take(source: query, count: Prepare()).ToArray()", "PANEF143")]
+    [InlineData(Project, "query = " + Sorted, "Queryable.Take(source: query, count: Prepare()).ToArray()", "PEFPERSISTENCE021")]
     [InlineData(Project, "query = " + Sorted, "Queryable.Take(count: Prepare(), source: query).ToArray()", "")]
-    [InlineData(Sorted + ".ToList()", "query.Add(new())", "query.Take(Prepare()).ToArray()", "PANEF143,PANEF145")]
+    [InlineData(Sorted + ".ToList()", "query.Add(new())", "query.Take(Prepare()).ToArray()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData(Sorted, "query = " + Project, "new List<HeroReadModel>(query.Take(Prepare())).ToArray()", "")]
     public async Task ArgumentOrder(string initial, string argument, string expression, string expected)
     {
@@ -7493,38 +7493,38 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Synchronous collection callbacks propagate possible captured writes")]
-    [InlineData("new List<int> { 0 }.ForEach(_ => query = " + Project + ");", "PANEF143")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => query = " + Project + ");", "PEFPERSISTENCE021")]
     [InlineData("new List<int>().ForEach(_ => query = " + Project + ");", "")]
-    [InlineData("System.Array.ForEach(new[] { 0 }, _ => query = " + Project + ");", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.Any(_ => { query = " + Project + "; return true; });", "PANEF143")]
+    [InlineData("System.Array.ForEach(new[] { 0 }, _ => query = " + Project + ");", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.Any(_ => { query = " + Project + "; return true; });", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.Where(_ => { query = " + Project + "; return true; });", "")]
-    [InlineData("void Reset(int item) => query = " + Project + "; new List<int> { 0 }.ForEach(Reset);", "PANEF143")]
-    [InlineData("Action<int> act = choice ? _ => query = " + Project + " : Console.WriteLine; new List<int> { 0 }.ForEach(act);", "PANEF143")]
+    [InlineData("void Reset(int item) => query = " + Project + "; new List<int> { 0 }.ForEach(Reset);", "PEFPERSISTENCE021")]
+    [InlineData("Action<int> act = choice ? _ => query = " + Project + " : Console.WriteLine; new List<int> { 0 }.ForEach(act);", "PEFPERSISTENCE021")]
     [InlineData("new List<int> { 0 }.ForEach(Console.WriteLine);", "")]
-    [InlineData("var next = query; new List<int> { 0, 1 }.ForEach(_ => { query = next; next = " + Project + "; });", "PANEF143")]
+    [InlineData("var next = query; new List<int> { 0, 1 }.ForEach(_ => { query = next; next = " + Project + "; });", "PEFPERSISTENCE021")]
     public async Task SynchronousCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
-    [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PANEF143")]
-    [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PANEF143")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PEFPERSISTENCE021")]
+    [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PEFPERSISTENCE021")]
     [InlineData("new List<int>().ForEach(_ => Change());", "", "")]
-    [InlineData("Array.ForEach(new[] { 0 }, _ => Change());", "", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.Any(_ => { Change(); return true; });", "", "PANEF143")]
+    [InlineData("Array.ForEach(new[] { 0 }, _ => Change());", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.Any(_ => { Change(); return true; });", "", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.Where(_ => { Change(); return true; });", "", "")]
-    [InlineData("_ = new[] { 0 }.Where(_ => { Change(); return true; }).ToArray();", "", "PANEF143")]
-    [InlineData("_ = new List<int>(new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PANEF143")]
-    [InlineData("int[] values = [.. new[] { 0 }.Where(_ => { Change(); return true; })];", "", "PANEF143")]
-    [InlineData("IEnumerable<int> Values() { Change(); yield return 0; } _ = Values().ToArray();", "", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Where(_ => { Change(); return true; }).ToArray();", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = new List<int>(new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PEFPERSISTENCE021")]
+    [InlineData("int[] values = [.. new[] { 0 }.Where(_ => { Change(); return true; })];", "", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> Values() { Change(); yield return 0; } _ = Values().ToArray();", "", "PEFPERSISTENCE021")]
     [InlineData("IEnumerable<int> Values() { Change(); yield return 0; } _ = Values();", "", "")]
-    [InlineData("IEnumerable<int> Values(int _) { Change(); yield return 0; } _ = new[] { 0 }.SelectMany(Values).ToArray();", "", "PANEF143")]
-    [InlineData("_ = string.Join(\",\", new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PANEF143")]
-    [InlineData("Parallel.Invoke(Change);", "", "PANEF143")]
-    [InlineData("Action<Action<int>> forEach = new List<int> { 0 }.ForEach; forEach(_ => Change());", "", "PANEF143")]
-    [InlineData("new List<int> { 0, 1 }.Sort((left, right) => { Change(); return left.CompareTo(right); });", "", "PANEF143")]
-    [InlineData("var sorted = new SortedSet<int>(Comparer<int>.Create((left, right) => { Change(); return left.CompareTo(right); })); sorted.Add(0); sorted.Add(1);", "", "PANEF143")]
+    [InlineData("IEnumerable<int> Values(int _) { Change(); yield return 0; } _ = new[] { 0 }.SelectMany(Values).ToArray();", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = string.Join(\",\", new[] { 0 }.Where(_ => { Change(); return true; }));", "", "PEFPERSISTENCE021")]
+    [InlineData("Parallel.Invoke(Change);", "", "PEFPERSISTENCE021")]
+    [InlineData("Action<Action<int>> forEach = new List<int> { 0 }.ForEach; forEach(_ => Change());", "", "PEFPERSISTENCE021")]
+    [InlineData("new List<int> { 0, 1 }.Sort((left, right) => { Change(); return left.CompareTo(right); });", "", "PEFPERSISTENCE021")]
+    [InlineData("var sorted = new SortedSet<int>(Comparer<int>.Create((left, right) => { Change(); return left.CompareTo(right); })); sorted.Add(0); sorted.Add(1);", "", "PEFPERSISTENCE021")]
     [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "query = prior;", "")]
     public async Task SynchronousCallbackExceptionalPaths(string statement, string handler, string expected)
     {
@@ -7561,31 +7561,31 @@ public sealed class ReadQueriesTests
                 new List<HeroReadModel> { new() }.ForEach(list.Add);
                 return list;
             }
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "The returned values of local functions and delegates retain their query evidence")]
     [InlineData("HeroReadModel", "HeroReadModel Get() => " + Project + ".First(); return Get();", "")]
-    [InlineData("HeroReadModel", "HeroReadModel Get() => new(); return Get();", "PANEF145")]
+    [InlineData("HeroReadModel", "HeroReadModel Get() => new(); return Get();", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => " + Sorted + "; return Get().ToArray();", "")]
-    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => choice ? " + Sorted + " : " + Project + "; return Get().ToArray();", "PANEF143")]
+    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => choice ? " + Sorted + " : " + Project + "; return Get().ToArray();", "PEFPERSISTENCE021")]
     [InlineData("Task<HeroReadModel>", "HeroReadModel Get() => " + Project + ".First(); return Task.FromResult(Get());", "")]
     [InlineData("ValueTask<HeroReadModel[]>", "async ValueTask<HeroReadModel[]> Get() => await " + Sorted + ".ToArrayAsync(); return Get();", "")]
     [InlineData("HeroReadModel[]", "Func<HeroReadModel[]> get = () => " + Sorted + ".ToArray(); return get();", "")]
-    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => " + Sorted + "; _ = Get(); return " + Project + ".ToArray();", "PANEF143")]
-    [InlineData("HeroReadModel[]", "var items = " + Sorted + ".ToArray(); HeroReadModel[] Get() => items; var copy = Get(); items[0] = new(); return copy;", "PANEF143,PANEF145")]
-    [InlineData("ValueTask<HeroReadModel[]>", "var items = " + Sorted + ".ToArray(); var result = ValueTask.FromResult(items); items[0] = new(); return result;", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "IQueryable<HeroReadModel> Get() => " + Sorted + "; _ = Get(); return " + Project + ".ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel[]", "var items = " + Sorted + ".ToArray(); HeroReadModel[] Get() => items; var copy = Get(); items[0] = new(); return copy;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("ValueTask<HeroReadModel[]>", "var items = " + Sorted + ".ToArray(); var result = ValueTask.FromResult(items); items[0] = new(); return result;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task LocalReturnValues(string type, string statements, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Source-defined instance helpers follow their actual receiver")]
-    [InlineData("items[0].MoveToEnd();", "PANEF143")]
-    [InlineData("items[0].MoveThroughLocal();", "PANEF143")]
-    [InlineData("Action move = items[0].MoveToEnd; move();", "PANEF143")]
-    [InlineData("var row = items[0]; Action move = row.MoveToEnd; row = new(); move();", "PANEF143")]
-    [InlineData("items[0].Self().SortKey++;", "PANEF143")]
+    [InlineData("items[0].MoveToEnd();", "PEFPERSISTENCE021")]
+    [InlineData("items[0].MoveThroughLocal();", "PEFPERSISTENCE021")]
+    [InlineData("Action move = items[0].MoveToEnd; move();", "PEFPERSISTENCE021")]
+    [InlineData("var row = items[0]; Action move = row.MoveToEnd; row = new(); move();", "PEFPERSISTENCE021")]
+    [InlineData("items[0].Self().SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel().MoveToEnd();", "")]
     [InlineData("items[0].Observe();", "")]
     public async Task InstanceHelperReceivers(string statements, string expected)
@@ -7604,13 +7604,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Iterators preserve the shared reference origins of their yielded elements")]
-    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return items[0]; } var copy = Rows().ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel> Rows(HeroReadModel row) { yield return row; } Rows(items[0]).First().SortKey++;", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel> Rows() { foreach (var row in items) yield return row; } Rows().First().SortKey++;", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return choice ? items[0] : new HeroReadModel(); } Rows().First().SortKey++;", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel> Rows(int _) { yield return items[0]; } var copy = new[] { 0 }.SelectMany(Rows).ToArray(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("async IAsyncEnumerable<HeroReadModel> Rows() { await Task.Yield(); yield return items[0]; } var copy = await Rows().ToArrayAsync(); copy[0].SortKey++;", "PANEF143")]
-    [InlineData("var copy = items[0].SelfRows().ToArray(); copy[0].SortKey++;", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return items[0]; } var copy = Rows().ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel> Rows(HeroReadModel row) { yield return row; } Rows(items[0]).First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { foreach (var row in items) yield return row; } Rows().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel> Rows() { yield return choice ? items[0] : new HeroReadModel(); } Rows().First().SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel> Rows(int _) { yield return items[0]; } var copy = new[] { 0 }.SelectMany(Rows).ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("async IAsyncEnumerable<HeroReadModel> Rows() { await Task.Yield(); yield return items[0]; } var copy = await Rows().ToArrayAsync(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items[0].SelfRows().ToArray(); copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("IEnumerable<HeroReadModel> Rows() { yield return new HeroReadModel(); } Rows().First().SortKey++;", "")]
     [InlineData("IEnumerable<HeroReadModel> Rows() { yield return items[0]; } _ = Rows();", "")]
     public async Task YieldedElementOrigins(string statements, string expected)
@@ -7628,13 +7628,13 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Local iterators contribute yielded evidence when their sequence is used")]
     [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Project + ") yield return item; } return ReadItems().First();", "")]
-    [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { yield return new HeroReadModel(); } return ReadItems().First();", "PANEF145")]
+    [InlineData("HeroReadModel", "IEnumerable<HeroReadModel> ReadItems() { yield return new HeroReadModel(); } return ReadItems().First();", "PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Sorted + ") yield return item; } return ReadItems().ToArray();", "")]
     [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> ReadItems() { foreach (var item in " + Sorted + ") yield return item; } return ReadItems();", "")]
-    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> ReadItems() { yield return (" + Sorted + ").Last(); yield return (" + Sorted + ").First(); } return ReadItems();", "PANEF143")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } var items = ReadItems(); query = " + Project + "; return items.ToArray();", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> ReadItems() { yield return (" + Sorted + ").Last(); yield return (" + Sorted + ").First(); } return ReadItems();", "PEFPERSISTENCE021")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } var items = ReadItems(); query = " + Project + "; return items.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("HeroReadModel[]", "var query = " + Project + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } var items = ReadItems(); query = " + Sorted + "; return items.ToArray();", "")]
-    [InlineData("IEnumerable<HeroReadModel>", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } try { return ReadItems(); } finally { query = " + Project + "; }", "PANEF143")]
+    [InlineData("IEnumerable<HeroReadModel>", "var query = " + Sorted + "; IEnumerable<HeroReadModel> ReadItems() { foreach (var item in query) yield return item; } try { return ReadItems(); } finally { query = " + Project + "; }", "PEFPERSISTENCE021")]
     [InlineData("IAsyncEnumerable<HeroReadModel>", "async IAsyncEnumerable<HeroReadModel> ReadItems() { await foreach (var item in " + Sorted + ".AsAsyncEnumerable()) yield return item; } return ReadItems();", "")]
     public async Task LocalIteratorReturns(string type, string statements, string expected)
     {
@@ -7642,14 +7642,14 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Eager collection operations observe effects of their deferred inputs")]
-    [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Project + "; return true; }));", "PANEF143")]
-    [InlineData("new List<int>().InsertRange(collection: sequence, index: 0);", "PANEF143")]
-    [InlineData("Action<IEnumerable<int>> append = new List<int>().AddRange; append(sequence);", "PANEF143")]
-    [InlineData("ISet<int> set = new HashSet<int>(); set.UnionWith(sequence);", "PANEF143")]
-    [InlineData("_ = new SortedSet<int>(sequence);", "PANEF143")]
-    [InlineData("_ = new List<int>(sequence);", "PANEF143")]
-    [InlineData("_ = new Queue<int>(sequence);", "PANEF143")]
-    [InlineData("_ = new Stack<int>(sequence);", "PANEF143")]
+    [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Project + "; return true; }));", "PEFPERSISTENCE021")]
+    [InlineData("new List<int>().InsertRange(collection: sequence, index: 0);", "PEFPERSISTENCE021")]
+    [InlineData("Action<IEnumerable<int>> append = new List<int>().AddRange; append(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("ISet<int> set = new HashSet<int>(); set.UnionWith(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new SortedSet<int>(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new List<int>(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Queue<int>(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Stack<int>(sequence);", "PEFPERSISTENCE021")]
     [InlineData("_ = sequence;", "")]
     [InlineData("new List<int>().AddRange(new[] { 0 }.Where(item => { query = " + Sorted + "; return true; }));", "")]
     public async Task DeferredCollectionInputs(string consume, string expected)
@@ -7668,26 +7668,26 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "An unknown delegate leaves unrelated returned values intact")]
     [InlineData("Action notify", "var result = " + Project + ".First(); notify(); return result;", "", "")]
     [InlineData("Action<List<HeroReadModel>> notify", "var result = " + Project + ".First(); notify(new()); return result;", "", "")]
-    [InlineData("Func<HeroReadModel> notify", "return notify();", "", "PANEF145")]
+    [InlineData("Func<HeroReadModel> notify", "return notify();", "", "PEFPERSISTENCE022")]
     [InlineData("ReplaceModel notify", "var result = " + Project + ".First(); notify(ref result); return result;",
-        "internal delegate void ReplaceModel(ref HeroReadModel item);", "PANEF145")]
+        "internal delegate void ReplaceModel(ref HeroReadModel item);", "PEFPERSISTENCE022")]
     public async Task UnknownDelegateCalls(string parameter, string body, string extra, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read({parameter}) {{ {body} }}", expected, extra);
     }
 
     [Theory(DisplayName = "Combined delegates apply the invocation list in order")]
-    [InlineData("Action change = () => { }; change += () => { query = " + Project + "; }; change();", "PANEF143")]
+    [InlineData("Action change = () => { }; change += () => { query = " + Project + "; }; change();", "PEFPERSISTENCE021")]
     [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = unsort + sort; change();", "")]
-    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = sort + unsort; change();", "PANEF143")]
-    [InlineData("Action? change = null; change += () => { query = " + Project + "; }; change!();", "PANEF143")]
-    [InlineData("Action change = () => { }; var alias = (change += () => { query = " + Project + "; }); alias();", "PANEF143")]
-    [InlineData("Action change = () => { query = " + Project + "; }; Action noop = () => { }; change += noop; change -= noop; change();", "PANEF143")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = sort + unsort; change();", "PEFPERSISTENCE021")]
+    [InlineData("Action? change = null; change += () => { query = " + Project + "; }; change!();", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { }; var alias = (change += () => { query = " + Project + "; }); alias();", "PEFPERSISTENCE021")]
+    [InlineData("Action change = () => { query = " + Project + "; }; Action noop = () => { }; change += noop; change -= noop; change();", "PEFPERSISTENCE021")]
     [InlineData("Action change = () => { }; Action remove = () => { query = " + Project + "; }; change += remove; change -= remove; change();", "")]
     [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var change = (unsort + sort + unsort) - unsort; change!();", "")]
-    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var pair = unsort + sort; var change = (pair + unsort) - pair; change!();", "PANEF143")]
+    [InlineData("Action unsort = () => { query = " + Project + "; }; Action sort = () => { query = " + Sorted + "; }; var pair = unsort + sort; var change = (pair + unsort) - pair; change!();", "PEFPERSISTENCE021")]
     [InlineData("void Unsort() { query = " + Project + "; } Action change = () => { }; change += Unsort; change -= Unsort; change!();", "")]
-    [InlineData("Action change = () => query = " + Project + "; for (var i = 0; i < 2; i++) change += static () => { }; change();", "PANEF143")]
+    [InlineData("Action change = () => query = " + Project + "; for (var i = 0; i < 2; i++) change += static () => { }; change();", "PEFPERSISTENCE021")]
     [InlineData("Action change = static () => { }; for (var i = 0; i < 2; i++) change += change; change();", "")]
     public async Task CombinedDelegateEffects(string body, string expected)
     {
@@ -7696,9 +7696,9 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Removing a delegate preserves effects of remaining known callbacks alongside an opaque target")]
     [InlineData("", "")]
-    [InlineData("handler += () => query = " + Project + ";", "PANEF143")]
+    [InlineData("handler += () => query = " + Project + ";", "PEFPERSISTENCE021")]
     [InlineData("handler = Sample.External.Delegates.Handler;", "")]
-    [InlineData("handler = Sample.External.Delegates.Handler; handler += () => query = " + Project + ";", "PANEF143")]
+    [InlineData("handler = Sample.External.Delegates.Handler; handler += () => query = " + Project + ";", "PEFPERSISTENCE021")]
     public async Task RemoveFromOpaqueDelegate(string addition, string expected)
     {
         var reference = PersistenceWorkspace.CompileReference("Sample.External", """
@@ -7726,7 +7726,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A combined delegate returns the result of its last target")]
     [InlineData("first + last", "")]
-    [InlineData("last + first", "PANEF145")]
+    [InlineData("last + first", "PEFPERSISTENCE022")]
     public async Task CombinedDelegateResult(string combination, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7741,9 +7741,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Set predicates can change the query before it is returned")]
-    [InlineData("new HashSet<int> { 1 }.RemoveWhere(filter);", "PANEF143")]
-    [InlineData("new SortedSet<int> { 1 }.RemoveWhere(match: filter);", "PANEF143")]
-    [InlineData("Func<Predicate<int>, int> remove = new HashSet<int> { 1 }.RemoveWhere; _ = remove(filter);", "PANEF143")]
+    [InlineData("new HashSet<int> { 1 }.RemoveWhere(filter);", "PEFPERSISTENCE021")]
+    [InlineData("new SortedSet<int> { 1 }.RemoveWhere(match: filter);", "PEFPERSISTENCE021")]
+    [InlineData("Func<Predicate<int>, int> remove = new HashSet<int> { 1 }.RemoveWhere; _ = remove(filter);", "PEFPERSISTENCE021")]
     [InlineData("new HashSet<int> { 1 }.Remove(1);", "")]
     [InlineData("new SortedSet<int> { 1 }.RemoveWhere(item => item == 1);", "")]
     public async Task SetRemovalEffects(string statement, string expected)
@@ -7760,20 +7760,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "LINQ operators execute deferred callbacks in each consumed input")]
-    [InlineData("_ = sequence.SequenceEqual(new[] { 0 });", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.SequenceEqual(sequence);", "PANEF143")]
-    [InlineData("_ = Enumerable.SequenceEqual(second: sequence, first: new[] { 0 });", "PANEF143")]
-    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, bool> compare = Enumerable.SequenceEqual; _ = compare(new[] { 0 }, sequence);", "PANEF143")]
+    [InlineData("_ = sequence.SequenceEqual(new[] { 0 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.SequenceEqual(sequence);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.SequenceEqual(second: sequence, first: new[] { 0 });", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, bool> compare = Enumerable.SequenceEqual; _ = compare(new[] { 0 }, sequence);", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.SequenceEqual(new[] { 0 });", "")]
-    [InlineData("_ = new[] { 0 }.Zip(sequence).ToArray();", "PANEF143")]
-    [InlineData("_ = sequence.Zip(new[] { 0 }).ToArray();", "PANEF143")]
-    [InlineData("_ = Enumerable.Zip(third: sequence, first: new[] { 0 }, second: new[] { 0 }).ToArray();", "PANEF143")]
-    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<(int, int)>> zip = Enumerable.Zip; _ = zip(new[] { 0 }, sequence).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Zip(sequence).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = sequence.Zip(new[] { 0 }).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.Zip(third: sequence, first: new[] { 0 }, second: new[] { 0 }).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<(int, int)>> zip = Enumerable.Zip; _ = zip(new[] { 0 }, sequence).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.Zip(sequence);", "")]
-    [InlineData("_ = new[] { 0 }.Zip(new[] { 0 }, (left, right) => { query = " + Project + "; return left + right; }).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.Join(sequence, item => item, item => item, (left, right) => left + right).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.GroupJoin(sequence, item => item, item => item, (left, right) => left).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.UnionBy(sequence, item => item).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.Zip(new[] { 0 }, (left, right) => { query = " + Project + "; return left + right; }).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.Join(sequence, item => item, item => item, (left, right) => left + right).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.GroupJoin(sequence, item => item, item => item, (left, right) => left).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.UnionBy(sequence, item => item).ToArray();", "PEFPERSISTENCE021")]
     public async Task MultipleSequenceInputEffects(string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7798,16 +7798,16 @@ public sealed class ReadQueriesTests
                 _ = await new[] { 0 }.ToAsyncEnumerable().Zip(sequence).ToArrayAsync();
                 return query.ToArray();
             }
-            """, "PANEF143");
+            """, "PEFPERSISTENCE021");
     }
 
     [Theory(DisplayName = "Deferred LINQ transforms retain effects from their input")]
-    [InlineData("_ = sequence.Chunk(1).ToArray();", "PANEF143")]
-    [InlineData("_ = await sequence.ToAsyncEnumerable().Chunk(1).ToArrayAsync();", "PANEF143")]
-    [InlineData("Func<IEnumerable<int>, int, IEnumerable<int[]>> chunk = Enumerable.Chunk; _ = chunk(sequence, 1).ToArray();", "PANEF143")]
+    [InlineData("_ = sequence.Chunk(1).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = await sequence.ToAsyncEnumerable().Chunk(1).ToArrayAsync();", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<int>, int, IEnumerable<int[]>> chunk = Enumerable.Chunk; _ = chunk(sequence, 1).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = sequence.Chunk(1);", "")]
-    [InlineData("_ = new[] { 0 }.CountBy(item => { query = " + Project + "; return item; }).ToArray();", "PANEF143")]
-    [InlineData("_ = new[] { 0 }.AggregateBy(item => item, 0, (accumulator, item) => { query = " + Project + "; return item; }).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 0 }.CountBy(item => { query = " + Project + "; return item; }).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 0 }.AggregateBy(item => item, 0, (accumulator, item) => { query = " + Project + "; return item; }).ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = new[] { 0 }.CountBy(item => { query = " + Project + "; return item; });", "")]
     public async Task DeferredTransformEffects(string consume, string expected)
     {
@@ -7824,12 +7824,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "SelectMany enumerates the deferred sequence returned by its collection selector")]
-    [InlineData("_ = values.SelectMany(_ => values.Where(item => { query = " + Project + "; return true; })).ToArray();", "PANEF143")]
-    [InlineData("_ = values.SelectMany(_ => sequence).ToArray();", "PANEF143")]
-    [InlineData("_ = values.SelectMany((item, index) => sequence, (outer, inner) => inner).ToArray();", "PANEF143")]
-    [InlineData("IEnumerable<int> Items(int item) => sequence; _ = values.SelectMany(Items).ToArray();", "PANEF143")]
-    [InlineData("IEnumerable<int> Items(int item) { foreach (var element in sequence) yield return element; } _ = values.SelectMany(Items).ToArray();", "PANEF143")]
-    [InlineData("_ = await values.ToAsyncEnumerable().SelectMany(_ => sequence.ToAsyncEnumerable()).ToArrayAsync();", "PANEF143")]
+    [InlineData("_ = values.SelectMany(_ => values.Where(item => { query = " + Project + "; return true; })).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = values.SelectMany(_ => sequence).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = values.SelectMany((item, index) => sequence, (outer, inner) => inner).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> Items(int item) => sequence; _ = values.SelectMany(Items).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> Items(int item) { foreach (var element in sequence) yield return element; } _ = values.SelectMany(Items).ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = await values.ToAsyncEnumerable().SelectMany(_ => sequence.ToAsyncEnumerable()).ToArrayAsync();", "PEFPERSISTENCE021")]
     [InlineData("_ = values.SelectMany(_ => sequence);", "")]
     [InlineData("_ = values.SelectMany(_ => values, (outer, inner) => sequence).ToArray();", "")]
     public async Task FlattenedCallbackSequences(string consume, string expected)
@@ -7852,8 +7852,8 @@ public sealed class ReadQueriesTests
     [InlineData("Array.ForEach(" + Project + ".ToArray(), item => result = item);", "")]
     [InlineData("void Capture(HeroReadModel item) { result = item; } " + Project + ".ToList().ForEach(Capture);", "")]
     [InlineData("Action<Action<HeroReadModel>> visit = " + Project + ".ToList().ForEach; visit(item => result = item);", "")]
-    [InlineData("new List<HeroReadModel> { new() }.ForEach(item => result = item);", "PANEF145")]
-    [InlineData(Project + ".ToList().ForEach(item => result = choice ? item : new HeroReadModel());", "PANEF145")]
+    [InlineData("new List<HeroReadModel> { new() }.ForEach(item => result = item);", "PEFPERSISTENCE022")]
+    [InlineData(Project + ".ToList().ForEach(item => result = choice ? item : new HeroReadModel());", "PEFPERSISTENCE022")]
     [InlineData("new List<HeroReadModel>().ForEach(item => result = new HeroReadModel());", "")]
     public async Task CollectionCallbackElements(string consume, string expected)
     {
@@ -7872,14 +7872,14 @@ public sealed class ReadQueriesTests
     [InlineData("_ = " + Project + ".AsEnumerable().Where(item => { result = item; return true; }).ToArray();", "")]
     [InlineData("_ = await " + Project + ".AsEnumerable().ToAsyncEnumerable().AnyAsync(item => { result = item; return true; });", "")]
     [InlineData("Func<Func<HeroReadModel, bool>, System.Threading.CancellationToken, ValueTask<bool>> any = " + Project + ".AsEnumerable().ToAsyncEnumerable().AnyAsync; _ = await any(item => { result = item; return true; }, default);", "")]
-    [InlineData("_ = new[] { new HeroReadModel() }.Any(item => { result = item; return true; });", "PANEF145")]
+    [InlineData("_ = new[] { new HeroReadModel() }.Any(item => { result = item; return true; });", "PEFPERSISTENCE022")]
     [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = inner; return inner; }).ToArray();", "")]
-    [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = outer; return inner; }).ToArray();", "PANEF145")]
-    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = accumulator; return item; });", "PANEF145")]
+    [InlineData("_ = new[] { new HeroReadModel() }.Join(" + Project + ", item => 0, item => 0, (outer, inner) => { result = outer; return inner; }).ToArray();", "PEFPERSISTENCE022")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = accumulator; return item; });", "PEFPERSISTENCE022")]
     [InlineData("_ = " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => { result = item; return item; });", "")]
     [InlineData("_ = new[] { " + Project + ".First(), " + Project + ".First() }.Aggregate((accumulator, item) => { result = accumulator; return accumulator; });", "")]
-    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate((accumulator, item) => { result = accumulator; return new HeroReadModel(); });", "PANEF145")]
-    [InlineData("_ = new int[0].Aggregate(0, (accumulator, item) => accumulator, total => { result = new HeroReadModel(); return total; });", "PANEF145")]
+    [InlineData("_ = " + Project + ".AsEnumerable().Aggregate((accumulator, item) => { result = accumulator; return new HeroReadModel(); });", "PEFPERSISTENCE022")]
+    [InlineData("_ = new int[0].Aggregate(0, (accumulator, item) => accumulator, total => { result = new HeroReadModel(); return total; });", "PEFPERSISTENCE022")]
     public async Task LinqCallbackElements(string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -7896,11 +7896,11 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Aggregate returns the initial accumulator or a callback result")]
     [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => accumulator);", "")]
     [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => choice ? accumulator : item);", "")]
-    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => new HeroReadModel());", "PANEF145")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate((accumulator, item) => new HeroReadModel());", "PEFPERSISTENCE022")]
     [InlineData("public HeroReadModel Read(bool choice) => new[] { " + Project + ".First() }.Aggregate((accumulator, item) => new HeroReadModel());", "")]
-    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel, HeroReadModel> combine) => new[] { " + Project + ".First(), " + Project + ".First() }.Aggregate(combine);", "PANEF145")]
+    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel, HeroReadModel> combine) => new[] { " + Project + ".First(), " + Project + ".First() }.Aggregate(combine);", "PEFPERSISTENCE022")]
     [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel, HeroReadModel> combine) => Array.Empty<HeroReadModel>().Aggregate(" + Project + ".First(), combine);", "")]
-    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => item);", "PANEF145")]
+    [InlineData("public HeroReadModel Read(bool choice) => " + Project + ".AsEnumerable().Aggregate(new HeroReadModel(), (accumulator, item) => item);", "PEFPERSISTENCE022")]
     [InlineData("public async Task<HeroReadModel> Read(bool choice) => await " + Project + ".AsAsyncEnumerable().AggregateAsync((accumulator, item) => accumulator);", "")]
     public async Task AggregateResults(string method, string expected)
     {
@@ -7912,10 +7912,10 @@ public sealed class ReadQueriesTests
     [InlineData("public HeroReadModel Read() => new int[0].Aggregate(0, (sum, item) => sum + item, total => " + Project + ".First());", "")]
     [InlineData("public HeroReadModel Read() => new int[0].Aggregate(" + Project + ".First(), (model, item) => new HeroReadModel(), model => model);", "")]
     [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(new HeroReadModel(), (model, item) => " + Project + ".First(), model => model);", "")]
-    [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, model => new HeroReadModel());", "PANEF145")]
-    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel> project) => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, project);", "PANEF145")]
+    [InlineData("public HeroReadModel Read() => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, model => new HeroReadModel());", "PEFPERSISTENCE022")]
+    [InlineData("public HeroReadModel Read(Func<HeroReadModel, HeroReadModel> project) => new[] { 1 }.Aggregate(" + Project + ".First(), (model, item) => model, project);", "PEFPERSISTENCE022")]
     [InlineData("public HeroReadModel Read(bool choice) { var model = new HeroReadModel(); return new[] { 1 }.Aggregate(0, (sum, item) => { model = " + Project + ".First(); return sum; }, total => model); }", "")]
-    [InlineData("public HeroReadModel Read(bool choice) => new[] { 1 }.Aggregate(0, (sum, item) => sum + item, total => choice ? " + Project + ".First() : new HeroReadModel());", "PANEF145")]
+    [InlineData("public HeroReadModel Read(bool choice) => new[] { 1 }.Aggregate(0, (sum, item) => sum + item, total => choice ? " + Project + ".First() : new HeroReadModel());", "PEFPERSISTENCE022")]
     [InlineData("public HeroReadModel[] Read() => new int[0].Aggregate(" + Sorted + ".ToArray(), (models, item) => new[] { new HeroReadModel() }, models => models);", "")]
     [InlineData("public async Task<HeroReadModel> Read() => await new[] { 1 }.ToAsyncEnumerable().AggregateAsync(0, (sum, item) => sum + item, total => " + Project + ".First());", "")]
     public async Task AggregateResultSelectors(string method, string expected)
@@ -7924,11 +7924,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Aggregate skips callbacks only for a source known to be empty")]
-    [InlineData("new ArraySegment<int>(new[] { 0 })", "PANEF143")]
-    [InlineData("new ArraySegment<int>(new[] { 0, 1 }, 1, 1)", "PANEF143")]
-    [InlineData("new PopulatedSequence()", "PANEF143")]
+    [InlineData("new ArraySegment<int>(new[] { 0 })", "PEFPERSISTENCE021")]
+    [InlineData("new ArraySegment<int>(new[] { 0, 1 }, 1, 1)", "PEFPERSISTENCE021")]
+    [InlineData("new PopulatedSequence()", "PEFPERSISTENCE021")]
     [InlineData("new List<int>(32)", "")]
-    [InlineData("new List<int> { 0 }", "PANEF143")]
+    [InlineData("new List<int> { 0 }", "PEFPERSISTENCE021")]
     [InlineData("Array.Empty<int>()", "")]
     [InlineData("Enumerable.Empty<int>()", "")]
     public async Task ConstructorAggregateCounts(string source, string expected)
@@ -7950,13 +7950,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Asynchronous LINQ terminal callbacks affect the returned query")]
-    [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PANEF143")]
-    [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PANEF143")]
-    [InlineData("_ = await sequence.AllAsync(async (item, token) => { await Task.Yield(); query = candidate; return true; });", "PANEF143")]
-    [InlineData("Func<Func<int, bool>, System.Threading.CancellationToken, ValueTask<int>> count = sequence.CountAsync; _ = await count(item => { query = candidate; return true; }, default);", "PANEF143")]
-    [InlineData("var pending = sequence.CountAsync(item => { query = candidate; return true; }).AsTask(); _ = pending.Result;", "PANEF143")]
+    [InlineData("_ = await sequence.CountAsync(item => { query = candidate; return true; });", "PEFPERSISTENCE021")]
+    [InlineData("var pending = sequence.AnyAsync(item => { query = candidate; return true; }); _ = await pending.ConfigureAwait(false);", "PEFPERSISTENCE021")]
+    [InlineData("_ = await sequence.AllAsync(async (item, token) => { await Task.Yield(); query = candidate; return true; });", "PEFPERSISTENCE021")]
+    [InlineData("Func<Func<int, bool>, System.Threading.CancellationToken, ValueTask<int>> count = sequence.CountAsync; _ = await count(item => { query = candidate; return true; }, default);", "PEFPERSISTENCE021")]
+    [InlineData("var pending = sequence.CountAsync(item => { query = candidate; return true; }).AsTask(); _ = pending.Result;", "PEFPERSISTENCE021")]
     [InlineData("_ = await sequence.CountAsync(item => item == 0);", "")]
-    [InlineData("candidate = query; var pending = sequence.CountAsync(item => { query = candidate; return true; }); candidate = " + Project + "; _ = await pending;", "PANEF143")]
+    [InlineData("candidate = query; var pending = sequence.CountAsync(item => { query = candidate; return true; }); candidate = " + Project + "; _ = await pending;", "PEFPERSISTENCE021")]
     [InlineData("var pending = sequence.CountAsync(item => { query = candidate; return true; }).AsTask(); _ = await pending; query = " + Sorted + "; _ = await pending;", "")]
     public async Task AsyncTerminalCallbacks(string consume, string expected)
     {
@@ -7973,9 +7973,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "EF ForEachAsync observes its action while allowing an empty input")]
-    [InlineData("await Query.ForEachAsync(item => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("var pending = Query.ForEachAsync(item => { query = " + Project + "; }); await pending.ConfigureAwait(false);", "PANEF143")]
-    [InlineData("query = " + Project + "; await Query.ForEachAsync(item => { query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("await Query.ForEachAsync(item => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var pending = Query.ForEachAsync(item => { query = " + Project + "; }); await pending.ConfigureAwait(false);", "PEFPERSISTENCE021")]
+    [InlineData("query = " + Project + "; await Query.ForEachAsync(item => { query = " + Sorted + "; });", "PEFPERSISTENCE021")]
     [InlineData("await Query.ForEachAsync(item => GC.KeepAlive(item));", "")]
     public async Task EfAsyncActions(string consume, string expected)
     {
@@ -7991,11 +7991,11 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Deferred LINQ callbacks change flow facts only when their sequence is consumed")]
     [InlineData("_ = items;", "")]
-    [InlineData("_ = items.ToArray();", "PANEF143")]
-    [InlineData("foreach (var item in items) GC.KeepAlive(item);", "PANEF143")]
-    [InlineData("_ = new List<int>(items);", "PANEF143")]
-    [InlineData("int[] copy = [.. items];", "PANEF143")]
-    [InlineData("IEnumerable<int> Get() => items; _ = Get().ToArray();", "PANEF143")]
+    [InlineData("_ = items.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var item in items) GC.KeepAlive(item);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new List<int>(items);", "PEFPERSISTENCE021")]
+    [InlineData("int[] copy = [.. items];", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> Get() => items; _ = Get().ToArray();", "PEFPERSISTENCE021")]
     public async Task DeferredLinqCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8011,7 +8011,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
     [InlineData(true, "")]
-    [InlineData(false, "PANEF143")]
+    [InlineData(false, "PEFPERSISTENCE021")]
     public async Task NullableSortingElement(bool sort, string expected)
     {
         var expression = sort ? "NullableSorter.ApplySorting(query, SortingParameters.None).ToArray()" : "query.ToArray()";
@@ -8042,7 +8042,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "The inherited EF pagination helper preserves the source evidence")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
     public async Task PaginationHelper(string query, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(PaginationParameters pagination) => ApplyPagination(paginationParameters: pagination, query: {query}).ToArray();", expected);
@@ -8058,11 +8058,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Virtual pagination uses the effective override's return evidence")]
-    [InlineData("query.Reverse()", true, "PANEF143")]
-    [InlineData("query.Select(item => default(T)!)", true, "PANEF143,PANEF145")]
+    [InlineData("query.Reverse()", true, "PEFPERSISTENCE021")]
+    [InlineData("query.Select(item => default(T)!)", true, "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("query.Skip(page.Skip).Take(page.Take)", true, "")]
     [InlineData("base.ApplyPagination(query, page)", true, "")]
-    [InlineData("query.Reverse()", false, "PANEF143")]
+    [InlineData("query.Reverse()", false, "PEFPERSISTENCE021")]
     [InlineData("query.Skip(page.Skip).Take(page.Take)", false, "")]
     public async Task OverriddenPagination(string body, bool paged, string expected)
     {
@@ -8077,8 +8077,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A partial pagination override uses its implementation for sorting and mapping")]
     [InlineData("query.Take(page.Take)", "")]
-    [InlineData("query.Reverse()", "PANEF143")]
-    [InlineData("query.Select(item => default(T)!)", "PANEF143,PANEF145")]
+    [InlineData("query.Reverse()", "PEFPERSISTENCE021")]
+    [InlineData("query.Select(item => default(T)!)", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task PartialPaginationOverride(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8090,8 +8090,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A pagination delegate keeps the distinction between base and virtual dispatch")]
     [InlineData("base.ApplyPagination<HeroReadModel>", "")]
-    [InlineData("ApplyPagination<HeroReadModel>", "PANEF143")]
-    [InlineData("this.ApplyPagination<HeroReadModel>", "PANEF143")]
+    [InlineData("ApplyPagination<HeroReadModel>", "PEFPERSISTENCE021")]
+    [InlineData("this.ApplyPagination<HeroReadModel>", "PEFPERSISTENCE021")]
     public async Task PaginationMethodGroupDispatch(string method, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8111,7 +8111,7 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(PaginationParameters page) => ApplyPagination({{Sorted}}, page).ToArray();
             protected override extern IQueryable<T> ApplyPagination<T>(IQueryable<T> query, PaginationParameters page);
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "Pagination overrides in referenced projects require proof in the current compilation")]
@@ -8164,7 +8164,7 @@ public sealed class ReadQueriesTests
             }
             """)], ["query"], references: reference);
 
-        Assert.Equal(["PANEF143", "PANEF145"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEFPERSISTENCE021", "PEFPERSISTENCE022"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Inherited queries from other projects stay in their own compilation")]
@@ -8220,8 +8220,8 @@ public sealed class ReadQueriesTests
     [InlineData("var items = " + Project + ".ToArray(); return MemoryMarshal.GetArrayDataReference(items);", "")]
     [InlineData("var items = " + Project + ".ToList(); return items[^1];", "")]
     [InlineData("var items = " + Project + ".ToArray(); ref var first = ref items[0]; return first;", "")]
-    [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PANEF145")]
-    [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PANEF145")]
+    [InlineData("var items = " + Project + ".ToArray(); items[0] = new HeroReadModel(); return items[0];", "PEFPERSISTENCE022")]
+    [InlineData("var items = new List<HeroReadModel> { new HeroReadModel() }; return items[0];", "PEFPERSISTENCE022")]
     public async Task IndexedResults(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel Read(bool choice) {{ {body} }}", expected);
@@ -8230,8 +8230,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Span enumerators preserve mapping and observe their backing storage")]
     [InlineData("var iterator = items.AsSpan().GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
     [InlineData("ReadOnlySpan<HeroReadModel> span = items; var iterator = span.GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
-    [InlineData("var iterator = items.AsSpan().GetEnumerator(); items[0] = new(); return iterator.MoveNext() ? iterator.Current : null;", "PANEF145")]
-    [InlineData("var iterator = new Span<HeroReadModel>(new HeroReadModel[] { new() }).GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "PANEF145")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); items[0] = new(); return iterator.MoveNext() ? iterator.Current : null;", "PEFPERSISTENCE022")]
+    [InlineData("var iterator = new Span<HeroReadModel>(new HeroReadModel[] { new() }).GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "PEFPERSISTENCE022")]
     public async Task SpanEnumeration(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) {{ var items = {Project}.ToArray(); {body} }}", expected);
@@ -8241,8 +8241,8 @@ public sealed class ReadQueriesTests
     [InlineData("var list = " + Sorted + ".ToList(); return list.GetRange(index: 0, count: 1);", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var copy = list.GetRange(0, 1); list.Add(new()); return copy;", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var copy = list.GetRange(0, 1); copy.Add(new()); return list;", "")]
-    [InlineData("var list = " + Project + ".ToList(); return list.GetRange(0, 1);", "PANEF143")]
-    [InlineData("var list = new List<HeroReadModel> { new() }; return list.GetRange(0, 1);", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Project + ".ToList(); return list.GetRange(0, 1);", "PEFPERSISTENCE021")]
+    [InlineData("var list = new List<HeroReadModel> { new() }; return list.GetRange(0, 1);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("var list = " + Sorted + ".ToList(); return list.Slice(0, 1);", "")]
     [InlineData("var list = " + Sorted + ".ToList(); var copy = list[1..]; list.Add(new()); return copy;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); var copy = array[1..]; array.SetValue(new HeroReadModel(), 0); return copy;", "")]
@@ -8251,23 +8251,23 @@ public sealed class ReadQueriesTests
     [InlineData("var array = " + Sorted + ".ToArray(); return array.AsSpan().ToArray();", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); ReadOnlySpan<HeroReadModel> span = array; var copy = span.ToArray(); array[0] = new(); return copy;", "")]
     [InlineData("var array = " + Sorted + ".ToArray(); var copy = array.AsMemory().ToArray(); copy[0] = new(); return array;", "")]
-    [InlineData("var array = " + Project + ".ToArray(); ReadOnlyMemory<HeroReadModel> view = array; return view.ToArray();", "PANEF143")]
+    [InlineData("var array = " + Project + ".ToArray(); ReadOnlyMemory<HeroReadModel> view = array; return view.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = " + Sorted + ".ToArray(); return MemoryMarshal.AsMemory(view).ToArray();", "")]
-    [InlineData("var list = " + Sorted + ".ToList(); list[^1] = new(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); var slice = array.AsSpan()[1..]; slice[0] = new(); return array;", "PANEF143,PANEF145")]
-    [InlineData("var array = " + Sorted + ".ToArray(); ref var last = ref array.AsSpan()[^1]; last = new(); return array;", "PANEF143,PANEF145")]
+    [InlineData("var list = " + Sorted + ".ToList(); list[^1] = new(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); var slice = array.AsSpan()[1..]; slice[0] = new(); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var array = " + Sorted + ".ToArray(); ref var last = ref array.AsSpan()[^1]; last = new(); return array;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task CollectionCopiesAndSlices(string body, string expected)
     {
         await AnalyzeAsync($"public IReadOnlyList<HeroReadModel> Read(bool choice) {{ {body} }}", expected);
     }
 
     [Theory(DisplayName = "Returned deferred sequences include their callbacks' effects on the backing collection")]
-    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { items[1] = new(); return true; });", "PANEF143,PANEF145")]
-    [InlineData("IEnumerable<HeroReadModel>", "var alias = items; return items.Where(item => { alias[1] = new(); return true; }).Take(2);", "PANEF143,PANEF145")]
-    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { Array.Reverse(items); return true; });", "PANEF143")]
-    [InlineData("IEnumerable<HeroReadModel>", "if (choice) return items; return items.Where(item => { items[1] = new(); return true; });", "PANEF143,PANEF145")]
-    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> Filter() => items.Where(item => { items[1] = new(); return true; }); return Filter();", "PANEF143,PANEF145")]
-    [InlineData("Task<IEnumerable<HeroReadModel>>", "return Task.FromResult(items.Where(item => { items[1] = new(); return true; }));", "PANEF143,PANEF145")]
+    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { items[1] = new(); return true; });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("IEnumerable<HeroReadModel>", "var alias = items; return items.Where(item => { alias[1] = new(); return true; }).Take(2);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { Array.Reverse(items); return true; });", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<HeroReadModel>", "if (choice) return items; return items.Where(item => { items[1] = new(); return true; });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("IEnumerable<HeroReadModel>", "IEnumerable<HeroReadModel> Filter() => items.Where(item => { items[1] = new(); return true; }); return Filter();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("Task<IEnumerable<HeroReadModel>>", "return Task.FromResult(items.Where(item => { items[1] = new(); return true; }));", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("IEnumerable<HeroReadModel>", "var other = new HeroReadModel[2]; return items.Where(item => { other[1] = new(); return true; });", "")]
     [InlineData("IEnumerable<HeroReadModel>", "return items.Where(item => { items = [new()]; return true; });", "")]
     [InlineData("IEnumerable<HeroReadModel>", "_ = items.Where(item => { items[1] = new(); return true; }); return items;", "")]
@@ -8278,10 +8278,10 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Read-only collection construction preserves source evidence and tracks the backing list")]
     [InlineData("return new ReadOnlyCollection<HeroReadModel>(" + Sorted + ".ToList());", "")]
-    [InlineData("return new ReadOnlyCollection<HeroReadModel>(list: " + Project + ".ToList());", "PANEF143")]
-    [InlineData("return new ReadOnlyCollection<HeroReadModel>(new List<HeroReadModel> { new() });", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Add(new()); return view;", "PANEF143,PANEF145")]
-    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Reverse(); return view;", "PANEF143")]
+    [InlineData("return new ReadOnlyCollection<HeroReadModel>(list: " + Project + ".ToList());", "PEFPERSISTENCE021")]
+    [InlineData("return new ReadOnlyCollection<HeroReadModel>(new List<HeroReadModel> { new() });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Add(new()); return view;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list.Reverse(); return view;", "PEFPERSISTENCE021")]
     [InlineData("var list = " + Sorted + ".ToList(); var view = new ReadOnlyCollection<HeroReadModel>(list); list = [new()]; return view;", "")]
     public async Task ReadOnlyCollectionConstruction(string body, string expected)
     {
@@ -8293,10 +8293,10 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel?", "return " + Project + ".ToList().FindLast(item => true);", false, "")]
     [InlineData("HeroReadModel?", "return Array.Find(" + Project + ".ToArray(), item => true);", false, "")]
     [InlineData("HeroReadModel?", "return Array.FindLast(" + Project + ".ToArray(), item => true);", false, "")]
-    [InlineData("HeroReadModel", "return " + Project + ".ToList().Find(item => true);", true, "PANEF145")]
-    [InlineData("HeroReadModel", "return Array.FindLast(" + Project + ".ToArray(), item => true);", true, "PANEF145")]
-    [InlineData("HeroReadModel?", "var items = " + Project + ".ToList(); return items.Find(item => { items.Add(new()); return true; });", false, "PANEF145")]
-    [InlineData("HeroReadModel?", "return new List<HeroReadModel> { new() }.Find(item => true);", false, "PANEF145")]
+    [InlineData("HeroReadModel", "return " + Project + ".ToList().Find(item => true);", true, "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel", "return Array.FindLast(" + Project + ".ToArray(), item => true);", true, "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel?", "var items = " + Project + ".ToList(); return items.Find(item => { items.Add(new()); return true; });", false, "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel?", "return new List<HeroReadModel> { new() }.Find(item => true);", false, "PEFPERSISTENCE022")]
     [InlineData("List<HeroReadModel>", "return " + Sorted + ".ToList().FindAll(item => true);", false, "")]
     [InlineData("HeroReadModel[]", "return Array.FindAll(" + Sorted + ".ToArray(), item => true);", false, "")]
     [InlineData("List<HeroReadModel>", "var items = " + Sorted + ".ToList(); var filtered = items.FindAll(item => true); items.Add(new()); return filtered;", false, "")]
@@ -8306,23 +8306,23 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Invoked local functions update their captured query values")]
-    [InlineData("void Reset() { query = " + Project + "; } Reset();", "PANEF143")]
+    [InlineData("void Reset() { query = " + Project + "; } Reset();", "PEFPERSISTENCE021")]
     [InlineData("void Reset() { query = " + Project + "; }", "")]
-    [InlineData("void Reset() { if (choice) query = " + Project + "; } Reset();", "PANEF143")]
-    [InlineData("void Reset() { void Set() { query = " + Project + "; } Set(); } Reset();", "PANEF143")]
+    [InlineData("void Reset() { if (choice) query = " + Project + "; } Reset();", "PEFPERSISTENCE021")]
+    [InlineData("void Reset() { void Set() { query = " + Project + "; } Set(); } Reset();", "PEFPERSISTENCE021")]
     [InlineData("void Log() { GC.KeepAlive(choice); } Log();", "")]
-    [InlineData("void Reset() { if (choice) Reset(); } Reset();", "PANEF143,PANEF145")]
+    [InlineData("void Reset() { if (choice) Reset(); } Reset();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task LocalFunctionEffects(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; {statements} return query.ToArray(); }}", expected);
     }
 
     [Theory(DisplayName = "Local functions track mutations through positional, named and forwarded arguments")]
-    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new HeroReadModel()); Append(list);", "PANEF143,PANEF145")]
-    [InlineData("void Append(ICollection<HeroReadModel> items, bool when) { if (when) items.Add(new()); } Append(when: choice, items: list);", "PANEF143,PANEF145")]
-    [InlineData("void Reverse(List<HeroReadModel> items) => items.Reverse(); Reverse(list);", "PANEF143")]
+    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new HeroReadModel()); Append(list);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("void Append(ICollection<HeroReadModel> items, bool when) { if (when) items.Add(new()); } Append(when: choice, items: list);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("void Reverse(List<HeroReadModel> items) => items.Reverse(); Reverse(list);", "PEFPERSISTENCE021")]
     [InlineData("void Append(List<HeroReadModel> items) { items = new(); items.Add(new()); } Append(list);", "")]
-    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new()); void Forward(List<HeroReadModel> items) => Append(items); Forward(list);", "PANEF143,PANEF145")]
+    [InlineData("void Append(List<HeroReadModel> items) => items.Add(new()); void Forward(List<HeroReadModel> items) => Append(items); Forward(list);", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task LocalArgumentEffects(string statements, string expected)
     {
         await AnalyzeAsync($"public List<HeroReadModel> Read(bool choice) {{ var list = {Sorted}.ToList(); {statements} return list; }}", expected);
@@ -8330,17 +8330,17 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "An asynchronous local call must complete before its assignments can establish evidence")]
     [InlineData("Task", "await Reset();", "")]
-    [InlineData("Task", "_ = Reset();", "PANEF143")]
+    [InlineData("Task", "_ = Reset();", "PEFPERSISTENCE021")]
     [InlineData("Task", "await Reset().ConfigureAwait(false);", "")]
-    [InlineData("Task", "_ = Reset().ConfigureAwait(false);", "PANEF143")]
+    [InlineData("Task", "_ = Reset().ConfigureAwait(false);", "PEFPERSISTENCE021")]
     [InlineData("ValueTask", "await Reset().ConfigureAwait(false);", "")]
     [InlineData("ValueTask", "await Reset().AsTask().ConfigureAwait(false);", "")]
     [InlineData("Task", "var pending = Reset(); await pending;", "")]
     [InlineData("Task", "var pending = Reset(); var alias = pending; await alias.ConfigureAwait(false);", "")]
     [InlineData("ValueTask", "var pending = Reset().AsTask(); await pending.ConfigureAwait(false);", "")]
-    [InlineData("Task", "var pending = Reset(); query = " + Project + "; await pending;", "PANEF143")]
-    [InlineData("Task", "var pending = Reset(); await pending; query = " + Project + "; await pending;", "PANEF143")]
-    [InlineData("Task", "var pending = Reset(); await (choice ? pending : Task.CompletedTask);", "PANEF143")]
+    [InlineData("Task", "var pending = Reset(); query = " + Project + "; await pending;", "PEFPERSISTENCE021")]
+    [InlineData("Task", "var pending = Reset(); await pending; query = " + Project + "; await pending;", "PEFPERSISTENCE021")]
+    [InlineData("Task", "var pending = Reset(); await (choice ? pending : Task.CompletedTask);", "PEFPERSISTENCE021")]
     public async Task AsyncFunctionEffects(string returnType, string call, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8363,24 +8363,24 @@ public sealed class ReadQueriesTests
     [InlineData("await Task.WhenAll(SortFirst()); return first.ToArray();", "")]
     [InlineData("await Task.WhenAll(new Task[] { SortFirst(), SortSecond() }); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("var tasks = new Task[] { SortFirst() }; await Task.WhenAll(tasks); return first.ToArray();", "")]
-    [InlineData("var tasks = new Task[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks); return first.ToArray();", "PANEF143")]
+    [InlineData("var tasks = new Task[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks); return first.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("var tasks = new Task[] { SortFirst() }; var grouped = Task.WhenAll(tasks); tasks[0] = Task.CompletedTask; await grouped; return first.ToArray();", "")]
     [InlineData("var grouped = Task.WhenAll(SortFirst(), SortSecond()); await grouped.ConfigureAwait(false); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("var tasks = new[] { SortFirst() }; await Task.WhenAll(tasks: [.. tasks, SortSecond()]); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("await Task.WhenAll(tasks: [.. new[] { SortFirst() }, SortSecond()]); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("var tasks = new[] { SortFirst() }; Task Replace() { tasks = [Task.CompletedTask]; return SortSecond(); } await Task.WhenAll(tasks: [.. tasks, Replace()]); return choice ? first.ToArray() : second.ToArray();", "")]
-    [InlineData("var tasks = new[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks: [.. tasks]); return first.ToArray();", "PANEF143")]
+    [InlineData("var tasks = new[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks: [.. tasks]); return first.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("await Task.WhenAll(SortFirst(), SortFirst()); return first.ToArray();", "")]
-    [InlineData("await Task.WhenAll(new Task[0]); return first.ToArray();", "PANEF143")]
+    [InlineData("await Task.WhenAll(new Task[0]); return first.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("await Task.WhenAll((IEnumerable<Task>)new[] { SortFirst() }); return first.ToArray();", "")]
     [InlineData("await Task.WhenAll(new Task[] { new PendingTask(SortFirst()) }); return first.ToArray();", "")]
-    [InlineData("await Task.WhenAll(new Task[] { new UnobservedTask(SortFirst()) }); return first.ToArray();", "PANEF143")]
-    [InlineData("await Task.WhenAll(SortFirst(), ResetFirst()); return first.ToArray();", "PANEF143")]
+    [InlineData("await Task.WhenAll(new Task[] { new UnobservedTask(SortFirst()) }); return first.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("await Task.WhenAll(SortFirst(), ResetFirst()); return first.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("await Task.WhenAll(Task.WhenAll(SortFirst()), SortSecond()); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("Task.WhenAll(SortFirst()).Wait(); return first.ToArray();", "")]
-    [InlineData("var child = SortFirst(); var grouped = Task.WhenAll(child); await grouped; first = " + Project + "; await child; return first.ToArray();", "PANEF143")]
-    [InlineData("await Task.WhenAll(choice ? SortFirst() : Task.CompletedTask); return first.ToArray();", "PANEF143")]
-    [InlineData("_ = Task.WhenAll(SortFirst(), SortSecond()); await Task.Yield(); return first.ToArray();", "PANEF143")]
+    [InlineData("var child = SortFirst(); var grouped = Task.WhenAll(child); await grouped; first = " + Project + "; await child; return first.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("await Task.WhenAll(choice ? SortFirst() : Task.CompletedTask); return first.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("_ = Task.WhenAll(SortFirst(), SortSecond()); await Task.Yield(); return first.ToArray();", "PEFPERSISTENCE021")]
     public async Task TaskGroups(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8421,11 +8421,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Task aggregate APIs execute deferred callbacks while enumerating their tasks")]
-    [InlineData("await Task.WhenAll(tasks);", "PANEF143")]
-    [InlineData("_ = Task.WhenAll(tasks);", "PANEF143")]
-    [InlineData("_ = await Task.WhenAny(tasks);", "PANEF143")]
-    [InlineData("Task.WaitAll(tasks, default(System.Threading.CancellationToken));", "PANEF143")]
-    [InlineData("Func<IEnumerable<Task>, Task> all = Task.WhenAll; await all(tasks);", "PANEF143")]
+    [InlineData("await Task.WhenAll(tasks);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Task.WhenAll(tasks);", "PEFPERSISTENCE021")]
+    [InlineData("_ = await Task.WhenAny(tasks);", "PEFPERSISTENCE021")]
+    [InlineData("Task.WaitAll(tasks, default(System.Threading.CancellationToken));", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<Task>, Task> all = Task.WhenAll; await all(tasks);", "PEFPERSISTENCE021")]
     [InlineData("_ = tasks;", "")]
     public async Task EnumerableTaskGroups(string consume, string expected)
     {
@@ -8445,8 +8445,8 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel", "var items = await Task.WhenAll(Task.FromResult(" + Project + ".First())); return items[0];", "")]
     [InlineData("HeroReadModel", "var tasks = new[] { Task.FromResult(" + Project + ".First()) }; var items = await Task.WhenAll(tasks).ConfigureAwait(false); return items[0];", "")]
     [InlineData("HeroReadModel", "var pending = new ValueTask<HeroReadModel>(" + Project + ".First()).AsTask(); var items = await Task.WhenAll(pending); return items[0];", "")]
-    [InlineData("HeroReadModel", "var items = await Task.WhenAll(Task.FromResult(" + Project + ".First()), Task.FromResult(new HeroReadModel())); return items[1];", "PANEF145")]
-    [InlineData("HeroReadModel[]", "return await Task.WhenAll(Task.FromResult(" + Sorted + ".First()));", "PANEF143")]
+    [InlineData("HeroReadModel", "var items = await Task.WhenAll(Task.FromResult(" + Project + ".First()), Task.FromResult(new HeroReadModel())); return items[1];", "PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "return await Task.WhenAll(Task.FromResult(" + Sorted + ".First()));", "PEFPERSISTENCE021")]
     public async Task TaskGroupResults(string result, string body, string expected)
     {
         await AnalyzeAsync($"public async Task<{result}> Read(bool choice) {{ {body} }}", expected);
@@ -8462,9 +8462,9 @@ public sealed class ReadQueriesTests
     [InlineData("var pending = new ValueTask(Sort()); await pending.ConfigureAwait(false);", "")]
     [InlineData("await Sort().WaitAsync(default(System.Threading.CancellationToken));", "")]
     [InlineData("var pending = Sort().WaitAsync(TimeSpan.FromSeconds(1)); await pending.ConfigureAwait(false);", "")]
-    [InlineData("_ = new ValueTask(Sort()); await Task.Yield();", "PANEF143")]
-    [InlineData("Task Forward() => choice ? Sort() : Task.CompletedTask; await Forward();", "PANEF143")]
-    [InlineData("Task Forward() => Sort(); _ = Forward(); await Task.Yield();", "PANEF143")]
+    [InlineData("_ = new ValueTask(Sort()); await Task.Yield();", "PEFPERSISTENCE021")]
+    [InlineData("Task Forward() => choice ? Sort() : Task.CompletedTask; await Forward();", "PEFPERSISTENCE021")]
+    [InlineData("Task Forward() => Sort(); _ = Forward(); await Task.Yield();", "PEFPERSISTENCE021")]
     public async Task ForwardedTasks(string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8485,7 +8485,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "WaitAsync retains task result evidence on successful completion")]
     [InlineData(Project + ".First()", "")]
-    [InlineData("new HeroReadModel()", "PANEF145")]
+    [InlineData("new HeroReadModel()", "PEFPERSISTENCE022")]
     public async Task WaitAsyncResult(string expression, string expected)
     {
         await AnalyzeAsync($"public async Task<HeroReadModel> Read(System.Threading.CancellationToken token) => await Task.FromResult({expression}).WaitAsync(token);", expected);
@@ -8494,9 +8494,9 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Suppressing task exceptions retains the faulted execution path")]
     [InlineData("await Sort();", "")]
     [InlineData("await Sort().ConfigureAwait(ConfigureAwaitOptions.None);", "")]
-    [InlineData("await Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);", "PANEF143")]
-    [InlineData("var configured = Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); await configured;", "PANEF143")]
-    [InlineData("var pending = Sort(); await pending.ConfigureAwait(choice ? ConfigureAwaitOptions.SuppressThrowing : ConfigureAwaitOptions.None);", "PANEF143")]
+    [InlineData("await Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);", "PEFPERSISTENCE021")]
+    [InlineData("var configured = Sort().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); await configured;", "PEFPERSISTENCE021")]
+    [InlineData("var pending = Sort(); await pending.ConfigureAwait(choice ? ConfigureAwaitOptions.SuppressThrowing : ConfigureAwaitOptions.None);", "PEFPERSISTENCE021")]
     public async Task SuppressedTaskFaults(string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8536,24 +8536,24 @@ public sealed class ReadQueriesTests
                 await Change().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 return query.ToArray();
             }
-            """, "PANEF143");
+            """, "PEFPERSISTENCE021");
     }
 
     [Theory(DisplayName = "Task completion exposes faulted helper mutations to consuming handlers")]
-    [InlineData("try { await Change(); } catch { }", "PANEF143")]
-    [InlineData("try { await Change().ConfigureAwait(false); } catch { }", "PANEF143")]
-    [InlineData("var pending = Change(); try { await pending; } catch { }", "PANEF143")]
-    [InlineData("var pending = Change(); try { await pending.ConfigureAwait(false); } catch { }", "PANEF143")]
-    [InlineData("Task Forward() => Change(); try { await Forward(); } catch { }", "PANEF143")]
-    [InlineData("Func<Task> change = Change; try { await change(); } catch { }", "PANEF143")]
-    [InlineData("try { Change().GetAwaiter().GetResult(); } catch { }", "PANEF143")]
-    [InlineData("try { Change().Wait(); } catch { }", "PANEF143")]
-    [InlineData("try { await Task.WhenAll(Change(), Task.CompletedTask); } catch { }", "PANEF143")]
-    [InlineData("try { Task.WaitAll(Change(), Task.CompletedTask); } catch { }", "PANEF143")]
-    [InlineData("try { await Task.Run(Change); } catch { }", "PANEF143")]
-    [InlineData("try { await Task.Run(async () => await Change()); } catch { }", "PANEF143")]
-    [InlineData("try { await Change().WaitAsync(TimeSpan.FromSeconds(1)); } catch { }", "PANEF143")]
-    [InlineData("try { _ = ChangeResult().Result; } catch { }", "PANEF143")]
+    [InlineData("try { await Change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { await Change().ConfigureAwait(false); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("var pending = Change(); try { await pending; } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("var pending = Change(); try { await pending.ConfigureAwait(false); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Task Forward() => Change(); try { await Forward(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("Func<Task> change = Change; try { await change(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { Change().GetAwaiter().GetResult(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { Change().Wait(); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { await Task.WhenAll(Change(), Task.CompletedTask); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { Task.WaitAll(Change(), Task.CompletedTask); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { await Task.Run(Change); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { await Task.Run(async () => await Change()); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { await Change().WaitAsync(TimeSpan.FromSeconds(1)); } catch { }", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = ChangeResult().Result; } catch { }", "PEFPERSISTENCE021")]
     [InlineData("try { await Change(); } catch { query = prior; }", "")]
     [InlineData("await Change();", "")]
     public async Task AsyncHelperFaultPaths(string consume, string expected)
@@ -8576,7 +8576,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Directly awaiting an always-faulting helper preserves its handler path")]
-    [InlineData("query.ToArray()", "PANEF143")]
+    [InlineData("query.ToArray()", "PEFPERSISTENCE021")]
     [InlineData("snapshot", "")]
     public async Task DirectAwaitOfAlwaysFaultingHelper(string returned, string expected)
     {
@@ -8599,16 +8599,16 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Task.Run observes delegate effects when it completes")]
-    [InlineData("await Task.Run(() => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("Func<Action, Task> schedule = Task.Run; await schedule(() => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("Func<Func<Task>, Task> schedule = Task.Run; await schedule(async () => { await Task.Yield(); query = " + Project + "; });", "PANEF143")]
+    [InlineData("await Task.Run(() => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("Func<Action, Task> schedule = Task.Run; await schedule(() => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("Func<Func<Task>, Task> schedule = Task.Run; await schedule(async () => { await Task.Yield(); query = " + Project + "; });", "PEFPERSISTENCE021")]
     [InlineData("Func<Action, Task> schedule = Task.Run; query = " + Project + "; await schedule(() => { query = " + Sorted + "; });", "")]
-    [InlineData("Func<Action, Task> schedule = Task.Run; _ = schedule(() => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("var task = Task.Run(async () => { await Task.Yield(); query = " + Project + "; }); await task.ConfigureAwait(false);", "PANEF143")]
-    [InlineData("void Update() { query = " + Project + "; } Action action = Update; Task.Run(action).Wait();", "PANEF143")]
+    [InlineData("Func<Action, Task> schedule = Task.Run; _ = schedule(() => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var task = Task.Run(async () => { await Task.Yield(); query = " + Project + "; }); await task.ConfigureAwait(false);", "PEFPERSISTENCE021")]
+    [InlineData("void Update() { query = " + Project + "; } Action action = Update; Task.Run(action).Wait();", "PEFPERSISTENCE021")]
     [InlineData("query = " + Project + "; await Task.Run(() => { query = " + Sorted + "; });", "")]
     [InlineData("query = " + Project + "; var task = Task.Run(async () => { await Task.Yield(); query = " + Sorted + "; }); await task;", "")]
-    [InlineData("query = " + Project + "; _ = Task.Run(async () => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("query = " + Project + "; _ = Task.Run(async () => { await Task.Yield(); query = " + Sorted + "; });", "PEFPERSISTENCE021")]
     [InlineData("var task = Task.Run(() => { query = " + Project + "; }); await task; query = " + Sorted + "; await task;", "")]
     public async Task ScheduledCallbacks(string consume, string expected)
     {
@@ -8623,12 +8623,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Continuations observe captured assignments when their own task completes")]
-    [InlineData("await Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; });", "PANEF143")]
-    [InlineData("var next = Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; }); await next.ConfigureAwait(false);", "PANEF143")]
-    [InlineData("Task.FromResult(0).ContinueWith(_ => { query = " + Project + "; }).Wait();", "PANEF143")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; });", "PEFPERSISTENCE021")]
+    [InlineData("var next = Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; }); await next.ConfigureAwait(false);", "PEFPERSISTENCE021")]
+    [InlineData("Task.FromResult(0).ContinueWith(_ => { query = " + Project + "; }).Wait();", "PEFPERSISTENCE021")]
     [InlineData("query = " + Project + "; await Task.CompletedTask.ContinueWith(_ => { query = " + Sorted + "; });", "")]
-    [InlineData("var parent = Task.Run(() => { query = " + Project + "; }); await parent.ContinueWith(_ => { });", "PANEF143")]
-    [InlineData("query = " + Project + "; _ = await Task.CompletedTask.ContinueWith(async _ => { await Task.Yield(); query = " + Sorted + "; });", "PANEF143")]
+    [InlineData("var parent = Task.Run(() => { query = " + Project + "; }); await parent.ContinueWith(_ => { });", "PEFPERSISTENCE021")]
+    [InlineData("query = " + Project + "; _ = await Task.CompletedTask.ContinueWith(async _ => { await Task.Yield(); query = " + Sorted + "; });", "PEFPERSISTENCE021")]
     [InlineData("await Task.CompletedTask.ContinueWith(_ => { query = " + Project + "; }).ContinueWith(_ => { query = " + Sorted + "; });", "")]
     public async Task TaskContinuationEffects(string consume, string expected)
     {
@@ -8636,7 +8636,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Async void writes matter when they can change the query used for the return value")]
-    [InlineData("Reset(); return query.ToArray();", "PANEF143")]
+    [InlineData("Reset(); return query.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("var result = query.ToArray(); Reset(); return result;", "")]
     public async Task AsyncVoidQueryEffects(string body, string expected)
     {
@@ -8656,7 +8656,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A stored task that always faults retains the query writes seen by its await handler")]
-    [InlineData("query.ToArray()", "PANEF143")]
+    [InlineData("query.ToArray()", "PEFPERSISTENCE021")]
     [InlineData("before", "")]
     public async Task StoredAsyncFaultEffects(string returned, string expected)
     {
@@ -8685,8 +8685,8 @@ public sealed class ReadQueriesTests
     [InlineData("await Task.FromResult(" + Project + ".First()).ContinueWith(task => task.Result)", "")]
     [InlineData("await Task.CompletedTask.ContinueWith(static (_, state) => (HeroReadModel)state!, " + Project + ".First())", "")]
     [InlineData("await Task.Factory.StartNew(static state => (HeroReadModel)state!, " + Project + ".First())", "")]
-    [InlineData("await Task.Factory.StartNew(static state => (HeroReadModel)state!, new HeroReadModel())", "PANEF145")]
-    [InlineData("await Task.CompletedTask.ContinueWith(_ => new HeroReadModel())", "PANEF145")]
+    [InlineData("await Task.Factory.StartNew(static state => (HeroReadModel)state!, new HeroReadModel())", "PEFPERSISTENCE022")]
+    [InlineData("await Task.CompletedTask.ContinueWith(_ => new HeroReadModel())", "PEFPERSISTENCE022")]
     public async Task TaskContinuationResults(string expression, string expected)
     {
         await AnalyzeAsync($"public async Task<HeroReadModel> Read() => {expression};", expected);
@@ -8697,7 +8697,7 @@ public sealed class ReadQueriesTests
     [InlineData("public Task<HeroReadModel> Read(bool choice) => Task.Run(() => " + Project + ".First());", "")]
     [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(async () => { await Task.Yield(); return " + Project + ".First(); }).ConfigureAwait(false);", "")]
     [InlineData("public Task<HeroReadModel[]> Read(bool choice) => Task.Run(() => " + Sorted + ".ToArray());", "")]
-    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(() => choice ? new HeroReadModel() : " + Project + ".First());", "PANEF145")]
+    [InlineData("public async Task<HeroReadModel> Read(bool choice) => await Task.Run(() => choice ? new HeroReadModel() : " + Project + ".First());", "PEFPERSISTENCE022")]
     public async Task TaskRunResults(string method, string expected)
     {
         await AnalyzeAsync(method, expected);
@@ -8706,7 +8706,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "An iterator callback only changes the returned query when its result is consumed")]
     [InlineData("_ = new List<int> { 1 }.ConvertAll(ResetOnEnumeration);", "")]
     [InlineData("_ = new[] { 1 }.SelectMany(ResetOnEnumeration);", "")]
-    [InlineData("_ = new[] { 1 }.SelectMany(ResetOnEnumeration).ToArray();", "PANEF143")]
+    [InlineData("_ = new[] { 1 }.SelectMany(ResetOnEnumeration).ToArray();", "PEFPERSISTENCE021")]
     public async Task IteratorCallbackConsumption(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8739,7 +8739,7 @@ public sealed class ReadQueriesTests
                 _ = {{Sorted}}.ToArray();
                 return Traverse(depth).ToArray();
             }
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Fact(DisplayName = "An unused result combined from mapped collections cannot validate a different returned collection")]
@@ -8751,7 +8751,7 @@ public sealed class ReadQueriesTests
                 var combined = Result.Combine(Result.Success({{Sorted}}.ToArray()));
                 return combined.IsSuccess ? [new HeroReadModel()] : [];
             }
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "Parallel actions supplied by a caller do not affect an independent locally returned collection")]
@@ -8784,7 +8784,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Unknown tuple callbacks establish evidence only from the returned value")]
     [InlineData("_ = callback(new HeroReadModel()); return items;", "")]
-    [InlineData("return items.Select(callback).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("return items.Select(callback).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task UnknownTupleCallback(string body, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8814,12 +8814,12 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A reduced method group captures its receiver without invoking stored callbacks")]
     [InlineData("return values;", "() => items[0].SortKey++", "")]
-    [InlineData("callback(); return values;", "() => items[0].SortKey++", "PANEF143")]
+    [InlineData("callback(); return values;", "() => items[0].SortKey++", "PEFPERSISTENCE021")]
     [InlineData("callback(); return values;", "() => GC.KeepAlive(items)", "")]
-    [InlineData("callback(); return values;", "() => { if (choice) items[0] = new HeroReadModel(); }", "PANEF143,PANEF145")]
-    [InlineData("callback(); return values;", "() => { if (choice) items = [new HeroReadModel()]; }", "PANEF143,PANEF145")]
-    [InlineData("callback(); return values;", "() => items = choice ? [new HeroReadModel()] : items", "PANEF143,PANEF145")]
-    [InlineData("callback(); return values;", "() => items = (choice ? items : null) ?? [new HeroReadModel()]", "PANEF143,PANEF145")]
+    [InlineData("callback(); return values;", "() => { if (choice) items[0] = new HeroReadModel(); }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("callback(); return values;", "() => { if (choice) items = [new HeroReadModel()]; }", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("callback(); return values;", "() => items = choice ? [new HeroReadModel()] : items", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("callback(); return values;", "() => items = (choice ? items : null) ?? [new HeroReadModel()]", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("return values;", "() => items = choice ? [new HeroReadModel()] : items", "")]
     public async Task ReducedMethodReceiverCallback(string factory, string callback, string expected)
     {
@@ -8838,8 +8838,8 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Span comparisons can mutate a captured query during sorting")]
-    [InlineData("new[] { 2, 1 }.AsSpan().Sort((left, right) => { query = " + Project + "; return left.CompareTo(right); });", "PANEF143")]
-    [InlineData("Comparison<int> compare = (left, right) => { query = " + Project + "; return left.CompareTo(right); }; MemoryExtensions.Sort(new[] { 2, 1 }.AsSpan(), comparison: compare);", "PANEF143")]
+    [InlineData("new[] { 2, 1 }.AsSpan().Sort((left, right) => { query = " + Project + "; return left.CompareTo(right); });", "PEFPERSISTENCE021")]
+    [InlineData("Comparison<int> compare = (left, right) => { query = " + Project + "; return left.CompareTo(right); }; MemoryExtensions.Sort(new[] { 2, 1 }.AsSpan(), comparison: compare);", "PEFPERSISTENCE021")]
     [InlineData("new[] { 2, 1 }.AsSpan().Sort((left, right) => left.CompareTo(right));", "")]
     public async Task SpanSortCallbacks(string consume, string expected)
     {
@@ -8864,9 +8864,9 @@ public sealed class ReadQueriesTests
     [InlineData("Task", "Task.WaitAll(Sort());", "")]
     [InlineData("Task", "var tasks = new Task[] { Sort() }; Task.WaitAll(tasks, default(System.Threading.CancellationToken));", "")]
     [InlineData("Task", "Task.WaitAll(tasks: [Sort()]);", "")]
-    [InlineData("Task", "_ = Task.WaitAll(new Task[] { Sort() }, 0);", "PANEF143")]
-    [InlineData("Task", "_ = Sort().Wait(0);", "PANEF143")]
-    [InlineData("Task", "_ = Sort(); _ = Task.FromResult(true).Result;", "PANEF143")]
+    [InlineData("Task", "_ = Task.WaitAll(new Task[] { Sort() }, 0);", "PEFPERSISTENCE021")]
+    [InlineData("Task", "_ = Sort().Wait(0);", "PEFPERSISTENCE021")]
+    [InlineData("Task", "_ = Sort(); _ = Task.FromResult(true).Result;", "PEFPERSISTENCE021")]
     public async Task SynchronousTaskCompletion(string taskType, string consume, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8895,13 +8895,13 @@ public sealed class ReadQueriesTests
     [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select((item, index) => { var alias = item; if (!(index > 0)) alias = item; return alias; }).ToArray();", "")]
     [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select((item, index) => { var alias = item; return index + 1 == 2 ? alias : item; }).ToArray();", "")]
     [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { var alias = item; return (choice ? alias : item); }).ToArray();", "")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { var alias = item; if (choice) alias = new HeroReadModel(); return alias; }).ToArray();", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { if (DateTime.UtcNow.Ticks > 0) return new HeroReadModel(); return item; }).ToArray();", "PANEF143,PANEF145")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { var alias = item; if (choice) alias = new HeroReadModel(); return alias; }).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { if (DateTime.UtcNow.Ticks > 0) return new HeroReadModel(); return item; }).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("HeroReadModel[]", "var query = " + Sorted + "; static HeroReadModel Keep(HeroReadModel value) => value; return query.AsEnumerable().Select(Keep).ToArray();", "")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => choice ? item : new HeroReadModel()).ToArray();", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { item = new HeroReadModel(); return item; }).ToArray();", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.Select(item => new HeroReadModel()).ToArray();", "PANEF143,PANEF145")]
-    [InlineData("HeroReadModel[]", "return " + Project + ".Select(item => item).ToArray();", "PANEF143")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => choice ? item : new HeroReadModel()).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.AsEnumerable().Select(item => { item = new HeroReadModel(); return item; }).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "var query = " + Sorted + "; return query.Select(item => new HeroReadModel()).ToArray();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("HeroReadModel[]", "return " + Project + ".Select(item => item).ToArray();", "PEFPERSISTENCE021")]
     public async Task IdentityProjection(string type, string body, string expected)
     {
         await AnalyzeAsync($"public {type} Read(bool choice) {{ {body} }}", expected);
@@ -8913,16 +8913,16 @@ public sealed class ReadQueriesTests
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read(System.Linq.Expressions.Expression<Func<HeroReadModel, HeroReadModel>> selector) =>
                 {{Sorted}}.Select(selector).ToArray();
-            """, "PANEF143,PANEF145");
+            """, "PEFPERSISTENCE021,PEFPERSISTENCE022");
     }
 
     [Theory(DisplayName = "A source method group preserves ordering when it returns the same selected element")]
     [InlineData("static HeroReadModel SelectItem(HeroReadModel item) => item;", "")]
     [InlineData("static T SelectItem<T>(T item) => item;", "")]
     [InlineData("HeroReadModel SelectItem(HeroReadModel item) => item;", "")]
-    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) => new();", "PANEF143,PANEF145")]
-    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) => Environment.TickCount > 0 ? item : new();", "PANEF143,PANEF145")]
-    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) { item.SortKey++; return item; }", "PANEF143")]
+    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) => new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) => Environment.TickCount > 0 ? item : new();", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("static HeroReadModel SelectItem(HeroReadModel item) { item.SortKey++; return item; }", "PEFPERSISTENCE021")]
     public async Task SourceMethodGroupIdentityProjection(string helper, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8933,7 +8933,7 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Identity projection distinguishes an extension method's bound receiver from the selected element")]
     [InlineData("HeroExtensions.Keep", "")]
-    [InlineData("new HeroReadModel().KeepReceiver", "PANEF143,PANEF145")]
+    [InlineData("new HeroReadModel().KeepReceiver", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task ExtensionMethodGroupIdentityProjection(string selector, string expected)
     {
         await AnalyzeAsync($$"""
@@ -8955,8 +8955,8 @@ public sealed class ReadQueriesTests
     [InlineData(Sorted + ".AsNoTrackingWithIdentityResolution().ToArray()", "")]
     [InlineData(Sorted + ".AsSplitQuery().ToArray()", "")]
     [InlineData(Sorted + ".AsSingleQuery().ToArray()", "")]
-    [InlineData(Project + ".IgnoreQueryFilters().ToArray()", "PANEF143")]
-    [InlineData(Project + ".TagWith(\"Read heroes\").ToArray()", "PANEF143")]
+    [InlineData(Project + ".IgnoreQueryFilters().ToArray()", "PEFPERSISTENCE021")]
+    [InlineData(Project + ".TagWith(\"Read heroes\").ToArray()", "PEFPERSISTENCE021")]
     public async Task QueryAnnotations(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) => {body};", expected);
@@ -8978,22 +8978,22 @@ public sealed class ReadQueriesTests
     [InlineData("new Nullable<HeroReadModel>(" + Project + ".First())", "")]
     [InlineData("new HeroReadModel?(" + Project + ".First())", "")]
     [InlineData("new Nullable<HeroReadModel>()", "")]
-    [InlineData("new Nullable<HeroReadModel>(new HeroReadModel())", "PANEF145")]
+    [InlineData("new Nullable<HeroReadModel>(new HeroReadModel())", "PEFPERSISTENCE022")]
     public async Task NullableConstruction(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) => {expression};", expected, modelAsStruct: true);
     }
 
     [Theory(DisplayName = "Instance initializers execute once in source constructor order")]
-    [InlineData("public Touch() { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
-    [InlineData("public Touch() { }", "public int Value { get; } = Mutate();", "_ = new Touch();", "PANEF143")]
-    [InlineData("", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
-    [InlineData("public Touch() : this(0) { } public Touch(int _) { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PANEF143")]
+    [InlineData("public Touch() { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("public Touch() { }", "public int Value { get; } = Mutate();", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("", "private readonly int _value = Mutate();", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("public Touch() : this(0) { } public Touch(int _) { }", "private readonly int _value = Mutate();", "_ = new Touch();", "PEFPERSISTENCE021")]
     [InlineData("public Touch() { }", "private readonly int _value = 1;", "_ = new Touch();", "")]
     [InlineData("public Touch() { }", "private readonly int _value = Mutate();", "_ = typeof(Touch);", "")]
-    [InlineData("public Touch() { }", "private readonly int _value = FailAfterMutating();", "try { _ = new Touch(); } catch (InvalidOperationException) { }", "PANEF143")]
-    [InlineData("", "private readonly int _value = FailAfterMutating();", "try { _ = new Touch(); } catch (InvalidOperationException) { }", "PANEF143")]
-    [InlineData("public Touch() { }", "public HeroReadModel Captured { get; } = Model;", "new Touch().Captured.SortKey++;", "PANEF143")]
+    [InlineData("public Touch() { }", "private readonly int _value = FailAfterMutating();", "try { _ = new Touch(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021")]
+    [InlineData("", "private readonly int _value = FailAfterMutating();", "try { _ = new Touch(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021")]
+    [InlineData("public Touch() { }", "public HeroReadModel Captured { get; } = Model;", "new Touch().Captured.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("public Touch() : this(0) { } public Touch(int _) { }", "private readonly int _value = MoveModel();",
         "Touch.Model = new HeroReadModel(); Touch.Next = items[0]; _ = new Touch();", "")]
     public async Task ConstructorInitializerEffects(string constructors, string initializer, string statement, string expected)
@@ -9022,7 +9022,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Generic construction executes the bound type's constructor and its initializers")]
-    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch { public Touch() => throw new InvalidOperationException(); }",
         "try { Make<Touch>(); } catch (Exception) { }", "")]
     [InlineData("""
@@ -9042,17 +9042,17 @@ public sealed class ReadQueriesTests
 
             private static T Again<T>() where T : new() => new T();
         }
-        """, "Make<Touch>();", "PANEF143")]
-    [InlineData("internal sealed class Touch { private readonly int _state = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
-    [InlineData("internal sealed class Touch { public int State { get; } = Holder.Mutate(); }", "Make<Touch>();", "PANEF143")]
-    [InlineData("internal class Parent { public Parent() { Holder.Mutate(); } } internal sealed class Touch : Parent;", "Make<Touch>();", "PANEF143")]
-    [InlineData("internal sealed class Touch { static Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
-    [InlineData("internal struct Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PANEF143")]
-    [InlineData("internal struct Touch { static Touch() { Holder.Mutate(); } public Touch() { } }", "Make<Touch>();", "PANEF143")]
+        """, "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal sealed class Touch { private readonly int _state = Holder.Mutate(); }", "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal sealed class Touch { public int State { get; } = Holder.Mutate(); }", "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal class Parent { public Parent() { Holder.Mutate(); } } internal sealed class Touch : Parent;", "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal sealed class Touch { static Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal struct Touch { public Touch() { Holder.Mutate(); } }", "Make<Touch>();", "PEFPERSISTENCE021")]
+    [InlineData("internal struct Touch { static Touch() { Holder.Mutate(); } public Touch() { } }", "Make<Touch>();", "PEFPERSISTENCE021")]
     [InlineData("internal struct Touch { static Touch() { Holder.Mutate(); } }", "Make<Touch>();", "")]
-    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Forward<Touch>();", "PANEF143")]
+    [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "Forward<Touch>();", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); throw new InvalidOperationException(); } }",
-        "try { Make<Touch>(); } catch (Exception) { }", "PANEF143")]
+        "try { Make<Touch>(); } catch (Exception) { }", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch { public Touch() { Holder.Mutate(); } }", "_ = typeof(Touch);", "")]
     [InlineData("internal sealed class Touch { public Touch() { _ = Holder.Model.SortKey; } }", "Make<Touch>();", "")]
     [InlineData("internal struct Touch;", "Make<Touch>();", "")]
@@ -9083,10 +9083,10 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Primary and base constructors bind initializer inputs")]
-    [InlineData("internal sealed class Touch(HeroReadModel model) { private readonly int _value = ++model.SortKey; }", "PANEF143")]
-    [InlineData("internal class Base(HeroReadModel model) { private readonly int _value = ++model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base(model);", "PANEF143")]
-    [InlineData("internal class Base { internal static HeroReadModel Model = null!; private readonly int _value = ++Model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base();", "PANEF143")]
-    [InlineData("internal class Base { internal static HeroReadModel Model = null!; protected Base() { Model.SortKey++; } } internal sealed class Touch(HeroReadModel model) : Base;", "PANEF143")]
+    [InlineData("internal sealed class Touch(HeroReadModel model) { private readonly int _value = ++model.SortKey; }", "PEFPERSISTENCE021")]
+    [InlineData("internal class Base(HeroReadModel model) { private readonly int _value = ++model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base(model);", "PEFPERSISTENCE021")]
+    [InlineData("internal class Base { internal static HeroReadModel Model = null!; private readonly int _value = ++Model.SortKey; } internal sealed class Touch(HeroReadModel model) : Base();", "PEFPERSISTENCE021")]
+    [InlineData("internal class Base { internal static HeroReadModel Model = null!; protected Base() { Model.SortKey++; } } internal sealed class Touch(HeroReadModel model) : Base;", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch(HeroReadModel model) { private readonly int _value = model.SortKey; }", "")]
     public async Task PrimaryConstructorInitializerEffects(string types, string expected)
     {
@@ -9103,9 +9103,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Constructor initializers retain effects on both normal and exceptional paths")]
-    [InlineData("internal sealed class Touch(Box input) { private readonly int _value = ++input.Model.SortKey; }", "PANEF143")]
+    [InlineData("internal sealed class Touch(Box input) { private readonly int _value = ++input.Model.SortKey; }", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch(Box input) { private readonly int _value = input.Model.SortKey; }", "")]
-    [InlineData("internal sealed class Touch(Box input) { private readonly int _value = Fail(input.Model); private static int Fail(HeroReadModel model) { model.SortKey++; throw new InvalidOperationException(); } }", "PANEF143")]
+    [InlineData("internal sealed class Touch(Box input) { private readonly int _value = Fail(input.Model); private static int Fail(HeroReadModel model) { model.SortKey++; throw new InvalidOperationException(); } }", "PEFPERSISTENCE021")]
     [InlineData("internal sealed class Touch(Box input) { private readonly int _value = Fail(input.Model); internal Touch() : this(new Box(new())) { } private static int Fail(HeroReadModel model) => throw new InvalidOperationException(); }", "")]
     public async Task ConstructorInitializerCompletion(string type, string expected)
     {
@@ -9124,8 +9124,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Object construction preserves prior effects when an initializer cannot complete")]
     [InlineData("", "", "")]
     [InlineData("public Touch() { }", "", "")]
-    [InlineData("", "private readonly int _prior = ++Holder.Model.SortKey;", "PANEF143")]
-    [InlineData("public Touch() { }", "private readonly int _prior = ++Holder.Model.SortKey;", "PANEF143")]
+    [InlineData("", "private readonly int _prior = ++Holder.Model.SortKey;", "PEFPERSISTENCE021")]
+    [InlineData("public Touch() { }", "private readonly int _prior = ++Holder.Model.SortKey;", "PEFPERSISTENCE021")]
     public async Task ConstructorInitializerFailure(string constructor, string precedingInitializer, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9172,7 +9172,7 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Later sequence comparisons observe reference changes made by earlier comparisons")]
     [InlineData(0, "")]
     [InlineData(1, "")]
-    [InlineData(2, "PANEF143")]
+    [InlineData(2, "PEFPERSISTENCE021")]
     public async Task RepeatedSequenceComparison(int count, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9195,28 +9195,28 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source type initializers execute at the first applicable operation")]
-    [InlineData("static Touch() { Mutate(); }", "public Touch() { }", "_ = new Touch();", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "", "_ = new Touch();", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "", "Touch.Call();", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "", "_ = new DerivedTouch();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "public Touch() { }", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "", "Touch.Call();", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = new DerivedTouch();", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { Mutate(); }", "", "_ = typeof(Touch);", "")]
-    [InlineData("static Touch() { } internal static readonly int Value = Mutate();", "", "_ = new Touch();", "PANEF143")]
-    [InlineData("static Touch() { } internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
-    [InlineData("internal static readonly int Value = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
-    [InlineData("internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PANEF143")]
+    [InlineData("static Touch() { } internal static readonly int Value = Mutate();", "", "_ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { } internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PEFPERSISTENCE021")]
+    [InlineData("internal static readonly int Value = Mutate();", "", "_ = Touch.Value;", "PEFPERSISTENCE021")]
+    [InlineData("internal static int Value { get; } = Mutate();", "", "_ = Touch.Value;", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { Mutate(); throw new InvalidOperationException(); }", "",
-        "try { _ = new Touch(); } catch (TypeInitializationException) { }", "PANEF143")]
+        "try { _ = new Touch(); } catch (TypeInitializationException) { }", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); _ = new Touch(); Holder.Model = items[0]; _ = new Touch();", "")]
     [InlineData("static Touch() { Mutate(); }", "", "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = new Touch();", "")]
-    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch();", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch(); else Touch.Call();", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch();", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "", "if (choice) _ = new Touch(); else Touch.Call();", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { }", "", "if (choice) _ = new Touch(); else Touch.Call();", "")]
     [InlineData("static Touch() { }", "", "_ = new Touch();", "")]
-    [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;", "_ = (int)(Touch?)null;", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "public static Touch? operator +(Touch? left, Touch? right) => left;", "Touch? value = null; _ = value + value;", "PANEF143")]
-    [InlineData("static Touch() { Mutate(); }", "public static bool operator !(Touch? value) => false;", "Touch? value = null; _ = !value;", "PANEF143")]
+    [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;", "_ = (int)(Touch?)null;", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "public static Touch? operator +(Touch? left, Touch? right) => left;", "Touch? value = null; _ = value + value;", "PEFPERSISTENCE021")]
+    [InlineData("static Touch() { Mutate(); }", "public static bool operator !(Touch? value) => false;", "Touch? value = null; _ = !value;", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { Mutate(); throw new InvalidOperationException(); }", "public static explicit operator int(Touch? value) => 0;",
-        "try { _ = (int)(Touch?)null; } catch (TypeInitializationException) { }", "PANEF143")]
+        "try { _ = (int)(Touch?)null; } catch (TypeInitializationException) { }", "PEFPERSISTENCE021")]
     [InlineData("static Touch() { Mutate(); }", "public static explicit operator int(Touch? value) => 0;",
         "Holder.Model = new HeroReadModel(); Touch.Call(); Holder.Model = items[0]; _ = (int)(Touch?)null;", "")]
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static Lifted operator +(Lifted left, Lifted right) => left; }",
@@ -9224,12 +9224,12 @@ public sealed class ReadQueriesTests
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static explicit operator int(Lifted value) => 0; }",
         "Touch.Lifted? value = null; _ = (int?)value;", "")]
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static explicit operator int(Lifted value) => 0; }",
-        "Touch.Lifted? value = default(Touch.Lifted); _ = (int?)value;", "PANEF143")]
+        "Touch.Lifted? value = default(Touch.Lifted); _ = (int?)value;", "PEFPERSISTENCE021")]
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static explicit operator int(Lifted? value) => 0; }",
-        "Touch.Lifted? value = null; _ = (int)value;", "PANEF143")]
+        "Touch.Lifted? value = null; _ = (int)value;", "PEFPERSISTENCE021")]
     [InlineData("", "public readonly struct Lifted { static Lifted() { Mutate(); } public static implicit operator Lifted(string? value) => default; }",
-        "Touch.Lifted value = null;", "PANEF143")]
-    [InlineData("static Touch(); internal static int Value = Mutate();", "", "_ = Touch.Value;", "PANEF143", false)]
+        "Touch.Lifted value = null;", "PEFPERSISTENCE021")]
+    [InlineData("static Touch(); internal static int Value = Mutate();", "", "_ = Touch.Value;", "PEFPERSISTENCE021", false)]
     [InlineData("static Touch(); internal static int Value = 0;", "", "_ = Touch.Value;", "", false)]
     public async Task TypeInitializerEffects(string initializer, string constructor, string statement, string expected, bool compile = true)
     {
@@ -9256,19 +9256,19 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Static member effects use separate storage for each constructed generic type")]
-    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Touch();", "PANEF143")]
+    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Touch();", "PEFPERSISTENCE021")]
     [InlineData("Holder<int>.Model = items[0]; Holder<string>.Model = new(); Holder<string>.Touch();", "")]
-    [InlineData("Holder<int>.Set(items[0]); Holder<int>.Model.SortKey++;", "PANEF143")]
-    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Property = items[0]; Holder<int>.TouchProperty();", "PANEF143")]
+    [InlineData("Holder<int>.Set(items[0]); Holder<int>.Model.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("Holder<int>.Model = items[0]; Holder<int>.Property = items[0]; Holder<int>.TouchProperty();", "PEFPERSISTENCE021")]
     [InlineData("Holder<int>.Property = items[0]; Holder<string>.Property = new(); Holder<string>.TouchProperty();", "")]
-    [InlineData("Holder<int>.Model = items[0]; void Invoke<T>() => Holder<T>.Touch(); Invoke<int>();", "PANEF143")]
-    [InlineData("Holder<int[]>.Model = items[0]; void Invoke<T>() => Holder<T[]>.Touch(); Invoke<int>();", "PANEF143")]
-    [InlineData("Holder<List<int>>.Model = items[0]; void Invoke<T>() => Holder<List<T>>.Touch(); Invoke<int>();", "PANEF143")]
-    [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<int>.Nested<string>.Touch();", "PANEF143")]
+    [InlineData("Holder<int>.Model = items[0]; void Invoke<T>() => Holder<T>.Touch(); Invoke<int>();", "PEFPERSISTENCE021")]
+    [InlineData("Holder<int[]>.Model = items[0]; void Invoke<T>() => Holder<T[]>.Touch(); Invoke<int>();", "PEFPERSISTENCE021")]
+    [InlineData("Holder<List<int>>.Model = items[0]; void Invoke<T>() => Holder<List<T>>.Touch(); Invoke<int>();", "PEFPERSISTENCE021")]
+    [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<int>.Nested<string>.Touch();", "PEFPERSISTENCE021")]
     [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<long>.Nested<string>.Model = new(); Outer<long>.Nested<string>.Touch();", "")]
-    [InlineData("Outer<int>.Nested<string>.Model = items[0]; void Touch<T>() => Outer<T>.Nested<string>.Touch(); Touch<int>();", "PANEF143")]
+    [InlineData("Outer<int>.Nested<string>.Model = items[0]; void Touch<T>() => Outer<T>.Nested<string>.Touch(); Touch<int>();", "PEFPERSISTENCE021")]
     [InlineData("Outer<int>.Nested<string>.Model = items[0]; Outer<long>.Nested<string>.Model = new(); void Touch<T>() => Outer<T>.Nested<string>.Touch(); Touch<long>();", "")]
-    [InlineData("Holder<int>.Model = items[0]; try { Holder<int>.Fail(); } catch (InvalidOperationException) { }", "PANEF143")]
+    [InlineData("Holder<int>.Model = items[0]; try { Holder<int>.Fail(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021")]
     public async Task ConstructedGenericStaticEffects(string statement, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9301,9 +9301,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Static fields preserve exceptions from source type initialization")]
-    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "PANEF143")]
-    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "Touch.Value = 1;", "", "PANEF143")]
-    [InlineData("internal static int Value = Fail(); private static int Fail() => throw new InvalidOperationException();", "_ = Touch.Value;", "", "PANEF143")]
+    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "PEFPERSISTENCE021")]
+    [InlineData("internal static int Value; static Touch() { throw new InvalidOperationException(); }", "Touch.Value = 1;", "", "PEFPERSISTENCE021")]
+    [InlineData("internal static int Value = Fail(); private static int Fail() => throw new InvalidOperationException();", "_ = Touch.Value;", "", "PEFPERSISTENCE021")]
     [InlineData("internal const int Value = 1; static Touch() { throw new InvalidOperationException(); }", "_ = Touch.Value;", "", "")]
     [InlineData("internal static int Value;", "_ = Touch.Value;", "", "")]
     [InlineData("internal static int Value = 1; static Touch() { }", "_ = Touch.Value;", "", "")]
@@ -9329,7 +9329,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Static initialization follows the closed generic type and its dependencies")]
-    [InlineData("_ = Observer<int>.Value; Holder.Model = items[0]; _ = Observer<string>.Value;", "PANEF143")]
+    [InlineData("_ = Observer<int>.Value; Holder.Model = items[0]; _ = Observer<string>.Value;", "PEFPERSISTENCE021")]
     [InlineData("_ = Observer<int>.Value; Holder.Model = items[0]; _ = Observer<int>.Value;", "")]
     public async Task ClosedTypeInitializers(string operations, string expected)
     {
@@ -9349,43 +9349,43 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source enumerable consumption observes its actual receiver and deferred body")]
-    [InlineData("_ = input.Count();", "_model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("_ = input.First();", "_model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("_ = input.Where(static item => item > 0).ToArray();", "_model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("foreach (var value in input) { if (value > 0) break; }", "_model.SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true)]
+    [InlineData("_ = input.Count();", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.First();", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Where(static item => item > 0).ToArray();", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var value in input) { if (value > 0) break; }", "_model.SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PEFPERSISTENCE021", true)]
     [InlineData("_ = input.Count();", "return Enumerable.Empty<int>().GetEnumerator();", "", true)]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "throw new InvalidOperationException();", "", true)]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }",
-        "_model.SortKey++; throw new InvalidOperationException();", "PANEF143", true)]
-    [InlineData("_ = input.Count();", "return new[] { 1 }.Where(value => ++_model.SortKey >= value).GetEnumerator();", "PANEF143", true)]
+        "_model.SortKey++; throw new InvalidOperationException();", "PEFPERSISTENCE021", true)]
+    [InlineData("_ = input.Count();", "return new[] { 1 }.Where(value => ++_model.SortKey >= value).GetEnumerator();", "PEFPERSISTENCE021", true)]
     [InlineData("_ = input.Take(1);", "return new[] { 1 }.Where(value => ++_model.SortKey >= value).GetEnumerator();", "", true)]
-    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PANEF143", true, "return false;", "_model.SortKey = int.MaxValue;")]
-    [InlineData("_ = input.Where(static value => value > 0).ToArray();", "return new Cursor(_model);", "PANEF143", true,
+    [InlineData("_ = input.Count();", "return new Cursor(_model);", "PEFPERSISTENCE021", true, "return false;", "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.Where(static value => value > 0).ToArray();", "return new Cursor(_model);", "PEFPERSISTENCE021", true,
         "return false;", "_model.SortKey = int.MaxValue;")]
-    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PEFPERSISTENCE021", true,
         "throw new InvalidOperationException();", "_model.SortKey = int.MaxValue;")]
-    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PEFPERSISTENCE021", true,
         "return false;", "_model.SortKey = int.MaxValue; throw new InvalidOperationException();")]
     [InlineData("_ = input.Take(1);", "return new Cursor(_model);", "", true, "return false;", "_model.SortKey = int.MaxValue;")]
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "return new Cursor(_model);", "", true,
         "return false;", "_model.SortKey = int.MaxValue;")]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "", true, "return false;", "_ = _model.SortKey;")]
-    [InlineData("_ = input.ToArray();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
-    [InlineData("_ = input.First();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.ToArray();", "return new Cursor(_model);", "PEFPERSISTENCE021", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.First();", "return new Cursor(_model);", "PEFPERSISTENCE021", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
     [InlineData("_ = input.Count();", "return new Cursor(_model);", "", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
-    [InlineData("_ = input.Count(static value => value > 0);", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
-    [InlineData("_ = input.Where(static value => value > 0).Count();", "return new Cursor(_model);", "PANEF143", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.Count(static value => value > 0);", "return new Cursor(_model);", "PEFPERSISTENCE021", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
+    [InlineData("_ = input.Where(static value => value > 0).Count();", "return new Cursor(_model);", "PEFPERSISTENCE021", true, "return AdvanceOnce();", "", "_model.SortKey++; return 1;")]
     [InlineData("_ = input.ToArray();", "return new Cursor(_model);", "", true, "return false;", "", "_model.SortKey++; return 1;")]
-    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PEFPERSISTENCE021", true,
         "return AdvanceOnce();", "", "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PANEF143", true,
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "return new Cursor(_model);", "PEFPERSISTENCE021", true,
         "return AdvanceOnce();", "_model.SortKey++;", "throw new InvalidOperationException();")]
     [InlineData("_ = input.Take(1);", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "_model.SortKey = int.MaxValue;", "")]
     [InlineData("_ = input.Count();", "_ = _model.SortKey;", "")]
     [InlineData("_ = new TouchSequence(new HeroReadModel()).Count();", "_model.SortKey = int.MaxValue;", "")]
-    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PANEF143")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "_model.SortKey = int.MaxValue; if (_model.SortKey > 0) throw new InvalidOperationException();", "PEFPERSISTENCE021")]
     public async Task SourceEnumerableEffects(string statement, string iteratorBody, string expected, bool factory = false,
         string advance = "_model.SortKey = int.MaxValue; return false;", string cleanup = "", string current = "return 1;")
     {
@@ -9422,11 +9422,11 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Ordering callbacks on buffered local sequences run only when the returned buffer is consumed")]
-    [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.ToArray();", "PANEF143")]
-    [InlineData("IQueryable<int>", "new[] { 2, 1 }.AsQueryable()", "_ = sequence.ToArray();", "PANEF143")]
+    [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.ToArray();", "PEFPERSISTENCE021")]
+    [InlineData("IQueryable<int>", "new[] { 2, 1 }.AsQueryable()", "_ = sequence.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.Count();", "")]
     [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.Any();", "")]
-    [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.Any(static value => value > 0);", "PANEF143")]
+    [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence.Any(static value => value > 0);", "PEFPERSISTENCE021")]
     [InlineData("IEnumerable<int>", "new[] { 2, 1 }", "_ = sequence;", "")]
     public async Task ReassignedOrderingBuffer(string sequenceType, string initializer, string consume, string expected)
     {
@@ -9453,17 +9453,17 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Source enumerators propagate receiver changes between advancement and element reads")]
-    [InlineData("_ = input.Count();", "_current.SortKey = int.MaxValue; _current = _target; return ++_step < 3;", "return 1;", "", "PANEF143")]
-    [InlineData("_ = input.Count();", "if (++_step >= 3) { _current.SortKey++; return false; } _current = _target; return true;", "return 1;", "", "PANEF143")]
-    [InlineData("_ = input.ToArray();", "_current.SortKey++; return ++_step < 3;", "_current = _target; return 1;", "", "PANEF143")]
+    [InlineData("_ = input.Count();", "_current.SortKey = int.MaxValue; _current = _target; return ++_step < 3;", "return 1;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Count();", "if (++_step >= 3) { _current.SortKey++; return false; } _current = _target; return true;", "return 1;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ToArray();", "_current.SortKey++; return ++_step < 3;", "_current = _target; return 1;", "", "PEFPERSISTENCE021")]
     [InlineData("_ = input.Count();", "_current.SortKey++; return ++_step < 3;", "_current = _target; return 1;", "", "")]
     [InlineData("_ = input.Count();", "_current.SortKey++; _current = _target; return false;", "return 1;", "", "")]
     [InlineData("_ = input.First();", "_current.SortKey++; _current = _target; return ++_step < 3;", "return 1;", "", "")]
     [InlineData("_ = input.Any();", "_current.SortKey++; _current = _target; return ++_step < 3;", "return 1;", "", "")]
-    [InlineData("_ = input.First(value => value == 3);", "_current.SortKey++; _current = _target; return ++_step < 4;", "return _step;", "", "PANEF143")]
-    [InlineData("_ = input.Count();", "if (++_step == 3) return false; _current = _target; return true;", "return 1;", "_current.SortKey++;", "PANEF143")]
+    [InlineData("_ = input.First(value => value == 3);", "_current.SortKey++; _current = _target; return ++_step < 4;", "return _step;", "", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Count();", "if (++_step == 3) return false; _current = _target; return true;", "return 1;", "_current.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }",
-        "if (++_step == 3) throw new InvalidOperationException(); _current = _target; return true;", "return 1;", "_current.SortKey++;", "PANEF143")]
+        "if (++_step == 3) throw new InvalidOperationException(); _current = _target; return true;", "return 1;", "_current.SortKey++;", "PEFPERSISTENCE021")]
     public async Task RepeatedSourceEnumerationEffects(string operation, string advance, string current, string dispose, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9496,13 +9496,13 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "LINQ collection count fast paths invoke the actual getter without enumeration")]
-    [InlineData("_ = input.Count();", "PANEF143")]
-    [InlineData("_ = Enumerable.Any(source: input);", "PANEF143")]
-    [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "PANEF143")]
-    [InlineData("_ = input.AsEnumerable().Count();", "PANEF143")]
-    [InlineData("IEnumerable<int> source = choice ? input : Array.Empty<int>(); _ = source.Count();", "PANEF143")]
-    [InlineData("Func<IEnumerable<int>, int> count = Enumerable.Count; _ = count(input);", "PANEF143")]
-    [InlineData("Func<int> count = input.Count; _ = count();", "PANEF143")]
+    [InlineData("_ = input.Count();", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.Any(source: input);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.AsEnumerable().Count();", "PEFPERSISTENCE021")]
+    [InlineData("IEnumerable<int> source = choice ? input : Array.Empty<int>(); _ = source.Count();", "PEFPERSISTENCE021")]
+    [InlineData("Func<IEnumerable<int>, int> count = Enumerable.Count; _ = count(input);", "PEFPERSISTENCE021")]
+    [InlineData("Func<int> count = input.Count; _ = count();", "PEFPERSISTENCE021")]
     [InlineData("_ = new TouchCollection(new HeroReadModel()).Count();", "")]
     [InlineData("_ = input.Where(x => x > 0);", "")]
     [InlineData("_ = input.Count(static _ => true);", "")]
@@ -9510,141 +9510,141 @@ public sealed class ReadQueriesTests
     [InlineData("_ = input.LongCount();", "")]
     [InlineData("_ = input.Count();", "", "_ = _model.SortKey;", "_model.SortKey++; ")]
     [InlineData("_ = input.TryGetNonEnumeratedCount(out _);", "", "_ = _model.SortKey;", "_model.SortKey++; ")]
-    [InlineData("_ = input.Count(static _ => true);", "PANEF143", "_ = _model.SortKey;", "_model.SortKey++; ")]
-    [InlineData("_ = input.LongCount();", "PANEF143", "_ = _model.SortKey;", "_model.SortKey++; ")]
-    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "PANEF143", "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
+    [InlineData("_ = input.Count(static _ => true);", "PEFPERSISTENCE021", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("_ = input.LongCount();", "PEFPERSISTENCE021", "_ = _model.SortKey;", "_model.SortKey++; ")]
+    [InlineData("try { _ = input.Count(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("_ = input.Count();", "", "_ = _model.SortKey;", "", "_model.SortKey++;")]
-    [InlineData("_ = input.Count();", "PANEF143", "", "", "_model.SortKey++;", true)]
-    [InlineData("_ = input.ToArray();", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
-    [InlineData("_ = input.ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.ToArray();", "PANEF143")]
+    [InlineData("_ = input.Count();", "PEFPERSISTENCE021", "", "", "_model.SortKey++;", true)]
+    [InlineData("_ = input.ToArray();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = input.ToList();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ToArray();", "", "", "_model.SortKey++; ")]
     [InlineData("_ = input.ToArray();", "", "", "", "_model.SortKey++;", true, "_model.SortKey++;")]
     [InlineData("_ = input.ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
     [InlineData("_ = input.ToList();", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("_ = new List<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
-    [InlineData("_ = new List<int>(input);", "PANEF143")]
+    [InlineData("_ = new List<int>(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = new List<int>(input);", "PEFPERSISTENCE021")]
     [InlineData("_ = new List<int>(input);", "", "", "_model.SortKey++; ")]
-    [InlineData("_ = new List<int>(input);", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = new List<int>(input);", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true)]
     [InlineData("_ = new List<int>(input);", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("try { _ = new List<int>(input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+    [InlineData("try { _ = new List<int>(input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("new List<int>().AddRange(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
-    [InlineData("new List<int>().InsertRange(collection: input, index: 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("var destination = new List<int>(); destination.AddRange(input);", "PANEF143")]
-    [InlineData("var destination = new List<int>(); Action<IEnumerable<int>> add = destination.AddRange; add(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("new List<int>().AddRange(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("new List<int>().InsertRange(collection: input, index: 0);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("var destination = new List<int>(); destination.AddRange(input);", "PEFPERSISTENCE021")]
+    [InlineData("var destination = new List<int>(); Action<IEnumerable<int>> add = destination.AddRange; add(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("new List<int>().AddRange(input);", "", "", "_model.SortKey++; ")]
-    [InlineData("new List<int>().InsertRange(0, input);", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("new List<int>().InsertRange(0, input);", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true)]
     [InlineData("new List<int>().InsertRange(0, input);", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("try { new List<int>().InsertRange(0, input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+    [InlineData("try { new List<int>().InsertRange(0, input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("try { new List<int>().InsertRange(-1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     [InlineData("try { new List<int>().InsertRange(1, input); } catch (ArgumentOutOfRangeException) { }", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = new Queue<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey = int.MaxValue;")]
-    [InlineData("_ = new Queue<int>(input);", "PANEF143")]
+    [InlineData("_ = new Queue<int>(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = new Queue<int>(input);", "PEFPERSISTENCE021")]
     [InlineData("_ = new Queue<int>(input);", "", "", "_model.SortKey++;")]
     [InlineData("_ = new Queue<int>(input);", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("_ = new Queue<int>(input);", "PANEF143", "", "_model.SortKey++;", "", true)]
-    [InlineData("try { _ = new Queue<int>(input); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false,
+    [InlineData("_ = new Queue<int>(input);", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true)]
+    [InlineData("try { _ = new Queue<int>(input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("_ = new Stack<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new Stack<int>(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = new Stack<int>(input);", "", "", "_model.SortKey++;")]
-    [InlineData("_ = new SortedSet<int>(input);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new SortedSet<int>(input);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = new SortedSet<int>(input);", "", "", "_model.SortKey++;")]
-    [InlineData("_ = new HashSet<int>(input);", "PANEF143")]
-    [InlineData("_ = new HashSet<int>(input);", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = new HashSet<int>(input);", "PEFPERSISTENCE021")]
+    [InlineData("_ = new HashSet<int>(input);", "PEFPERSISTENCE021", "", "_model.SortKey++;")]
     [InlineData("_ = new HashSet<int>(input);", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = Enumerable.Contains(input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey = int.MaxValue;")]
+    [InlineData("_ = Enumerable.Contains(input, 1);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey = int.MaxValue;")]
     [InlineData("_ = input.Contains(1);", "", "", "_model.SortKey++;", "", false, "", 1, "")]
-    [InlineData("_ = Enumerable.Contains(value: 1, source: input);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
-    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("_ = Enumerable.Contains(value: 1, source: input);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("Func<IEnumerable<int>, int, bool> contains = Enumerable.Contains; _ = contains(input, 1);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("_ = input.Contains(1, comparer: null);", "", "", "", "", false, "", 1, "_model.SortKey++;")]
-    [InlineData("_ = input.Contains(1, EqualityComparer<int>.Default);", "PANEF143", "", "_model.SortKey++;", "", false, "", 1, "")]
-    [InlineData("_ = Enumerable.Contains(input, 1);", "PANEF143", "", "_model.SortKey++;", "", true, "", 1, "")]
-    [InlineData("_ = Enumerable.Contains(choice ? Array.Empty<int>() : input, 1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
-    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
+    [InlineData("_ = input.Contains(1, EqualityComparer<int>.Default);", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", false, "", 1, "")]
+    [InlineData("_ = Enumerable.Contains(input, 1);", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true, "", 1, "")]
+    [InlineData("_ = Enumerable.Contains(choice ? Array.Empty<int>() : input, 1);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false, "", 1,
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PANEF143", "", "", "", false, "", 1,
+    [InlineData("try { _ = input.Contains(1); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "", "", "", false, "", 1,
         "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
-    [InlineData("_ = Enumerable.SequenceEqual(second: input, first: Array.Empty<int>());", "PANEF143")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 }, EqualityComparer<int>.Default);", "PANEF143")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.SequenceEqual(second: input, first: Array.Empty<int>());", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 }, EqualityComparer<int>.Default);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.SequenceEqual(Enumerable.Range(1, 1).Where(static x => x > 0));", "")]
     [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "", "", "_model.SortKey++;")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143", "", "_model.SortKey++;")]
-    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021", "", "_model.SortKey++;")]
+    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("_ = input.Reverse().ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().Where(static value => value > 0).Count();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("foreach (var value in input.Reverse()) GC.KeepAlive(value);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().LongCount();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().ToArray();", "PANEF143")]
+    [InlineData("_ = input.Reverse().ToArray();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().ToList();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Where(static value => value > 0).Count();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("foreach (var value in input.Reverse()) GC.KeepAlive(value);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().LongCount();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().ToArray();", "PEFPERSISTENCE021")]
     [InlineData("_ = input.Reverse().ToArray();", "", "", "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("_ = input.Reverse().ToArray();", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = input.Reverse().ToArray();", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true)]
     [InlineData("_ = input.Reverse();", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().Count();", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().Count();", "PANEF143")]
+    [InlineData("_ = input.Reverse().Count();", "PEFPERSISTENCE021")]
     [InlineData("_ = input.Reverse().Any();", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().Any(static value => value > 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().Count(static value => value > 0);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Any(static value => value > 0);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().Count(static value => value > 0);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().First();", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().Last();", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().LastOrDefault();", "PANEF143", "", "_model.SortKey++;", "", false, "")]
-    [InlineData("_ = input.Reverse().TryGetNonEnumeratedCount(out _);", "PANEF143")]
-    [InlineData("_ = input.Reverse().Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("_ = input.Reverse().LastOrDefault();", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", false, "")]
+    [InlineData("_ = input.Reverse().TryGetNonEnumeratedCount(out _);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Reverse().Contains(1);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey++;")]
     [InlineData("_ = input.Reverse().Contains(1);", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Reverse().Contains(1, EqualityComparer<int>.Default);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("Func<IEnumerable<int>, IEnumerable<int>> reverse = Enumerable.Reverse; _ = reverse(input).ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("try { _ = input.Reverse().ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
+    [InlineData("_ = input.Reverse().Contains(1, EqualityComparer<int>.Default);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("Func<IEnumerable<int>, IEnumerable<int>> reverse = Enumerable.Reverse; _ = reverse(input).ToList();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("try { _ = input.Reverse().ToArray(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "",
         "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("_ = new TouchCollection(items[0]).OrderBy(static value => value).ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.OrderByDescending(static value => value).ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.Order().ToArray();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.OrderDescending().ToList();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = new TouchCollection(items[0]).OrderBy(static value => value).ToArray();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderByDescending(static value => value).ToList();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.Order().ToArray();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderDescending().ToList();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).ThenByDescending(static value => value).ToArray();",
-        "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.OrderBy(static value => value).Where(static value => value > 0).Count();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("foreach (var value in input.OrderBy(static value => value)) GC.KeepAlive(value);", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+        "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).Where(static value => value > 0).Count();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
+    [InlineData("foreach (var value in input.OrderBy(static value => value)) GC.KeepAlive(value);", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(static value => value).ToArray();", "", "", "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(static value => value).ToArray();", "", "", "", "", false, "_model.SortKey++;", 0)]
-    [InlineData("_ = input.OrderBy(static value => value).ToArray();", "PANEF143", "", "_model.SortKey++;", "", true)]
+    [InlineData("_ = input.OrderBy(static value => value).ToArray();", "PEFPERSISTENCE021", "", "_model.SortKey++;", "", true)]
     [InlineData("_ = input.OrderBy(static value => value);", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).Count();", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).Count();", "PANEF143")]
-    [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).TryGetNonEnumeratedCount(out _);", "PANEF143")]
+    [InlineData("_ = input.OrderBy(static value => value).ThenBy(static value => value).Count();", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).TryGetNonEnumeratedCount(out _);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.OrderBy(_ => items[0].SortKey++).Any();", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Any(static value => value > 0);", "PANEF143", "")]
-    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Count(static value => value > 0);", "PANEF143", "")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Any(static value => value > 0);", "PEFPERSISTENCE021", "")]
+    [InlineData("_ = new[] { 1, 2 }.OrderBy(_ => items[0].SortKey++).Count(static value => value > 0);", "PEFPERSISTENCE021", "")]
     [InlineData("_ = input.Reverse().OrderBy(_ => items[0].SortKey++).Any();", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("var branch = choice ? input.Reverse() : input.OrderBy(static value => value); _ = branch.OrderBy(_ => items[0].SortKey++).Any();",
         "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("var branch = choice ? input.Reverse() : input.OrderBy(static value => value); _ = branch.OrderBy(_ => items[0].SortKey++).Any();",
-        "PANEF143", "_model.SortKey++;", "", "", false, "")]
-    [InlineData("_ = input.Where(static value => value > 0).OrderBy(_ => items[0].SortKey++).Any();", "PANEF143", "", "", "", false, "_model.SortKey++;")]
+        "PEFPERSISTENCE021", "_model.SortKey++;", "", "", false, "")]
+    [InlineData("_ = input.Where(static value => value > 0).OrderBy(_ => items[0].SortKey++).Any();", "PEFPERSISTENCE021", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(static value => value).First();", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.OrderBy(static value => value).Last(static value => value != 0);", "", "", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = input.OrderBy(static value => value).First();", "PANEF143", "", "_model.SortKey++;")]
-    [InlineData("_ = input.OrderBy(static value => value).Contains(1);", "PANEF143", "", "", "", false, "", 1, "_model.SortKey++;")]
-    [InlineData("try { _ = input.OrderBy(static value => value).ToArray(); } catch (InvalidOperationException) { }", "PANEF143", "",
+    [InlineData("_ = input.OrderBy(static value => value).First();", "PEFPERSISTENCE021", "", "_model.SortKey++;")]
+    [InlineData("_ = input.OrderBy(static value => value).Contains(1);", "PEFPERSISTENCE021", "", "", "", false, "", 1, "_model.SortKey++;")]
+    [InlineData("try { _ = input.OrderBy(static value => value).ToArray(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "",
         "", "", false, "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = input.ToArray(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("_ = new TouchCollection(items[0]).ToDictionary(static value => value);", "PANEF143")]
-    [InlineData("_ = input.ToDictionary(static value => value, static value => value);", "PANEF143")]
-    [InlineData("_ = Enumerable.ToDictionary(keySelector: static value => value, source: input);", "PANEF143")]
-    [InlineData("_ = input.ToDictionary(static value => value);", "PANEF143", "", "", "_model.SortKey++;", true)]
-    [InlineData("_ = input.ToDictionary(static value => value);", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = new TouchCollection(items[0]).ToDictionary(static value => value);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ToDictionary(static value => value, static value => value);", "PEFPERSISTENCE021")]
+    [InlineData("_ = Enumerable.ToDictionary(keySelector: static value => value, source: input);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ToDictionary(static value => value);", "PEFPERSISTENCE021", "", "", "_model.SortKey++;", true)]
+    [InlineData("_ = input.ToDictionary(static value => value);", "PEFPERSISTENCE021", "", "_model.SortKey++;")]
     [InlineData("_ = input.ToDictionary(static value => value);", "", "", "", "", false, "_model.SortKey++;")]
     [InlineData("_ = input.ToDictionary(value => value + items[0].SortKey++);", "", "", "_model.SortKey++;", "", false, "", 0)]
-    [InlineData("try { _ = input.ToDictionary(static value => value); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = input.ToDictionary(static value => value); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
     [InlineData("_ = new LinkedList<int>(input);", "", "_model.SortKey++;", "", "", false, "_model.SortKey++;")]
-    [InlineData("_ = new LinkedList<int>(input);", "PANEF143", "", "_model.SortKey++;")]
+    [InlineData("_ = new LinkedList<int>(input);", "PEFPERSISTENCE021", "", "_model.SortKey++;")]
     public async Task LinqCollectionCountEffects(string operation, string expected, string count = "_model.SortKey = int.MaxValue;", string enumerate = "",
         string nonGenericCount = "", bool nonGenericOnly = false, string copy = "", int size = 1, string contains = "")
     {
@@ -9682,7 +9682,7 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "LINQ collection Contains binds the supplied argument to its source implementation")]
-    [InlineData("items[0]", "PANEF143")]
+    [InlineData("items[0]", "PEFPERSISTENCE021")]
     [InlineData("new HeroReadModel()", "")]
     public async Task LinqCollectionContainsValue(string searched, string expected)
     {
@@ -9712,12 +9712,12 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dictionary construction reads collection capacity before enumerating its entries")]
-    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PANEF143")]
-    [InlineData("", "_model.SortKey++;", "", "PANEF143")]
+    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PEFPERSISTENCE021")]
+    [InlineData("", "_model.SortKey++;", "", "PEFPERSISTENCE021")]
     [InlineData("", "", "_model.SortKey++;", "")]
-    [InlineData("if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }", "", "", "PANEF143", true)]
-    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PANEF143", false, true)]
-    [InlineData("", "_model.SortKey++;", "", "PANEF143", false, true)]
+    [InlineData("if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }", "", "", "PEFPERSISTENCE021", true)]
+    [InlineData("_model.SortKey = int.MaxValue;", "", "", "PEFPERSISTENCE021", false, true)]
+    [InlineData("", "_model.SortKey++;", "", "PEFPERSISTENCE021", false, true)]
     [InlineData("", "", "_model.SortKey++;", "", false, true)]
     public async Task DictionaryConstructorCollectionEffects(string count, string enumerate, string copy, string expected, bool handlesFailure = false,
         bool useLinq = false)
@@ -9767,85 +9767,85 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "LINQ element fast paths call the actual list Count and indexer")]
-    [InlineData("_ = input.First();", "PANEF143")]
-    [InlineData("_ = input.FirstOrDefault(-1);", "PANEF143")]
-    [InlineData("_ = input.Last();", "PANEF143")]
-    [InlineData("_ = input.LastOrDefault(static value => value > 0);", "PANEF143")]
-    [InlineData("_ = input.Single();", "PANEF143")]
-    [InlineData("_ = input.SingleOrDefault(-1);", "PANEF143")]
-    [InlineData("_ = input.ElementAt(0);", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(0);", "PANEF143")]
-    [InlineData("_ = input.ElementAt(^1);", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(^1);", "PANEF143")]
+    [InlineData("_ = input.First();", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.FirstOrDefault(-1);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Last();", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.LastOrDefault(static value => value > 0);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.Single();", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.SingleOrDefault(-1);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAt(0);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(0);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAt(^1);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(^1);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ElementAtOrDefault(^0);", "")]
     [InlineData("_ = input.ElementAt(Index.FromStart(0));", "", "_model.SortKey++;", "")]
     [InlineData("_ = input.ElementAt(default(Index));", "", "_model.SortKey++;", "")]
     [InlineData("_ = input.ElementAt(new Index());", "", "_model.SortKey++;", "")]
-    [InlineData("_ = input.ElementAt(Index.FromEnd(1));", "PANEF143", "_model.SortKey++;", "")]
-    [InlineData("_ = input.ElementAt(FromStart(0));", "PANEF143", "_model.SortKey++;", "")]
-    [InlineData("_ = input.ElementAtOrDefault(End);", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(Index.Start);", "PANEF143")]
+    [InlineData("_ = input.ElementAt(Index.FromEnd(1));", "PEFPERSISTENCE021", "_model.SortKey++;", "")]
+    [InlineData("_ = input.ElementAt(FromStart(0));", "PEFPERSISTENCE021", "_model.SortKey++;", "")]
+    [InlineData("_ = input.ElementAtOrDefault(End);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(Index.Start);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ElementAtOrDefault(Index.End);", "")]
-    [InlineData("_ = input.ElementAtOrDefault(new Index(0, fromEnd: false));", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault(new Index(0, fromEnd: false));", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ElementAtOrDefault(new Index(fromEnd: true, value: 0));", "")]
-    [InlineData("_ = input.ElementAtOrDefault((Index)0);", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault((Index)0);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ElementAtOrDefault(Index.FromStart(1));", "")]
-    [InlineData("_ = input.ElementAtOrDefault(Index.FromEnd(1));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(new Index(0, fromEnd: choice));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(new Index(offset));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(new Index(offset, fromEnd: true));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(position);", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(Index.FromStart(offset));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(FromOther());", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(OtherEnd);", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault((Index)new Offset(1));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(-new Offset(1));", "PANEF143")]
-    [InlineData("_ = input.ElementAtOrDefault(default(Index));", "PANEF143")]
+    [InlineData("_ = input.ElementAtOrDefault(Index.FromEnd(1));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(new Index(0, fromEnd: choice));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(new Index(offset));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(new Index(offset, fromEnd: true));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(position);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(Index.FromStart(offset));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(FromOther());", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(OtherEnd);", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault((Index)new Offset(1));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(-new Offset(1));", "PEFPERSISTENCE021")]
+    [InlineData("_ = input.ElementAtOrDefault(default(Index));", "PEFPERSISTENCE021")]
     [InlineData("_ = input.ElementAt(0);", "", "_model.SortKey++;", "")]
     [InlineData("_ = input.First();", "", "", "_model.SortKey++;", 0)]
     [InlineData("_ = input.SingleOrDefault();", "", "", "_model.SortKey++;", 2)]
     [InlineData("_ = input.ElementAtOrDefault(1);", "")]
     [InlineData("_ = input.ElementAtOrDefault(-1);", "")]
-    [InlineData("_ = input.First();", "PANEF143", "_model.SortKey++;", "", 0)]
-    [InlineData("_ = input.First();", "PANEF143", "return Environment.ProcessorCount;")]
-    [InlineData("_ = input.ElementAtOrDefault(0);", "PANEF143", "return Environment.ProcessorCount;")]
+    [InlineData("_ = input.First();", "PEFPERSISTENCE021", "_model.SortKey++;", "", 0)]
+    [InlineData("_ = input.First();", "PEFPERSISTENCE021", "return Environment.ProcessorCount;")]
+    [InlineData("_ = input.ElementAtOrDefault(0);", "PEFPERSISTENCE021", "return Environment.ProcessorCount;")]
     [InlineData("_ = input.First(static value => value > 0);", "")]
     [InlineData("_ = input.Single(static value => value > 0);", "")]
     [InlineData("_ = input.First();", "", "", "", 1, "_model.SortKey++;")]
-    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
+    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PANEF143", "",
+    [InlineData("try { _ = input.First(); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "",
         "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143")]
-    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PANEF143")]
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021")]
+    [InlineData("_ = new[] { 1 }.SequenceEqual(input);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.SequenceEqual(new[] { 1, 2 });", "")]
-    [InlineData("_ = array.SequenceEqual(input);", "PANEF143")]
+    [InlineData("_ = array.SequenceEqual(input);", "PEFPERSISTENCE021")]
     [InlineData("_ = input.SequenceEqual(Array.Empty<int>());", "", "", "_model.SortKey++;", 0)]
     [InlineData("_ = input.SequenceEqual(new[] { 1 });", "", "", "", 1, "_model.SortKey++;")]
-    [InlineData("_ = input.SequenceEqual(input);", "PANEF143", "", "_model.SortKey++;", 2)]
-    [InlineData("_ = input.SequenceEqual(input);", "PANEF143", "return Math.Abs(Environment.TickCount);", "_model.SortKey++;")]
+    [InlineData("_ = input.SequenceEqual(input);", "PEFPERSISTENCE021", "", "_model.SortKey++;", 2)]
+    [InlineData("_ = input.SequenceEqual(input);", "PEFPERSISTENCE021", "return Math.Abs(Environment.TickCount);", "_model.SortKey++;")]
     [InlineData("try { _ = Enumerable.SequenceEqual<int>(null!, input); } catch (ArgumentNullException) { }", "")]
     [InlineData("try { _ = input.SequenceEqual(null!); } catch (ArgumentNullException) { }", "")]
-    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = new[] { 1 }.SequenceEqual(input); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "", "_model.SortKey++; throw new InvalidOperationException();")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143", "return Math.Max(0, _model.SortKey);")]
-    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143", "",
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021", "return Math.Max(0, _model.SortKey);")]
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021", "",
         "if (_model.SortKey >= 0) { _model.SortKey++; throw new InvalidOperationException(); }")]
-    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "if (_counted()) { _model.SortKey++; throw new InvalidOperationException(); } _counted = static () => true;", "")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143",
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021",
         "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
-    [InlineData("_ = input.SequenceEqual(new TouchList(new HeroReadModel()));", "PANEF143",
+    [InlineData("_ = input.SequenceEqual(new TouchList(new HeroReadModel()));", "PEFPERSISTENCE021",
         "var size = _readCount(); _readCount = static () => Environment.ProcessorCount; return size;")]
-    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PANEF143",
+    [InlineData("_ = input.SequenceEqual(new[] { 1 });", "PEFPERSISTENCE021",
         "var initial = _initialCount; _initialCount = null; if (initial is null) return Environment.ProcessorCount; return 1;")]
-    [InlineData("try { _ = input.SequenceEqual(Array.Empty<int>()); } catch (ArgumentOutOfRangeException) { }", "PANEF143",
+    [InlineData("try { _ = input.SequenceEqual(Array.Empty<int>()); } catch (ArgumentOutOfRangeException) { }", "PEFPERSISTENCE021",
         "var initial = _initialCount; _initialCount = null; if (initial is null) return Environment.ProcessorCount; return 0;")]
-    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PANEF143",
+    [InlineData("try { _ = input.SequenceEqual(new[] { 1 }); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021",
         "", "_model.SortKey++; throw new InvalidOperationException();")]
     public async Task LinqListElementEffects(string operation, string expected, string count = "", string indexer = "_model.SortKey = int.MaxValue;",
         int size = 1, string enumerate = "")
@@ -9895,20 +9895,20 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Lazy values execute only the factory attached to the accessed instance")]
-    [InlineData("_ = lazy.Value;", "PANEF143")]
-    [InlineData("var alias = lazy; _ = alias.Value;", "PANEF143")]
-    [InlineData("_ = (choice ? new Lazy<int>(() => 1) : lazy).Value;", "PANEF143")]
+    [InlineData("_ = lazy.Value;", "PEFPERSISTENCE021")]
+    [InlineData("var alias = lazy; _ = alias.Value;", "PEFPERSISTENCE021")]
+    [InlineData("_ = (choice ? new Lazy<int>(() => 1) : lazy).Value;", "PEFPERSISTENCE021")]
     [InlineData("_ = lazy.IsValueCreated;", "")]
     [InlineData("_ = new Lazy<int>(() => 1).Value;", "")]
     [InlineData("_ = lazy.Value; query = " + Sorted + "; _ = lazy.Value;", "")]
-    [InlineData("_ = new Lazy<int>(Factory).Value;", "PANEF143")]
-    [InlineData("try { _ = new Lazy<int>(() => { Factory(); throw new InvalidOperationException(); }).Value; } catch (InvalidOperationException) { }", "PANEF143")]
-    [InlineData("_ = new Lazy<int>(() => Factory()).Value;", "PANEF143")]
+    [InlineData("_ = new Lazy<int>(Factory).Value;", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = new Lazy<int>(() => { Factory(); throw new InvalidOperationException(); }).Value; } catch (InvalidOperationException) { }", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Lazy<int>(() => Factory()).Value;", "PEFPERSISTENCE021")]
     [InlineData("_ = unknown.Value;", "")]
     [InlineData("_ = new Lazy<Guid>(Guid.NewGuid).Value;", "")]
     [InlineData("_ = new Lazy<int>(factory).Value;", "")]
-    [InlineData("_ = (choice ? lazy : unknown).Value;", "PANEF143")]
-    [InlineData("_ = (choice ? new Lazy<int>(factory) : lazy).Value;", "PANEF143")]
+    [InlineData("_ = (choice ? lazy : unknown).Value;", "PEFPERSISTENCE021")]
+    [InlineData("_ = (choice ? new Lazy<int>(factory) : lazy).Value;", "PEFPERSISTENCE021")]
     [InlineData("try { _ = new Lazy<int>((Func<int>)null!).Value; } catch (ArgumentNullException) { }", "")]
     [InlineData("try { _ = new Lazy<T>().Value; } catch (MissingMemberException) { }", "")]
     public async Task LazyFactoryEffects(string operation, string expected)
@@ -9927,8 +9927,8 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "A returned lazy value carries the actual factory query evidence")]
     [InlineData(Sorted, "")]
-    [InlineData(Project, "PANEF143")]
-    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PANEF143,PANEF145")]
+    [InlineData(Project, "PEFPERSISTENCE021")]
+    [InlineData("new[] { new HeroReadModel() }.AsQueryable()", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task ReturnedLazyFactoryQuery(string query, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9942,9 +9942,9 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Every possible factory for a returned lazy query must supply evidence")]
-    [InlineData("factory", "PANEF143,PANEF145")]
+    [InlineData("factory", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("() => " + Sorted, "")]
-    [InlineData("() => " + Project, "PANEF143")]
+    [InlineData("() => " + Project, "PEFPERSISTENCE021")]
     public async Task AlternativeLazyFactoryQuery(string alternative, string expected)
     {
         await AnalyzeAsync($$"""
@@ -9957,26 +9957,26 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Factory-free lazy values activate their bound type on the first read")]
-    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
-    [InlineData("_ = new Lazy<Touch>(false).Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
-    [InlineData("_ = new Lazy<Touch>(System.Threading.LazyThreadSafetyMode.PublicationOnly).Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
-    [InlineData("_ = (choice ? new Lazy<Touch>() : unknown).Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Lazy<Touch>(false).Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Lazy<Touch>(System.Threading.LazyThreadSafetyMode.PublicationOnly).Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = (choice ? new Lazy<Touch>() : unknown).Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
     [InlineData("_ = (choice ? new Lazy<Touch>(() => new Touch(1)) : unknown).Value;", "public Touch() { Holder.Mutate(); } public Touch(int value) { }", "")]
-    [InlineData("var deferred = new Lazy<Touch>(); var alias = deferred; _ = alias.Value;", "public Touch() { Holder.Mutate(); }", "PANEF143")]
-    [InlineData("_ = new Lazy<Touch>().Value;", "private readonly int _value = Holder.Mutate();", "PANEF143")]
-    [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "PANEF143")]
-    [InlineData("void Read<T>() where T : new() => _ = new Lazy<T>().Value; Read<Touch>();", "public Touch() { Holder.Mutate(); }", "PANEF143")]
+    [InlineData("var deferred = new Lazy<Touch>(); var alias = deferred; _ = alias.Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "private readonly int _value = Holder.Mutate();", "PEFPERSISTENCE021")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
+    [InlineData("void Read<T>() where T : new() => _ = new Lazy<T>().Value; Read<Touch>();", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021")]
     [InlineData("_ = new Lazy<Touch>().IsValueCreated;", "public Touch() { Holder.Mutate(); }", "")]
     [InlineData("_ = new Lazy<Touch>();", "public Touch() { Holder.Mutate(); }", "")]
     [InlineData("var deferred = new Lazy<Touch>(); Holder.Model = new HeroReadModel(); _ = deferred.Value;", "public Touch() { Holder.Mutate(); }", "")]
     [InlineData("Holder.Model = new HeroReadModel(); var deferred = new Lazy<Touch>(); _ = deferred.Value; Holder.Model = items[0]; _ = deferred.Value;", "public Touch() { Holder.Mutate(); }", "")]
     [InlineData("_ = new Lazy<Touch>(() => new Touch(0)).Value;", "public Touch() { Holder.Mutate(); } public Touch(int value) { }", "")]
-    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "public Touch() { Holder.Mutate(); throw new InvalidOperationException(); }", "PANEF143")]
-    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "private readonly int _value = Holder.Throw();", "PANEF143")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "public Touch() { Holder.Mutate(); throw new InvalidOperationException(); }", "PEFPERSISTENCE021")]
+    [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }", "private readonly int _value = Holder.Throw();", "PEFPERSISTENCE021")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (Exception) { }",
         "private readonly string _value = (string?)null ?? throw new InvalidOperationException();", "")]
     [InlineData("try { _ = new Lazy<Touch>().Value; } catch (MissingMemberException) { }", "private Touch() { Holder.Mutate(); }", "")]
-    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PANEF143", "struct")]
+    [InlineData("_ = new Lazy<Touch>().Value;", "public Touch() { Holder.Mutate(); }", "PEFPERSISTENCE021", "struct")]
     [InlineData("_ = new Lazy<Touch>().Value;", "static Touch() { Holder.Mutate(); }", "", "struct")]
     public async Task LazyDefaultConstructionEffects(string operation, string members, string expected, string kind = "sealed class")
     {
@@ -10014,32 +10014,32 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Field-like events invoke the handlers registered on their receiver")]
-    [InlineData("signal.Changed += Change; signal.Raise();", "PANEF143")]
-    [InlineData("signal.Changed += () => query = " + Project + "; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; signal.Raise();", "PEFPERSISTENCE021")]
+    [InlineData("signal.Changed += () => query = " + Project + "; signal.Raise();", "PEFPERSISTENCE021")]
     [InlineData("Action handler = Change; signal.Changed += handler; signal.Changed -= handler; signal.Raise();", "")]
-    [InlineData("signal.Changed += Change; var other = new Signal(); other.Changed -= Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; var other = new Signal(); other.Changed -= Change; signal.Raise();", "PEFPERSISTENCE021")]
     [InlineData("signal.Changed += Change; var other = new Signal(); other.Raise();", "")]
     [InlineData("signal.Changed += Change;", "")]
-    [InlineData("var alias = signal; signal.Changed += Change; alias.Raise();", "PANEF143")]
-    [InlineData("var other = new Signal(); var target = choice ? signal : other; target.Changed += Change; signal.Raise();", "PANEF143")]
+    [InlineData("var alias = signal; signal.Changed += Change; alias.Raise();", "PEFPERSISTENCE021")]
+    [InlineData("var other = new Signal(); var target = choice ? signal : other; target.Changed += Change; signal.Raise();", "PEFPERSISTENCE021")]
     [InlineData("var other = new Signal(); var target = choice ? signal : other; target.Changed += Change; new Signal().Raise();", "")]
-    [InlineData("signal.Changed += Change; var other = new Signal(); var target = choice ? signal : other; target.Changed -= Change; signal.Raise();", "PANEF143")]
-    [InlineData("Signal.StaticChanged += Change; Signal.RaiseStatic();", "PANEF143")]
-    [InlineData("if (choice) signal.Changed += Change; signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Change; var other = new Signal(); var target = choice ? signal : other; target.Changed -= Change; signal.Raise();", "PEFPERSISTENCE021")]
+    [InlineData("Signal.StaticChanged += Change; Signal.RaiseStatic();", "PEFPERSISTENCE021")]
+    [InlineData("if (choice) signal.Changed += Change; signal.Raise();", "PEFPERSISTENCE021")]
     [InlineData("signal.Changed += Change; signal.Changed += Restore; signal.Raise();", "")]
-    [InlineData("signal.Changed += Restore; signal.Changed += Change; signal.Raise();", "PANEF143")]
-    [InlineData("signal.Set(Change); signal.Raise();", "PANEF143")]
+    [InlineData("signal.Changed += Restore; signal.Changed += Change; signal.Raise();", "PEFPERSISTENCE021")]
+    [InlineData("signal.Set(Change); signal.Raise();", "PEFPERSISTENCE021")]
     [InlineData("signal.Changed += Change; signal.Set(null); signal.Raise();", "")]
-    [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.RaiseDerived();", "PANEF143")]
+    [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.RaiseDerived();", "PEFPERSISTENCE021")]
     [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.Raise();", "")]
-    [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.Set(null); child.RaiseDerived();", "PANEF143")]
-    [InlineData("var child = new DerivedSignal(); child.Set(Change); child.Raise();", "PANEF143")]
+    [InlineData("var child = new DerivedSignal(); Signal parent = child; parent.Changed += Change; child.Set(null); child.RaiseDerived();", "PEFPERSISTENCE021")]
+    [InlineData("var child = new DerivedSignal(); child.Set(Change); child.Raise();", "PEFPERSISTENCE021")]
     [InlineData("var child = new DerivedSignal(); child.Set(Change); child.RaiseDerived();", "")]
-    [InlineData("var child = new DerivedSignal(); child.SubscribeBase(Change); child.Raise();", "PANEF143")]
+    [InlineData("var child = new DerivedSignal(); child.SubscribeBase(Change); child.Raise();", "PEFPERSISTENCE021")]
     [InlineData("var child = new DerivedSignal(); child.SubscribeBase(Change); child.RaiseDerived();", "")]
     [InlineData("external.Changed += Change; signal.Raise();", "")]
-    [InlineData("external.Changed += Change; external.Raise();", "PANEF143")]
-    [InlineData("var alias = external; alias.Changed += Change; external.Raise();", "PANEF143")]
+    [InlineData("external.Changed += Change; external.Raise();", "PEFPERSISTENCE021")]
+    [InlineData("var alias = external; alias.Changed += Change; external.Raise();", "PEFPERSISTENCE021")]
     [InlineData("source.Changed += Change; signal.Raise();", "")]
     [InlineData("try { ((IEventSource)(object)new object()).Changed += Change; } catch (InvalidCastException) { } signal.Raise();", "")]
     public async Task FieldLikeEventEffects(string statement, string expected)
@@ -10105,7 +10105,7 @@ public sealed class ReadQueriesTests
     [InlineData("async IAsyncEnumerable<int> Prepare() { await Task.Yield(); query = " + Sorted + "; yield break; } _ = Prepare();")]
     public async Task DeferredIteratorEffects(string code)
     {
-        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Project}; {code} return query.ToArray(); }}", "PANEF143");
+        await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Project}; {code} return query.ToArray(); }}", "PEFPERSISTENCE021");
     }
 
     [Theory(DisplayName = "Enumerating a local iterator invalidates captured evidence it can change")]
@@ -10128,14 +10128,14 @@ public sealed class ReadQueriesTests
                 {{consume}}
                 return query.ToArray();
             }
-            """, "PANEF143");
+            """, "PEFPERSISTENCE021");
     }
 
     [Theory(DisplayName = "Linked-list construction enumerates the input before returning")]
-    [InlineData("query = " + Project + "; yield return 1;", "_ = new LinkedList<int>(Prepare());", "PANEF143")]
-    [InlineData("query = new[] { new HeroReadModel() }.AsQueryable(); yield break;", "_ = new LinkedList<int>(collection: Prepare());", "PANEF143,PANEF145")]
+    [InlineData("query = " + Project + "; yield return 1;", "_ = new LinkedList<int>(Prepare());", "PEFPERSISTENCE021")]
+    [InlineData("query = new[] { new HeroReadModel() }.AsQueryable(); yield break;", "_ = new LinkedList<int>(collection: Prepare());", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("query = " + Project + "; if (choice) throw new InvalidOperationException(); yield break;",
-        "try { _ = new LinkedList<int>(Prepare()); } catch (InvalidOperationException) { }", "PANEF143")]
+        "try { _ = new LinkedList<int>(Prepare()); } catch (InvalidOperationException) { }", "PEFPERSISTENCE021")]
     [InlineData("query = " + Project + "; yield return 1;", "_ = Prepare(); _ = new LinkedList<int>();", "")]
     [InlineData("query = " + Sorted + "; yield return 1;", "_ = new LinkedList<int>(Prepare());", "")]
     public async Task LinkedListConstructorEnumeration(string iterator, string construct, string expected)
@@ -10153,33 +10153,33 @@ public sealed class ReadQueriesTests
 
     [Theory(DisplayName = "Linked lists preserve ordered projection until their elements change")]
     [InlineData("return new LinkedList<HeroReadModel>(" + Sorted + ");", "")]
-    [InlineData("return new LinkedList<HeroReadModel>(" + Project + ");", "PANEF143")]
-    [InlineData("return new LinkedList<HeroReadModel>(new[] { new HeroReadModel() });", "PANEF143,PANEF145")]
+    [InlineData("return new LinkedList<HeroReadModel>(" + Project + ");", "PEFPERSISTENCE021")]
+    [InlineData("return new LinkedList<HeroReadModel>(new[] { new HeroReadModel() });", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     [InlineData("return new LinkedList<HeroReadModel>();", "")]
     [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.RemoveFirst(); return list;", "")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddLast(new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddFirst(new LinkedListNode<HeroReadModel>(new())); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddAfter(list.First!, new HeroReadModel()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); Action<HeroReadModel> add = ((ICollection<HeroReadModel>)list).Add; add(new()); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Value = new(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Next!.Value = new(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); var node = list.Last!; node.ValueRef = new(); return list;", "PANEF143,PANEF145")]
-    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); ref var value = ref list.First!.ValueRef; value = new(); return list;", "PANEF143,PANEF145")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddLast(new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddFirst(new LinkedListNode<HeroReadModel>(new())); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddAfter(list.First!, new HeroReadModel()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); Action<HeroReadModel> add = ((ICollection<HeroReadModel>)list).Add; add(new()); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Value = new(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.First!.Next!.Value = new(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); var node = list.Last!; node.ValueRef = new(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
+    [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); ref var value = ref list.First!.ValueRef; value = new(); return list;", "PEFPERSISTENCE021,PEFPERSISTENCE022")]
     public async Task LinkedListConstructionEvidence(string statements, string expected)
     {
         await AnalyzeAsync($"public LinkedList<HeroReadModel> Read() {{ {statements} }}", expected);
     }
 
     [Theory(DisplayName = "Linked-list nodes preserve their elements' source aliases")]
-    [InlineData("list.First!.Value.SortKey++;", "PANEF143")]
-    [InlineData("list.Last!.Previous!.Value.SortKey++;", "PANEF143")]
-    [InlineData("if (list.Find(items[0]) is { } found) found.Value.SortKey++;", "PANEF143")]
-    [InlineData("list.FindLast(items[0])!.Value.SortKey++;", "PANEF143")]
+    [InlineData("list.First!.Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("list.Last!.Previous!.Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("if (list.Find(items[0]) is { } found) found.Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("list.FindLast(items[0])!.Value.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var other = new LinkedList<HeroReadModel>(new HeroReadModel[] { new() }); other.First!.Value.SortKey++;", "")]
     [InlineData("var other = new LinkedList<HeroReadModel>(new HeroReadModel[] { new() }); other.Find(other.First!.Value)!.Value.SortKey++;", "")]
-    [InlineData("var copy = new LinkedList<HeroReadModel>(); copy.AddLast(new LinkedListNode<HeroReadModel>(items[0])); copy.First!.Value.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new LinkedList<HeroReadModel>([new()]); copy.AddBefore(newNode: new LinkedListNode<HeroReadModel>(items[0]), node: copy.First!); copy.First!.Value.SortKey++;", "PANEF143")]
-    [InlineData("var copy = new LinkedList<HeroReadModel>([new()]); copy.AddAfter(value: items[0], node: copy.First!); copy.Last!.Value.SortKey++;", "PANEF143")]
+    [InlineData("var copy = new LinkedList<HeroReadModel>(); copy.AddLast(new LinkedListNode<HeroReadModel>(items[0])); copy.First!.Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new LinkedList<HeroReadModel>([new()]); copy.AddBefore(newNode: new LinkedListNode<HeroReadModel>(items[0]), node: copy.First!); copy.First!.Value.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = new LinkedList<HeroReadModel>([new()]); copy.AddAfter(value: items[0], node: copy.First!); copy.Last!.Value.SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("var copy = new LinkedList<HeroReadModel>([new()]); copy.AddBefore(newNode: new LinkedListNode<HeroReadModel>(new()), node: copy.First!); copy.First!.Value.SortKey++;", "")]
     public async Task LinkedListElementAliases(string statements, string expected)
     {
@@ -10196,30 +10196,30 @@ public sealed class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Iterator sorting must come from one ordered traversal")]
-    [InlineData("yield return query.Last(); yield return query.First();", "PANEF143")]
+    [InlineData("yield return query.Last(); yield return query.First();", "PEFPERSISTENCE021")]
     [InlineData("foreach (var item in query) if (choice) yield return item;", "")]
     [InlineData("var items = query.ToArray(); foreach (var item in items) yield return item;", "")]
     [InlineData("var items = query.ToList().AsReadOnly(); foreach (var item in items) yield return item;", "")]
     [InlineData("var items = new ReadOnlyCollection<HeroReadModel>(query.ToList()); foreach (var item in items) yield return item;", "")]
     [InlineData("var items = new ArraySegment<HeroReadModel>(query.ToArray()); foreach (var item in items) yield return item;", "")]
-    [InlineData("var list = query.ToList(); var items = list.AsReadOnly(); list.Reverse(); foreach (var item in items) yield return item;", "PANEF143")]
+    [InlineData("var list = query.ToList(); var items = list.AsReadOnly(); list.Reverse(); foreach (var item in items) yield return item;", "PEFPERSISTENCE021")]
     [InlineData("var items = query.ToArray(); foreach (var item in items) if (choice) yield return item;", "")]
-    [InlineData("var items = query.ToArray(); Array.Reverse(items); foreach (var item in items) yield return item;", "PANEF143")]
-    [InlineData("var items = query.ToArray(); yield return items[1]; yield return items[0];", "PANEF143")]
-    [InlineData("foreach (var item in query) yield return item; foreach (var item in query) yield return item;", "PANEF143")]
-    [InlineData("for (var count = 0; count < 2; count++) foreach (var item in query) yield return item;", "PANEF143")]
+    [InlineData("var items = query.ToArray(); Array.Reverse(items); foreach (var item in items) yield return item;", "PEFPERSISTENCE021")]
+    [InlineData("var items = query.ToArray(); yield return items[1]; yield return items[0];", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var item in query) yield return item; foreach (var item in query) yield return item;", "PEFPERSISTENCE021")]
+    [InlineData("for (var count = 0; count < 2; count++) foreach (var item in query) yield return item;", "PEFPERSISTENCE021")]
     public async Task IteratorOrder(string body, string expected)
     {
         await AnalyzeAsync($"public IEnumerable<HeroReadModel> Read(bool choice) {{ var query = {Sorted}; {body} }}", expected);
     }
 
     [Theory(DisplayName = "Iterator order accounts for later writes to yielded references")]
-    [InlineData("foreach (var item in items) yield return item; items[0].SortKey = int.MaxValue;", "PANEF143")]
-    [InlineData("foreach (var item in items) yield return item; if (choice) items[0].SortKey++;", "PANEF143")]
-    [InlineData("try { foreach (var item in items) yield return item; } finally { items[0].SortKey++; }", "PANEF143")]
-    [InlineData("foreach (var item in items) { yield return item; item.SortKey++; }", "PANEF143")]
-    [InlineData("foreach (var item in items) yield return item; var alias = items[0]; alias.SortKey++;", "PANEF143")]
-    [InlineData("var copy = items.ToArray(); foreach (var item in items) yield return item; copy[0].SortKey++;", "PANEF143")]
+    [InlineData("foreach (var item in items) yield return item; items[0].SortKey = int.MaxValue;", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var item in items) yield return item; if (choice) items[0].SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("try { foreach (var item in items) yield return item; } finally { items[0].SortKey++; }", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var item in items) { yield return item; item.SortKey++; }", "PEFPERSISTENCE021")]
+    [InlineData("foreach (var item in items) yield return item; var alias = items[0]; alias.SortKey++;", "PEFPERSISTENCE021")]
+    [InlineData("var copy = items.ToArray(); foreach (var item in items) yield return item; copy[0].SortKey++;", "PEFPERSISTENCE021")]
     [InlineData("foreach (var item in items) yield return item; var separate = new HeroReadModel(); separate.SortKey++;", "")]
     [InlineData("foreach (var item in items) yield return item; Array.Reverse(items);", "")]
     [InlineData("foreach (var item in items) yield return item; items[0] = new HeroReadModel();", "")]
@@ -10240,7 +10240,7 @@ public sealed class ReadQueriesTests
         var result = output == "HeroReadModel" ? "HeroReadModel" : "IReadModel";
         await AnalyzeAsync($$"""
             public {{result}}? Read(bool choice) => WrongMapper.ProjectTo(default!).FirstOrDefault();
-            """, "PANEF145", $$"""
+            """, "PEFPERSISTENCE022", $$"""
             internal sealed class LongDbModel : ReadDbModel<long>;
             internal sealed class OtherDbModel : ReadDbModel<int>;
             internal sealed record OtherReadModel : IReadModel;

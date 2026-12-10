@@ -60,7 +60,7 @@ panixida_ef.layout = true
 panixida_ef.ef_mapping = true
 panixida_ef.query = true
 panixida_ef.ilike = true
-dotnet_analyzer_diagnostic.category-PEfPersistence.severity = error
+dotnet_analyzer_diagnostic.category-pefpersistence.severity = error
 ```
 
 - `layout` checks repository, read model, EF configuration, and DbContext
@@ -78,9 +78,10 @@ dotnet_analyzer_diagnostic.category-PEfPersistence.severity = error
   in the enabled source files.
 
 The [release tracking file](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
-lists the diagnostic IDs. Code fixes support Solution Fix All for sealing
-eligible internal types, renaming eligible internal types already in the
-expected file, and naming arguments on an existing Npgsql `ILike` call.
+lists the `PEFPERSISTENCE` diagnostic IDs in the `PEfPersistence` category.
+Code fixes support Solution Fix All for sealing eligible internal types,
+renaming eligible internal types already in the expected file, and naming
+arguments on an existing Npgsql `ILike` call.
 File and folder moves, mapping changes, and changes to public types require a
 manual edit.
 
