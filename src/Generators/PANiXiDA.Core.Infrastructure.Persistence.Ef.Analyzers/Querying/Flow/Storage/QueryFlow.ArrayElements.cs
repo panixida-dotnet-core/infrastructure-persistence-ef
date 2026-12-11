@@ -74,7 +74,7 @@ internal sealed partial class QueryFlow
         }
     }
 
-    private void ReadDelegateElement(IArrayElementReferenceOperation element, QueryState state)
+    private void ReadArrayElementOrigins(IArrayElementReferenceOperation element, QueryState state)
     {
         var index = PersistenceOperations.IntConstant(element.Indices.FirstOrDefault());
         var origins = evaluator.InputOrigins(element.ArrayReference, state).SelectMany(state.ArrayElements)
@@ -91,7 +91,8 @@ internal sealed partial class QueryFlow
     }
 
     private ImmutableHashSet<IOperation> ArrayValueOrigins(ITypeSymbol? type, IOperation? value, QueryState state) =>
-        IsPackedObjectArray(type) ? evaluator.Origins(value, state) : evaluator.CallableOrigins(value, state);
+        IsPackedObjectArray(type) || evaluator.IsCancellationTokenCollection(type)
+            ? evaluator.Origins(value, state) : evaluator.CallableOrigins(value, state);
 
     private int? ArrayValueLength(IOperation array) => array is ICollectionExpressionOperation expression
         && expression.Elements.All(element => element is not ISpreadOperation) ? expression.Elements.Length : evaluator.KnownElementCount(array);
@@ -100,5 +101,6 @@ internal sealed partial class QueryFlow
 
     private static bool IsPackedObjectArray(ITypeSymbol? type) => type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Object };
 
-    private static bool TracksArrayElements(ITypeSymbol? type) => IsDelegateArray(type) || IsPackedObjectArray(type);
+    private bool TracksArrayElements(ITypeSymbol? type) => IsDelegateArray(type) || IsPackedObjectArray(type)
+        || evaluator.IsCancellationTokenCollection(type);
 }

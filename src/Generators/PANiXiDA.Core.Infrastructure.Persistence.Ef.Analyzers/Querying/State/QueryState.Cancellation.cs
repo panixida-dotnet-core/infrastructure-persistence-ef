@@ -12,6 +12,8 @@ internal sealed partial class QueryState
     private ImmutableDictionary<IOperation, ImmutableDictionary<IOperation, CancellationRegistration>> _cancellationRegistrations =
         EmptyCancellationRegistrations;
 
+    internal bool HasCancellationRegistrations => !_cancellationRegistrations.IsEmpty;
+
     internal void InitializeCancellationSource(IOperation source)
     {
         Forget(new CanceledSource(source));
@@ -20,12 +22,14 @@ internal sealed partial class QueryState
 
     internal bool IsCancellationRequested(IOperation source) => Get(new CanceledSource(source)) == QueryGuarantees.Both;
 
+    internal void MarkCancellationRequested(IOperation source) => Assign(new CanceledSource(source), QueryGuarantees.Both, []);
+
     internal void RetainCancellationRegistration(IOperation source, IOperation operation,
-        ImmutableHashSet<IOperation> targets, ImmutableArray<QueryValue.CallbackArgument> arguments, bool optional)
+        ImmutableHashSet<IOperation> targets, ImmutableArray<QueryValue.CallbackArgument> arguments, bool optional, IOperation? linkedSource = null)
     {
         var registrations = Registrations(source);
         var order = registrations.Values.Select(registration => registration.Order).DefaultIfEmpty(-1).Max() + 1;
-        var registration = new CancellationRegistration(targets, arguments, order, optional);
+        var registration = new CancellationRegistration(targets, arguments, order, optional, linkedSource: linkedSource);
         _cancellationRegistrations = _cancellationRegistrations.SetItem(source, registrations.SetItem(operation,
             registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, repeated: true) : registration));
     }
@@ -34,7 +38,7 @@ internal sealed partial class QueryState
     {
         var registrations = Registrations(source);
         _cancellationRegistrations = _cancellationRegistrations.Remove(source);
-        Assign(new CanceledSource(source), QueryGuarantees.Both, []);
+        MarkCancellationRequested(source);
         return [.. registrations.OrderByDescending(pair => pair.Value.Order)
             .ThenByDescending(pair => pair.Key.Syntax.SpanStart).Select(pair => pair.Value)];
     }
@@ -92,21 +96,23 @@ internal sealed partial class QueryState
     }
 
     internal readonly struct CancellationRegistration(ImmutableHashSet<IOperation> targets,
-        ImmutableArray<QueryValue.CallbackArgument> arguments, int order, bool optional, bool repeated = false)
+        ImmutableArray<QueryValue.CallbackArgument> arguments, int order, bool optional, bool repeated = false,
+        IOperation? linkedSource = null)
     {
         internal ImmutableHashSet<IOperation> Targets { get; } = targets;
         internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
         internal int Order { get; } = order;
         internal bool Optional { get; } = optional;
         internal bool Repeated { get; } = repeated;
+        internal IOperation? LinkedSource { get; } = linkedSource;
 
-        internal CancellationRegistration AsOptional() => new(Targets, Arguments, Order, optional: true, Repeated);
+        internal CancellationRegistration AsOptional() => new(Targets, Arguments, Order, optional: true, Repeated, LinkedSource);
 
         internal CancellationRegistration Merge(CancellationRegistration other, bool repeated = false) =>
             new(Targets.Union(other.Targets),
                 [.. Arguments.Zip(other.Arguments, (left, right) =>
                     new QueryValue.CallbackArgument(left.Evidence & right.Evidence, left.Origins.Union(right.Origins)))],
-                Math.Min(Order, other.Order), Optional | other.Optional, Repeated | other.Repeated | repeated);
+                Math.Min(Order, other.Order), Optional | other.Optional, Repeated | other.Repeated | repeated, LinkedSource);
 
         internal bool SameAs(CancellationRegistration other) =>
             Order == other.Order && Optional == other.Optional && Repeated == other.Repeated && Targets.SetEquals(other.Targets)

@@ -25,23 +25,57 @@ internal sealed partial class QueryValue
         method.Name == nameof(CancellationTokenSource.Cancel)
         && IsCancellationSource(method.ContainingType);
 
+    internal bool IsLinkedCancellationSource(IMethodSymbol method) =>
+        method.Name == nameof(CancellationTokenSource.CreateLinkedTokenSource)
+        && IsCancellationSource(method.ContainingType);
+
     internal bool IsCancellationSource(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type(CancellationTokenSourceType));
 
-    internal bool ReleasesCancellationRegistration(IMethodSymbol method) =>
-        method.Name is nameof(CancellationTokenRegistration.Dispose) or UnregisterMethod or QueryMemberNames.DisposeAsync
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CancellationTokenRegistrationType));
+    internal bool IsCancellationToken(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type(CancellationTokenType));
 
-    internal ImmutableHashSet<IOperation> CancellationRegistrationSources(IOperation receiver, QueryState state) =>
-        [.. InputOrigins(receiver, state).OfType<IPropertyReferenceOperation>()
+    internal bool IsCancellationTokenCollection(ITypeSymbol? type) => type switch
+    {
+        IArrayTypeSymbol { Rank: 1 } array => IsCancellationToken(array.ElementType),
+        INamedTypeSymbol { TypeArguments.Length: 1 } named => IsCancellationToken(named.TypeArguments[0]) && IsSpan(type),
+        _ => false
+    };
+
+    internal bool ReleasesCancellationRegistration(IMethodSymbol method) =>
+        method.Parameters.IsEmpty
+        && method.Name is nameof(CancellationTokenRegistration.Dispose) or UnregisterMethod or QueryMemberNames.DisposeAsync
+        && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CancellationTokenRegistrationType))
+            || method.Name == nameof(CancellationTokenSource.Dispose) && IsCancellationSource(method.ContainingType));
+
+    internal ImmutableHashSet<IOperation> CancellationRegistrationSources(ImmutableHashSet<IOperation> tokens, QueryState state) =>
+        [.. tokens.OfType<IPropertyReferenceOperation>()
             .Where(property => property.Property.Name == nameof(CancellationTokenSource.Token)
                 && IsCancellationSource(property.Property.ContainingType))
             .SelectMany(property => InputOrigins(property.Instance, state))];
 
-    internal bool? CancellationRequested(IOperation receiver, QueryState state)
+    internal IEnumerable<(ImmutableHashSet<IOperation> Tokens, bool Optional)> LinkedCancellationTokens(InvocationTarget call, QueryState state)
+    {
+        foreach (var argument in call.Operation.Arguments)
+        {
+            var origins = InputOrigins(argument, state);
+            if (IsCancellationToken(argument.Value.Type))
+            {
+                yield return (origins, false);
+                continue;
+            }
+
+            foreach (var token in origins.SelectMany(state.ArrayElements))
+            {
+                yield return (state.GetOrigins(token), origins.Count != 1);
+            }
+        }
+    }
+
+    internal bool? CancellationRequested(ImmutableHashSet<IOperation> origins)
     {
         var token = module.Type(CancellationTokenType);
-        var possible = InputOrigins(receiver, state).Select(origin => CancellationRequested(origin, token)).Distinct().Take(2).ToArray();
+        var possible = origins.Select(origin => CancellationRequested(origin, token)).Distinct().Take(2).ToArray();
         return possible.Length == 1 ? possible[0] : null;
     }
 

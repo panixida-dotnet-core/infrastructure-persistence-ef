@@ -187,6 +187,12 @@ internal sealed partial class QueryFlow
             return;
         }
 
+        if (evaluator.IsLinkedCancellationSource(call.Method))
+        {
+            RecordLinkedCancellationSource(call, state);
+            return;
+        }
+
         if (evaluator.ReleasesCancellationRegistration(call.Method))
         {
             ReleaseCancellationRegistration(call.Receiver, state);

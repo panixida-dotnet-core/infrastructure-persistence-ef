@@ -91,6 +91,11 @@ public sealed partial class ReadQueriesTests
         "var chosen = condition ? source : other; chosen.Cancel();", "PEF021")]
     public Task CancellationSource_ReplaysRegistration(string registration, string cancellation, string expected)
     {
+        return AnalyzeCancellationSourceAsync(registration, cancellation, expected);
+    }
+
+    private Task AnalyzeCancellationSourceAsync(string registration, string cancellation, string expected)
+    {
         return AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool condition, CancellationTokenSource external)
             {

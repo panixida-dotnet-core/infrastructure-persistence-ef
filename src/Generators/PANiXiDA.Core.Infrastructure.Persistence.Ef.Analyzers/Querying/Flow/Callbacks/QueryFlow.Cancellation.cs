@@ -8,10 +8,11 @@ internal sealed partial class QueryFlow
 {
     private void ApplyCancellationRegistration(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        var sources = evaluator.CancellationRegistrationSources(call.Receiver!, state);
-        var optional = sources.Count != 1 || evaluator.InputOrigins(call.Receiver, state).Count != 1;
+        var tokens = evaluator.InputOrigins(call.Receiver, state);
+        var sources = evaluator.CancellationRegistrationSources(tokens, state);
+        var optional = sources.Count != 1 || tokens.Count != 1;
         var requested = !optional && state.IsCancellationRequested(sources.Single())
-            ? true : evaluator.CancellationRequested(call.Receiver!, state);
+            ? true : evaluator.CancellationRequested(tokens);
         if (requested == false)
         {
             return;
@@ -42,25 +43,42 @@ internal sealed partial class QueryFlow
         var result = Merge(sources.Select(source =>
         {
             var branch = state.Copy();
-            foreach (var registration in branch.TakeCancellationRegistrations(source))
-            {
-                var callback = new Callback(registration.Arguments, enumeratesResult: false, returnsResult: false);
-                var targets = registration.Targets.DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
-                var withoutCallback = registration.Optional ? branch.Copy() : null;
-                ApplyCallbackTargets(call.Operation, branch, targets, count: registration.Repeated ? null : 1, exceptional, maySkip: false);
-                if (withoutCallback is not null)
-                {
-                    branch.Intersect(withoutCallback);
-                }
-            }
-
+            ApplySourceCancellation(call.Operation, source, branch, exceptional);
             return branch;
         }).DefaultIfEmpty(state));
         state.ReplaceWith(result);
     }
 
+    private void ApplySourceCancellation(IOperation call, IOperation source, QueryState state, QueryState? exceptional)
+    {
+        foreach (var registration in state.TakeCancellationRegistrations(source))
+        {
+            var withoutCallback = registration.Optional ? state.Copy() : null;
+            if (registration.LinkedSource is { } linked)
+            {
+                ApplySourceCancellation(call, linked, state, exceptional);
+            }
+            else
+            {
+                var callback = new Callback(registration.Arguments, enumeratesResult: false, returnsResult: false);
+                var targets = registration.Targets.DefaultIfEmpty().Select(target => (Target: (IOperation?)target, Callback: callback));
+                ApplyCallbackTargets(call, state, targets, count: registration.Repeated ? null : 1, exceptional, maySkip: false);
+            }
+
+            if (withoutCallback is not null)
+            {
+                state.Intersect(withoutCallback);
+            }
+        }
+    }
+
     private void ReleaseCancellationRegistration(IOperation? receiver, QueryState state)
     {
+        if (!state.HasCancellationRegistrations)
+        {
+            return;
+        }
+
         var registrations = evaluator.InputOrigins(receiver, state);
         if (!registrations.Any(state.HasCancellationRegistration))
         {
