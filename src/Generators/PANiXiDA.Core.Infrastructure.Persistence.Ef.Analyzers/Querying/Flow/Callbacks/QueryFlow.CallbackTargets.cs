@@ -11,6 +11,14 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryFlow
 {
+    private void ApplyConditionalCallbackTargets(IOperation call, QueryState state,
+        IEnumerable<(IOperation? Target, Callback Callback)> targets, QueryState? exceptional)
+    {
+        var withoutCallback = state.Copy();
+        ApplyCallbackTargets(call, state, targets, count: 1, exceptional);
+        state.Intersect(withoutCallback);
+    }
+
     private bool ApplyCallbackTargets(IOperation call, QueryState state,
         IEnumerable<(IOperation? Target, Callback Callback)> callbacks, int? count, QueryState? exceptional, bool maySkip = true,
         Func<QueryState, IEnumerable<(IOperation? Target, Callback Callback)>>? repeatTargets = null)

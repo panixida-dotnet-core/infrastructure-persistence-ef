@@ -36,18 +36,7 @@ internal sealed partial class QueryFlow
             AssignTupleField(field, value, state, input);
         }
 
-        if (target is IPropertyReferenceOperation indexer)
-        {
-            AssignDictionaryIndexer(indexer, value, state, input, exceptional);
-        }
-        else if (target is IFlowCaptureReferenceOperation capture)
-        {
-            foreach (var captured in input.GetOrigins(capture.Id).OfType<IPropertyReferenceOperation>().Where(property =>
-                evaluator.IsConcurrentDictionary(property.Property.ContainingType)))
-            {
-                AssignDictionaryIndexer(captured, value, state, input, exceptional);
-            }
-        }
+        AssignDictionaryIndexers(target, value, state, input, exceptional);
 
         if (value is not null && evaluator.HasReferenceElements)
         {
@@ -80,6 +69,22 @@ internal sealed partial class QueryFlow
         else if (target is IPropertyReferenceOperation { Property: { IsStatic: true } staticProperty })
         {
             ApplyTypeInitializer(staticProperty.ContainingType, state, exceptional, QueryValue.IsAutoProperty(staticProperty));
+        }
+    }
+
+    private void AssignDictionaryIndexers(IOperation target, IOperation? value, QueryState state, QueryState input, QueryState? exceptional)
+    {
+        if (target is IPropertyReferenceOperation indexer)
+        {
+            AssignDictionaryIndexer(indexer, value, state, input, exceptional);
+        }
+        else if (target is IFlowCaptureReferenceOperation capture)
+        {
+            foreach (var captured in input.GetOrigins(capture.Id).OfType<IPropertyReferenceOperation>().Where(property =>
+                evaluator.IsConcurrentDictionary(property.Property.ContainingType)))
+            {
+                AssignDictionaryIndexer(captured, value, state, input, exceptional);
+            }
         }
     }
 

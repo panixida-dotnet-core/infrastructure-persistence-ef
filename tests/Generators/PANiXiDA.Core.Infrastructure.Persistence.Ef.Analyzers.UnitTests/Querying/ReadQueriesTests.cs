@@ -34,6 +34,7 @@ public sealed partial class ReadQueriesTests
             using System.Collections.ObjectModel;
             using System.Linq;
             using System.Runtime.InteropServices;
+            using System.Threading;
             using System.Threading.Tasks;
             using Microsoft.EntityFrameworkCore;
             using PANiXiDA.Core.Application.Persistence;

@@ -45,6 +45,11 @@ internal sealed partial class QueryValue
             return [];
         }
 
+        if (IsCancellationRegistration(call.Method))
+        {
+            return CancellationRegistrationArguments(call, signature, state);
+        }
+
         var continuation = IsTaskContinuation(call.Method);
         if (continuation || IsTaskFactoryStart(call.Method))
         {
