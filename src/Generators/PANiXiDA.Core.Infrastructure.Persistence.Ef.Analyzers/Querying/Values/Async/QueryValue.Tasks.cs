@@ -9,10 +9,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryValue
 {
-
-
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
-
     private const int SuppressTaskExceptionsFlag = 2;
 
     private bool IsValueTask(ITypeSymbol? type) =>

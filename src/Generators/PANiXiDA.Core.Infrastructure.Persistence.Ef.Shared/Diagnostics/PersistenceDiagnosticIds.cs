@@ -37,5 +37,4 @@ internal static class PersistenceDiagnosticIds
     internal const string InaccessibleConfigurationRegistrationType = "PEF107";
     internal const string InvalidEnumerationSortMapping = "PEF108";
     internal const string DuplicateEnumerationSortMapping = "PEF109";
-
 }

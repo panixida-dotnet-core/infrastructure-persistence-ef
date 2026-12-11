@@ -141,7 +141,6 @@ internal sealed partial class QueryFlow
             return implementation.AssociatedSymbol is IPropertySymbol property && QueryValue.IsAutoProperty(property)
                 ? StoredValues(property) : ApplyPrinter(implementation, call, receiver, state, exceptional, element, captureValue: true);
         }
-
     }
 
     private ImmutableHashSet<IOperation> ApplyPrinter(IMethodSymbol implementation, IOperation call, IOperation receiver, QueryState state,

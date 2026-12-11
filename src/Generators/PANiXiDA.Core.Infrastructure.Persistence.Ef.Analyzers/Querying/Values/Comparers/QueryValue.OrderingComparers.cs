@@ -90,7 +90,6 @@ internal sealed partial class QueryValue
                 }
             }
         }
-
     }
 
     private IMethodSymbol? SourceComparisonMethod(INamedTypeSymbol type, bool nongenericOnly = false)

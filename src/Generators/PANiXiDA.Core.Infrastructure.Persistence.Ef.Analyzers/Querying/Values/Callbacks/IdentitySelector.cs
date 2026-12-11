@@ -118,5 +118,4 @@ internal static class IdentitySelector
         IBinaryOperation { OperatorMethod: null } binary => IsPure(binary.LeftOperand) && IsPure(binary.RightOperand),
         _ => false
     };
-
 }

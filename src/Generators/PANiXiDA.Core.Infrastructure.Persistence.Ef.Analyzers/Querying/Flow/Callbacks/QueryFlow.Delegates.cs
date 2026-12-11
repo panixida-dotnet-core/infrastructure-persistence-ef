@@ -45,7 +45,6 @@ internal sealed partial class QueryFlow
                 ApplyMethodGroup(method, invocation, state, bindArguments, callback, exceptional),
             _ => null
         };
-
     }
 
     private QueryState? AnalyzeDelegateCombination(IOperation target, IOperation call, QueryState state, bool bindArguments, Callback callback,

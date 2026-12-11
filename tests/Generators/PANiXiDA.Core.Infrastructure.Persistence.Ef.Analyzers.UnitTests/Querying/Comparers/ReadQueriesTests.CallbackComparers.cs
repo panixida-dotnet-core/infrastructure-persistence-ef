@@ -125,7 +125,6 @@ public sealed partial class ReadQueriesTests
             """, compile: false);
     }
 
-
     [Theory(DisplayName = "Local enumeration follows source comparer implementations and captured receivers")]
     [InlineData("_ = new[] { 1, 2 }.OrderBy(value => value, new Ordering(items)).ToArray();", "PEF021")]
     [InlineData("IComparer<int> comparer = new Ordering(items); _ = new[] { 1, 2 }.Max(comparer);", "PEF021")]

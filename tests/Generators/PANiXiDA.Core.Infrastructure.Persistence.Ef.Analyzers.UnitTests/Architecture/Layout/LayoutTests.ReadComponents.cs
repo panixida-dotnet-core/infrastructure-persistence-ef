@@ -1,6 +1,5 @@
 using Microsoft.CodeAnalysis;
 
-
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;

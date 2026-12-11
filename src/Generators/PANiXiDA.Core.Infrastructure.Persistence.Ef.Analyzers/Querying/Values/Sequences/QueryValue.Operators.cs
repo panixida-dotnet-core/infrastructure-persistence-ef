@@ -147,7 +147,6 @@ internal sealed partial class QueryValue
         nameof(List<>.Remove),
     };
 
-
     private bool IsLinq(INamedTypeSymbol type) => PersistenceSymbols.IsDefinition(type, module.Type(QueryMetadataNames.Enumerable))
         || IsQueryable(type) || IsAsyncLinq(type);
 
@@ -192,7 +191,6 @@ internal sealed partial class QueryValue
     private static bool IsElementOperator(IMethodSymbol method) => s_elementOperators.Contains(method.Name)
         || (method.Name is nameof(Enumerable.Min) or MinAsyncMember or nameof(Enumerable.Max) or MaxAsyncMember
             && method.Parameters.All(parameter => parameter.Name != SelectorParameter && parameter.Type.TypeKind != TypeKind.Delegate));
-
 
     private bool IsDeferredLinqSequence(IMethodSymbol method)
     {

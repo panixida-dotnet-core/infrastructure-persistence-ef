@@ -39,7 +39,6 @@ internal sealed partial class QueryValue
             || (method.Name is nameof(Array.Find) or nameof(List<>.FindLast) || method is { Name: nameof(List<>.Remove), ReturnType.SpecialType: SpecialType.System_Boolean })
                 && IsLinkedList(method.ContainingType));
 
-
     internal bool IsSpanSearch(IMethodSymbol method) => method.Name is nameof(Array.IndexOf) or nameof(Array.LastIndexOf) or nameof(Enumerable.Count) && HasSpanComparisonSignature(method);
 
     internal bool IsSpanComparison(IMethodSymbol method) => method.Name is nameof(string.StartsWith) or nameof(string.EndsWith) or nameof(Enumerable.SequenceEqual) or SequenceCompareToMethod
