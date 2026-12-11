@@ -2,10 +2,12 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
-
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 

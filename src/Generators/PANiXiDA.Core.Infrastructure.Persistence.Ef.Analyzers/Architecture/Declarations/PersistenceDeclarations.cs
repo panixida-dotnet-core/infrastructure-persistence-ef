@@ -4,9 +4,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
 
 internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext context, PersistenceModule module)
 {

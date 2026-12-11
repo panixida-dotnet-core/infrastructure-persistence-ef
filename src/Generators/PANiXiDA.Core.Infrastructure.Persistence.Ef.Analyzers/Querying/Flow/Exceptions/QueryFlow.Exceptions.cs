@@ -3,7 +3,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 

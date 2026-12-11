@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
 
 internal static class PersistenceDiagnosticIds
 {

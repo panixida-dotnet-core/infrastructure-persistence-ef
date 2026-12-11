@@ -1,9 +1,10 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Querying.State;
 
 public sealed class QueryStateTests
 {

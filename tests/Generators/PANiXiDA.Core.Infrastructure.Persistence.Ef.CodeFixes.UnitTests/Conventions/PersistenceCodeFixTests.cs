@@ -6,8 +6,8 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
 

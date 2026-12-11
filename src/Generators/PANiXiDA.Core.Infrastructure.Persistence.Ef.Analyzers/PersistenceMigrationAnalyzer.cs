@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;

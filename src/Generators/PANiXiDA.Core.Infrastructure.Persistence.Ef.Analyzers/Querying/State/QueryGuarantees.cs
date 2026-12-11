@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 
 [Flags]
 internal enum QueryGuarantees

@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.CodeAnalysis.VisualBasic;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
 

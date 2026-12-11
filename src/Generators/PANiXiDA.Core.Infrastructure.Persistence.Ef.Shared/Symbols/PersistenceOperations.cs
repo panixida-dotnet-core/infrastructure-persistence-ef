@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 internal static class PersistenceOperations
 {

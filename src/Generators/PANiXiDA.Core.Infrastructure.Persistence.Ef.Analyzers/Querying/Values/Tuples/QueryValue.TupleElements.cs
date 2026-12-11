@@ -6,7 +6,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
@@ -33,7 +35,7 @@ internal sealed partial class QueryValue
     }
 
     internal static int TupleRestOffset(IFieldSymbol field) =>
-        field is { Name: nameof(System.Tuple<int, int, int, int, int, int, int, object>.Rest), CorrespondingTupleField: null, ContainingType.IsTupleType: true, Type: INamedTypeSymbol { IsTupleType: true } tail }
+        field is { Name: nameof(ValueTuple<,,,,,,,>.Rest), CorrespondingTupleField: null, ContainingType.IsTupleType: true, Type: INamedTypeSymbol { IsTupleType: true } tail }
             ? field.ContainingType.TupleElements.Length - tail.TupleElements.Length : -1;
 
     internal static (IOperation? Root, int Offset) TupleRoot(IOperation? tuple)

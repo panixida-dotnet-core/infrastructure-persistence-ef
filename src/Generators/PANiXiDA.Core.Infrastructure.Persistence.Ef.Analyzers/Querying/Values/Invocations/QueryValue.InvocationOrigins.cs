@@ -5,6 +5,9 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryValue

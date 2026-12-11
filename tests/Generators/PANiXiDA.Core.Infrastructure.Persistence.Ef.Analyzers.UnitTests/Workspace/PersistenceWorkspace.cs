@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 internal static class PersistenceWorkspace
 {

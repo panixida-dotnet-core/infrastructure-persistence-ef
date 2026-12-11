@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 
 internal readonly struct KeyedCollectionKeys(IOperation collection)
 {

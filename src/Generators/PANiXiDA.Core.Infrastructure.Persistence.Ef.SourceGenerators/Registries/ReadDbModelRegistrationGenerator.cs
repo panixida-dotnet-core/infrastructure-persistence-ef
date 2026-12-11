@@ -5,7 +5,9 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 

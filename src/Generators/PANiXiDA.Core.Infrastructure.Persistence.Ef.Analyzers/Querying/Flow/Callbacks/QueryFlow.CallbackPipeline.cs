@@ -2,6 +2,10 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Values.Callbacks;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryFlow

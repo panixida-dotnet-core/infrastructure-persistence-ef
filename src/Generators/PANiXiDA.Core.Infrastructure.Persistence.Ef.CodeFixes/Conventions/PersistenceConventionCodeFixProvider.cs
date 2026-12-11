@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes;
 

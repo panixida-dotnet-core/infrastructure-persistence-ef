@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Host;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
 

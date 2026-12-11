@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 

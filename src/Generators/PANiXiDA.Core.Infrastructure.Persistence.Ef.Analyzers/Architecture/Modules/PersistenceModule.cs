@@ -4,9 +4,10 @@ using Humanizer;
 
 using Microsoft.CodeAnalysis;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 
 internal sealed partial class PersistenceModule
 {

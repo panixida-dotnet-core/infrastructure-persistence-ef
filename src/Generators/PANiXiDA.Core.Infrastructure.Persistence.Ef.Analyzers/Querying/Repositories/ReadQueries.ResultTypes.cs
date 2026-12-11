@@ -1,8 +1,8 @@
 using Microsoft.CodeAnalysis;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
-
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 

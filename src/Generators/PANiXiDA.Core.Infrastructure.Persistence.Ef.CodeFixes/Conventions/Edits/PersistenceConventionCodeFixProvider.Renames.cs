@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Rename;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes;
 

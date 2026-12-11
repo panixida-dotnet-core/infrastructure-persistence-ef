@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
 

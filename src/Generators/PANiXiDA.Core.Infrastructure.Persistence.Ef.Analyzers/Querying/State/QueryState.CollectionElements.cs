@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 
 internal sealed partial class QueryState
 {

@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
 
 internal static class QueryParameterNames
 {

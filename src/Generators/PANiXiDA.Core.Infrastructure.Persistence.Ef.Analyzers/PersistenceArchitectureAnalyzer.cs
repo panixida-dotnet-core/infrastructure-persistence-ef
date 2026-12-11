@@ -3,10 +3,13 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
-
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Configurations;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.PostgreSql;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 

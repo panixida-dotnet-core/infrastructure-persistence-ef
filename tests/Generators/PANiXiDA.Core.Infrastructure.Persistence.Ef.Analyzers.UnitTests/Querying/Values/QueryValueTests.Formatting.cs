@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;

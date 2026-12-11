@@ -3,9 +3,10 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Values.Callbacks;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Querying.Values;
 
 public sealed class IdentitySelectorTests
 {

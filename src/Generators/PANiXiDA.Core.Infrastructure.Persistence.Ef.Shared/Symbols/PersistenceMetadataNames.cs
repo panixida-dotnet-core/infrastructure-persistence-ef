@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 internal static class PersistenceMetadataNames
 {

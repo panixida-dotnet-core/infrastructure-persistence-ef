@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryFlow

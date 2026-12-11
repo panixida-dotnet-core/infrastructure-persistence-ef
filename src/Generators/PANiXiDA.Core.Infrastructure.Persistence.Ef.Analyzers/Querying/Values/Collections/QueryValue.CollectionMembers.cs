@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
@@ -14,6 +15,7 @@ internal sealed partial class QueryValue
     private const string ValueOrDefaultMember = "ValueOrDefault";
     private const string ValueRefMember = "ValueRef";
     private const string ValuesMember = "Values";
+    private const string ResultValueProperty = "Value";
 
     private bool IsEnumerator(INamedTypeSymbol type)
     {
@@ -46,17 +48,17 @@ internal sealed partial class QueryValue
             || (property.Name is nameof(Enumerable.First) or nameof(Enumerable.Last) && IsLinkedList(owner))
             || (property.Name is NextMember or PreviousMember or ListMember && IsLinkedListNode(owner))
             || (property.Name == SpanMember && IsMemory(owner))
-            || (property.Name == nameof(System.ArraySegment<int>.Array) && IsArraySegment(owner))
+            || (property.Name == nameof(ArraySegment<>.Array) && IsArraySegment(owner))
             || (property.Name == nameof(Nullable<>.Value) && PersistenceSymbols.IsNullable(owner))
-            || (property.Name == nameof(Nullable<>.Value) && PersistenceSymbols.IsDefinition(owner, module.Type(KeyValuePairType)))
+            || (property.Name == nameof(KeyValuePair<,>.Value) && PersistenceSymbols.IsDefinition(owner, module.Type(KeyValuePairType)))
             || (property.Name == ValuesMember && IsDictionary(owner))
             || (property.IsIndexer && IsLookup(owner))
-            || (property.Name is nameof(Nullable<>.Value) or ValueOrDefaultMember && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceMetadataNames.GenericResult)))
+            || (property.Name is ResultValueProperty or ValueOrDefaultMember && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceMetadataNames.GenericResult)))
             || (property.Name == ItemsMember && ReadQueries.IsPage(owner, module))
             || IsTaskResult(property);
     }
 
-    internal bool IsLinkedListNodeValue(IPropertySymbol property) => property.Name is nameof(Nullable<>.Value) or ValueRefMember && IsLinkedListNode(property.ContainingType);
+    internal bool IsLinkedListNodeValue(IPropertySymbol property) => property.Name is nameof(LinkedListNode<>.Value) or ValueRefMember && IsLinkedListNode(property.ContainingType);
 
     private bool IsIterationMember(ISymbol member)
     {
