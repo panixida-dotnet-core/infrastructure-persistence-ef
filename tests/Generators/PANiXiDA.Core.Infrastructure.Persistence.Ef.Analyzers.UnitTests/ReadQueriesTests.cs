@@ -7909,6 +7909,9 @@ public sealed class ReadQueriesTests
     [InlineData(Sorted, "var target = 0; var initialized = true; object? sync = null;"
         + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync, () => { query = "
         + Project + "; return 1; });", "")]
+    [InlineData(Project, "var target = 0; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref maybeInitialized, ref sync, () => { query = "
+        + Sorted + "; return 1; });", "PEF021")]
     [InlineData(Project, "IQueryable<HeroReadModel>? target = null; query = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => "
         + Sorted + ");", "")]
     [InlineData(Project, "IQueryable<HeroReadModel>? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => "
@@ -7942,7 +7945,7 @@ public sealed class ReadQueriesTests
             }
             """);
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read(object? input)
+            public HeroReadModel[] Read(object? input, bool maybeInitialized)
             {
                 var query = {{initial}};
                 {{statements}}
