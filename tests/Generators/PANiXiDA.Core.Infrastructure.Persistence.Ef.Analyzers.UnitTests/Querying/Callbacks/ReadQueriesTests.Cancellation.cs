@@ -50,4 +50,58 @@ public sealed partial class ReadQueriesTests
             }
             """, expected, references: reference);
     }
+
+    [Theory(DisplayName = "Synchronous source cancellation observes retained registrations on the returned query")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + ");", "source.Cancel();", "PEF021")]
+    [InlineData("var token = source.Token; _ = token.UnsafeRegister(state => query = (IQueryable<HeroReadModel>)state!, "
+        + Project + ");", "var alias = source; alias.Cancel(throwOnFirstException: true);", "PEF021")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + ");", "other.Cancel();", "")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + ");", "external.Cancel();", "")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + ");",
+        "source.Cancel(); query = " + Sorted + "; source.Cancel();", "")]
+    [InlineData("source.Cancel(); _ = source.Token.Register(() => query = " + Project + ");", "source.Cancel();", "")]
+    [InlineData("source.Cancel(); _ = source.Token.Register(() => query = " + Sorted + ");",
+        "query = " + Project + "; source.Cancel();", "PEF021")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + "); _ = source.Token.Register(() => query = "
+        + Sorted + ");", "source.Cancel();", "PEF021")]
+    [InlineData("_ = source.Token.Register(() => query = " + Sorted + "); _ = source.Token.Register(() => query = "
+        + Project + ");", "source.Cancel();", "")]
+    [InlineData("if (condition) _ = source.Token.Register(() => query = " + Project + ");", "source.Cancel();", "PEF021")]
+    [InlineData("if (condition) { } else _ = source.Token.Register(() => query = " + Project + ");", "source.Cancel();", "PEF021")]
+    [InlineData("var token = condition ? source.Token : CancellationToken.None; _ = token.Register(() => query = "
+        + Project + ");", "source.Cancel();", "PEF021")]
+    [InlineData("for (var i = 0; i < 2; i++) _ = source.Token.Register(() => query = " + Project + ");", "source.Cancel();", "PEF021")]
+    [InlineData("CancellationTokenRegistration last = default; for (var i = 0; i < 2; i++) last = source.Token.Register(() => query = "
+        + Project + "); last.Dispose();", "source.Cancel();", "PEF021")]
+    [InlineData("var argument = " + Sorted + "; for (var i = 0; i < 2; i++) {"
+        + " _ = source.Token.UnsafeRegister(state => query = (IQueryable<HeroReadModel>)state!, argument); argument = "
+        + Project + "; }", "source.Cancel();", "PEF021")]
+    [InlineData("void Subscribe(IQueryable<HeroReadModel> input) => _ = source.Token.UnsafeRegister("
+        + "state => query = (IQueryable<HeroReadModel>)state!, input);"
+        + " if (condition) Subscribe(" + Project + "); else Subscribe(" + Sorted + ");", "source.Cancel();", "PEF021")]
+    [InlineData("var registration = source.Token.Register(() => query = " + Project + "); registration.Dispose();", "source.Cancel();", "")]
+    [InlineData("var registration = source.Token.Register(() => query = " + Sorted + "); _ = source.Token.Register(() => query = "
+        + Project + "); registration.Dispose();", "source.Cancel();", "PEF021")]
+    [InlineData("using (source.Token.Register(() => query = " + Project + ")) { }", "source.Cancel();", "")]
+    [InlineData("var registration = source.Token.Register(() => query = " + Project + "); _ = registration.Unregister();", "source.Cancel();", "")]
+    [InlineData("var registration = source.Token.Register(() => query = " + Project + "); _ = registration.DisposeAsync();", "source.Cancel();", "")]
+    [InlineData("_ = source.Token.Register(() => { query = " + Project + "; throw new InvalidOperationException(); });",
+        "try { source.Cancel(); } catch (AggregateException) { return query.ToArray(); } query = " + Sorted + ";", "PEF021")]
+    [InlineData("_ = source.Token.Register(() => query = " + Project + ");",
+        "var chosen = condition ? source : other; chosen.Cancel();", "PEF021")]
+    public Task CancellationSource_ReplaysRegistration(string registration, string cancellation, string expected)
+    {
+        return AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool condition, CancellationTokenSource external)
+            {
+                using var source = new CancellationTokenSource();
+                using var other = new CancellationTokenSource();
+                var query = {{Sorted}};
+                {{registration}}
+                query = {{Sorted}};
+                {{cancellation}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
 }

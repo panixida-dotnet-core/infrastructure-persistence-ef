@@ -54,6 +54,7 @@ internal sealed partial class QueryFlow
     {
         receiver = PersistenceOperations.UnwrapBuiltInConversions(receiver)!;
         state.Forget(call);
+        ReleaseCancellationRegistration(receiver, state);
         if (AnalyzeVirtualCall(call, receiver, state, exceptional) is { } result)
         {
             state.ReplaceWith(result);

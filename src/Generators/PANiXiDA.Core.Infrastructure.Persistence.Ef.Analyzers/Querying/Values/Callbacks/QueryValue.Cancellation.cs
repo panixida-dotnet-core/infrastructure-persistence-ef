@@ -12,11 +12,31 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 internal sealed partial class QueryValue
 {
     private const string CancellationTokenType = "System.Threading.CancellationToken";
+    private const string CancellationTokenSourceType = "System.Threading.CancellationTokenSource";
+    private const string CancellationTokenRegistrationType = "System.Threading.CancellationTokenRegistration";
     private const string UnsafeRegisterMethod = "UnsafeRegister";
+    private const string UnregisterMethod = "Unregister";
 
     internal bool IsCancellationRegistration(IMethodSymbol method) =>
         method.Name is nameof(CancellationToken.Register) or UnsafeRegisterMethod
         && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CancellationTokenType));
+
+    internal bool IsSynchronousCancellation(IMethodSymbol method) =>
+        method.Name == nameof(CancellationTokenSource.Cancel)
+        && IsCancellationSource(method.ContainingType);
+
+    internal bool IsCancellationSource(ITypeSymbol? type) =>
+        PersistenceSymbols.IsDefinition(type, module.Type(CancellationTokenSourceType));
+
+    internal bool ReleasesCancellationRegistration(IMethodSymbol method) =>
+        method.Name is nameof(CancellationTokenRegistration.Dispose) or UnregisterMethod or QueryMemberNames.DisposeAsync
+        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CancellationTokenRegistrationType));
+
+    internal ImmutableHashSet<IOperation> CancellationRegistrationSources(IOperation receiver, QueryState state) =>
+        [.. InputOrigins(receiver, state).OfType<IPropertyReferenceOperation>()
+            .Where(property => property.Property.Name == nameof(CancellationTokenSource.Token)
+                && IsCancellationSource(property.Property.ContainingType))
+            .SelectMany(property => InputOrigins(property.Instance, state))];
 
     internal bool? CancellationRequested(IOperation receiver, QueryState state)
     {

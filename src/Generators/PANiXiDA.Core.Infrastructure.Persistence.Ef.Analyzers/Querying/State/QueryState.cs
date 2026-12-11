@@ -40,6 +40,7 @@ internal sealed partial class QueryState
         _delegateCombinations = new Dictionary<IOperation, DelegateCombination>(state._delegateCombinations);
         _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
         _forwardedTasks = [.. state._forwardedTasks];
+        _cancellationRegistrations = state._cancellationRegistrations;
         _scope = state._scope;
     }
 
@@ -61,6 +62,7 @@ internal sealed partial class QueryState
         _delegateCombinations.Clear();
         _taskGroups.Clear();
         _forwardedTasks.Clear();
+        _cancellationRegistrations = state?._cancellationRegistrations ?? EmptyCancellationRegistrations;
         if (state is not null)
         {
             foreach (var pair in state._values)
@@ -126,6 +128,7 @@ internal sealed partial class QueryState
         }
 
         _forwardedTasks.IntersectWith(other._forwardedTasks);
+        MergeCancellationRegistrations(other);
     }
 
     private QueryValueState MergeObservedValue(object storage, QueryState other)
@@ -145,7 +148,8 @@ internal sealed partial class QueryState
         && SameEntries(_copiedElements, other._copiedElements, static (left, right) => left.SetEquals(right))
         && SameEntries(_delegateCombinations, other._delegateCombinations, static (left, right) => left.SameAs(right))
         && SameEntries(_taskGroups, other._taskGroups, SameTaskGroup)
-        && _forwardedTasks.SetEquals(other._forwardedTasks);
+        && _forwardedTasks.SetEquals(other._forwardedTasks)
+        && SameEntries(_cancellationRegistrations, other._cancellationRegistrations, SameCancellationRegistrations);
 
     internal static bool SameEntries<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> first, IReadOnlyDictionary<TKey, TValue> second,
         Func<TValue, TValue, bool> equal) where TKey : notnull

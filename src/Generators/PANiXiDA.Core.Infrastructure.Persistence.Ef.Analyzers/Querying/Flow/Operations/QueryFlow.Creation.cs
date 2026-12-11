@@ -28,6 +28,11 @@ internal sealed partial class QueryFlow
 
     private void ApplyObjectCreation(IObjectCreationOperation creation, QueryState state, QueryState? exceptional)
     {
+        if (evaluator.IsCancellationSource(creation.Type))
+        {
+            state.InitializeCancellationSource(creation);
+        }
+
         var constructor = creation.Constructor!;
         if (evaluator.SourceHelper(constructor) is { } sourceConstructor)
         {
