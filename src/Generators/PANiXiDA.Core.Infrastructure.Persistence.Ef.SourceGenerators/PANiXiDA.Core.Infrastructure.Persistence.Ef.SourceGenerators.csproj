@@ -2,7 +2,6 @@
     <PropertyGroup>
         <TargetFramework>netstandard2.0</TargetFramework>
         <LangVersion>latest</LangVersion>
-        <AssemblyName>PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators</AssemblyName>
         <RootNamespace>PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators</RootNamespace>
         <IsPackable>false</IsPackable>
         <IsRoslynComponent>true</IsRoslynComponent>

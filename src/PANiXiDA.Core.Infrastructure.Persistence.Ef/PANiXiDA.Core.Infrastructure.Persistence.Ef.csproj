@@ -57,12 +57,12 @@
               Pack="true"
               PackagePath="analyzers/dotnet/cs"
               Visible="false" />
-        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.dll"
+        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.dll"
               Pack="true"
               PackagePath="analyzers/dotnet/cs"
               Visible="false" />
         <None Include="$(PkgHumanizer_Core)/lib/netstandard2.0/Humanizer.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-        <None Include="Humanizer.LICENSE.txt" Pack="true" PackagePath="" Visible="false" />
+        <None Update="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" Visible="false" />
         <None Include="buildTransitive/PANiXiDA.Core.Infrastructure.Persistence.Ef.props" Pack="true" PackagePath="buildTransitive" Visible="false" />
     </ItemGroup>
 </Project>

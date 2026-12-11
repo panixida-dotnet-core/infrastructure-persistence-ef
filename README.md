@@ -377,7 +377,11 @@ var items = await query.ToListAsync(cancellationToken);
 .
 |-- src/
 |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef/
-|   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/
+|   `-- Generators/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/
+|       `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/
 |-- tests/
 |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/
 |   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/
