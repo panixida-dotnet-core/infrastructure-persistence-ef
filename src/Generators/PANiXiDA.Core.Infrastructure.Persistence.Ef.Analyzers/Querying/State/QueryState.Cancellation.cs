@@ -29,10 +29,10 @@ internal sealed partial class QueryState
     {
         var registrations = Registrations(source);
         var order = registrations.Values.Select(registration => registration.Order).DefaultIfEmpty(-1).Max() + 1;
-        var flags = optional ? CancellationRegistrationFlags.Optional : CancellationRegistrationFlags.None;
-        var registration = new CancellationRegistration(targets, arguments, order, flags, linkedSource);
+        var attributes = optional ? CancellationRegistrationAttributes.Optional : CancellationRegistrationAttributes.None;
+        var registration = new CancellationRegistration(targets, arguments, order, attributes, linkedSource);
         _cancellationRegistrations = _cancellationRegistrations.SetItem(source, registrations.SetItem(operation,
-            registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, CancellationRegistrationFlags.Repeated) : registration));
+            registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, CancellationRegistrationAttributes.Repeated) : registration));
     }
 
     internal ImmutableArray<CancellationRegistration> TakeCancellationRegistrations(IOperation source)
