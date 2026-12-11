@@ -5,9 +5,23 @@ public sealed partial class ReadQueriesTests
     [Theory(DisplayName = "Synchronous parallel calls observe their callbacks before returning")]
     [InlineData("Parallel.Invoke(() => { query = " + Project + "; });", "PEF021")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke(actions);", "PEF021")]
+    [InlineData("var actions = new Action[1]; actions[0] = () => { query = " + Project + "; }; Parallel.Invoke(actions);", "PEF021")]
+    [InlineData("var actions = new Action[1]; var alias = actions; alias[0] = () => { query = " + Project + "; }; Parallel.Invoke(actions);", "PEF021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; actions[0] = () => { }; Parallel.Invoke(actions);", "")]
+    [InlineData("var actions = new Action[1]; actions[0] = () => { query = " + Project + "; throw new InvalidOperationException(); }; try { Parallel.Invoke(actions); } catch (AggregateException) { }", "PEF021")]
+    [InlineData("Action[] actions = [() => { }, () => { }]; actions[choice ? 0 : 1] = () => { query = " + Project + "; }; Parallel.Invoke(actions);", "PEF021")]
+    [InlineData("Action[] first = [() => { }], second = [() => { query = " + Project + "; }]; var alias = choice ? first : second; alias[0] = () => { }; Parallel.Invoke(second);", "PEF021")]
+    [InlineData("Action[] first = [], second = [() => { query = " + Project + "; }]; Parallel.Invoke([.. (choice ? first : second)]);", "PEF021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] copy = [.. actions]; actions[0] = () => { }; Parallel.Invoke(copy);", "PEF021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] copy = [.. actions]; copy[0] = () => { }; Parallel.Invoke(copy);", "")]
+    [InlineData("List<Action> actions = [() => { query = " + Project + "; }]; IEnumerable<Action> view = actions; Parallel.Invoke([.. view]);", "PEF021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; List<Action> copy = [.. actions]; Parallel.Invoke([.. copy]);", "PEF021")]
+    [InlineData("Action[] actions = []; List<Action> copy = [.. actions]; Parallel.Invoke([.. copy]);", "")]
+    [InlineData("Action[] actions = []; for (var index = 0; index < 2; index++) { actions = [() => { query = " + Project + "; }]; } Parallel.Invoke(actions);", "PEF021")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Parallel.Invoke([.. actions]);", "PEF021")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions, () => { }]; Parallel.Invoke([.. group]);", "PEF021")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] group = [.. actions]; Parallel.Invoke([.. group, .. group]);", "PEF021")]
+    [InlineData("Action[] actions = [() => { }]; Action[] group = [.. actions]; Parallel.Invoke([.. group, () => { query = " + Project + "; }]);", "PEF021")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action Reset() { actions = []; return () => { }; } Parallel.Invoke([.. actions, Reset()]);", "PEF021")]
     [InlineData("Action[] actions = []; Action Reset() { actions = [() => { query = " + Project + "; }]; return () => { }; } Parallel.Invoke([.. actions, Reset()]);", "")]
     [InlineData("Action[] actions = [() => { query = " + Project + "; }]; Action[] unused = [.. actions];", "")]
@@ -21,7 +35,7 @@ public sealed partial class ReadQueriesTests
     public async Task SynchronousParallelCallbacks(string statements, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(bool choice)
             {
                 var query = {{Sorted}};
                 {{statements}}

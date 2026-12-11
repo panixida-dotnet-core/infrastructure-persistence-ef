@@ -37,6 +37,7 @@ internal sealed partial class QueryFlow
         }
 
         AssignDictionaryIndexers(target, value, state, input, exceptional);
+        AssignDelegateElement(target, value, state, input);
 
         if (value is not null && evaluator.HasReferenceElements)
         {

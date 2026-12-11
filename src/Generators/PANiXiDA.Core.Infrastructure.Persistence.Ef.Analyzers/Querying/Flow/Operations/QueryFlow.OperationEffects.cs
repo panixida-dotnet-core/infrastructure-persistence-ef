@@ -109,6 +109,7 @@ internal sealed partial class QueryFlow
                 var expression = (ICollectionExpressionOperation)operation;
                 RecordCopiedElements(expression, expression.Elements.OfType<ISpreadOperation>().Select(spread => spread.Operand),
                     state, expression.Elements.Where(element => element is not ISpreadOperation));
+                RecordDelegateElements(expression, expression.Elements, state);
                 ApplyCollectionBuilder(expression, state, exceptional);
                 RecordTaskGroup(expression, state);
                 break;
@@ -201,6 +202,7 @@ internal sealed partial class QueryFlow
         evaluator.CaptureEvaluation(spread.Operand, state);
         ApplyDeferredEffects(spread.Operand, state, exceptional);
         var sources = evaluator.InputOrigins(spread.Operand, state);
+        CaptureDelegateSpread(spread, sources, state);
         if (sources.Count == 1 && state.GetTaskGroup(sources.Single()) is { IsEmpty: false } tasks)
         {
             state.RecordTaskGroup(spread, tasks);
@@ -209,11 +211,13 @@ internal sealed partial class QueryFlow
 
     private void ApplyArrayCreation(IArrayCreationOperation array, QueryState state)
     {
-        if (PersistenceOperations.LiteralCollectionElements(array) is { } elements)
+        var elements = PersistenceOperations.LiteralCollectionElements(array);
+        if (elements is not null)
         {
             RecordCopiedElements(array, [], state, elements);
         }
 
+        RecordDelegateElements(array, elements ?? [], state);
         RecordTaskGroup(array, state);
     }
 

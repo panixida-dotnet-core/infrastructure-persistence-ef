@@ -7,6 +7,17 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 
 internal sealed partial class QueryState
 {
+    internal IEnumerable<DelegateArrayElement> DelegateElements(IOperation array) =>
+        _values.Keys.OfType<DelegateArrayElement>().Where(element => element.Array == array);
+
+    internal void ResetDelegateElements(IOperation array)
+    {
+        foreach (var element in DelegateElements(array).ToArray())
+        {
+            Forget(element);
+        }
+    }
+
     internal bool HasCopiedElements(IOperation collection) => _copiedElements.ContainsKey(collection);
 
     internal IEnumerable<IOperation> CopiedElementOrigins(IOperation collection) =>

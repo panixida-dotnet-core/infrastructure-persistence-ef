@@ -39,3 +39,9 @@ internal readonly struct InitializedType(INamedTypeSymbol type)
 {
     internal INamedTypeSymbol Type { get; } = type;
 }
+
+internal readonly struct DelegateArrayElement(IOperation array, int? index)
+{
+    internal IOperation Array { get; } = array;
+    internal int? Index { get; } = index;
+}

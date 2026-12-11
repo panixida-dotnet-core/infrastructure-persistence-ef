@@ -6,6 +6,11 @@ public sealed partial class ReadQueriesTests
     [InlineData("static Touch() { Mutate(); }", "public Touch() { }", "_ = new Touch();", "PEF021")]
     [InlineData("static Touch() { Mutate(); }", "", "_ = new Touch();", "PEF021")]
     [InlineData("static Touch() { Mutate(); }", "", "Touch.Call();", "PEF021")]
+    [InlineData("static Touch() { Mutate(); }", "", "Action action = Touch.Call; action();", "PEF021")]
+    [InlineData("static Touch() { Mutate(); }", "", "_ = (Action)Touch.Call;", "")]
+    [InlineData("static Touch() { Mutate(); }", "", "Parallel.Invoke(Touch.Call);", "PEF021")]
+    [InlineData("static Touch() { Mutate(); throw new InvalidOperationException(); }", "",
+        "Action action = Touch.Call; try { action(); } catch (TypeInitializationException) { }", "PEF021")]
     [InlineData("static Touch() { Mutate(); }", "", "_ = new DerivedTouch();", "PEF021")]
     [InlineData("static Touch() { Mutate(); }", "", "_ = typeof(Touch);", "")]
     [InlineData("static Touch() { } internal static readonly int Value = Mutate();", "", "_ = new Touch();", "PEF021")]

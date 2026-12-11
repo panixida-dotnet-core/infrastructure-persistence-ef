@@ -27,6 +27,12 @@ internal sealed partial class QueryFlow
             return AnalyzeDelegateCombination(target, call, state, bindArguments, callback, exceptional, combination);
         }
 
+        if (target is IMethodReferenceOperation reference && MethodInitialization(reference.Method).Type is { } type)
+        {
+            state = state.Copy();
+            ApplyTypeInitializer(type, state, exceptional);
+        }
+
         return target switch
         {
             _ when PersistenceOperations.IsNullConstant(target) => state.Copy(),

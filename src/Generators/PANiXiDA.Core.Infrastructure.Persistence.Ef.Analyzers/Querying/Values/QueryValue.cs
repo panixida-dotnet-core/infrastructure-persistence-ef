@@ -25,7 +25,7 @@ internal sealed partial class QueryValue(PersistenceModule module, ITypeSymbol m
     internal ImmutableHashSet<IOperation> Origins(IOperation? operation, QueryState state) =>
         operation is null ? [] : state.GetEvaluationOrigins(operation) ?? CurrentOrigins(operation, state);
 
-    internal ImmutableHashSet<IOperation> CallableOrigins(IOperation operation, QueryState state)
+    internal ImmutableHashSet<IOperation> CallableOrigins(IOperation? operation, QueryState state)
     {
         var origins = Origins(operation, state);
         return origins.Except(origins.OfType<IInvocationOperation>().Where(call => IsInvocationMarker(call, state)));
