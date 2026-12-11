@@ -80,7 +80,7 @@ internal sealed partial class QueryFlow
         var origins = evaluator.InputOrigins(element.ArrayReference, state).SelectMany(state.DelegateElements)
             .Where(slot => index is null || slot.Index is null || slot.Index == index)
             .SelectMany(slot => state.GetOrigins(slot));
-        state.StoreSourceResult(element, QueryGuarantees.None, origins.ToImmutableHashSet());
+        state.StoreSourceResult(element, QueryGuarantees.None, [.. origins]);
     }
 
     private static void StoreDelegateElement(IOperation array, int? index, ImmutableHashSet<IOperation> origins,
