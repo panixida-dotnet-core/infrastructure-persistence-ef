@@ -32,6 +32,22 @@ public sealed partial class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }", references: reference);
     }
 
+    [Theory(DisplayName = "Join comparers can mutate the selected input model when keys preserve identity")]
+    [InlineData("item", "PEF021")]
+    [InlineData("new HeroReadModel()", "")]
+    public async Task JoinSelectorComparerEffects(string key, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var comparer = EqualityComparer<HeroReadModel>.Create(static (_, _) => false, static item => ++item.SortKey);
+                _ = items.Join(items, static item => {{key}}, static item => {{key}}, static (outer, _) => outer, comparer).ToArray();
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "In-memory queryable callbacks affect shared elements when the query is executed")]
     [InlineData("_ = items.AsQueryable().Where(item => Change(item)).ToArray();", "PEF021")]
     [InlineData("var query = items.AsQueryable().Where(item => Change(item)); _ = query.Any();", "PEF021")]
