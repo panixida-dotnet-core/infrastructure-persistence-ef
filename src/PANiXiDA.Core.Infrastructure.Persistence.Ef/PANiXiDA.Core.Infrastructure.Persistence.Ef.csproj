@@ -15,6 +15,7 @@
     <ItemGroup>
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests" />
     </ItemGroup>
 
     <ItemGroup>

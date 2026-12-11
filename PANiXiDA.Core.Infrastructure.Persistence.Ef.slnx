@@ -31,5 +31,6 @@
   <Folder Name="/tests/Generators/">
     <Project Path="tests/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.csproj" />
     <Project Path="tests/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests.csproj" />
+    <Project Path="tests/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests.csproj" />
   </Folder>
 </Solution>

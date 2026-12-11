@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.Generators.Registries;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests.Registries;
 
 public sealed class RepositoryRegistrationGeneratorTests
 {

@@ -1,4 +1,4 @@
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.Generators.Read.Sorting;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests.Read.Sorting;
 
 public sealed partial class SortingGeneratorTests
 {

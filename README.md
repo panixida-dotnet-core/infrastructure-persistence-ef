@@ -42,17 +42,17 @@ The library is intentionally infrastructure-focused. Domain model design, comman
 
 ### Installation
 
-Install the package in each project containing a DbContext and keep its analyzer assets enabled.
+Reference the package directly in each project containing a DbContext or code
+you want to analyze. Keep its analyzer assets enabled.
 
 ```bash
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 ```
 
-### Architecture analyzers
+## Persistence conventions
 
-The package includes optional Roslyn diagnostics. Enable the desired groups in
-the consuming projects' `.editorconfig` and reference the package wherever
-those projects compile the code to be checked.
+Enable the desired groups in `.editorconfig` and set the severity for the `PEf`
+category.
 
 ```ini
 [*.cs]
@@ -63,32 +63,17 @@ panixida_ef.ilike = true
 dotnet_analyzer_diagnostic.category-pef.severity = error
 ```
 
-- `layout` checks repository, read model, EF configuration, and DbContext
-  names, declarations, and locations in `*.Infrastructure` assemblies. It
-  includes generated migrations and snapshots. It uses the sibling `.Domain`
-  assembly to resolve aggregate features and the sibling `.Application` model's
-  namespace to determine the read slice. Cross-project source paths and
-  solution-wide implementation counts still belong in architecture tests.
-- `ef_mapping` checks explicit store names and domain length constants in
-  EF configurations, plus intra-module read model navigations.
-- `query` checks that read repository return paths use the matching sorter and,
-  for EF repositories, the matching mapper. It follows supported materializers,
-  result wrappers, pagination helpers, and synchronous callbacks such as
-  concurrent dictionary value factories, span and priority queue comparers,
-  and string creation callbacks.
-- `ilike` checks Npgsql substring search arguments and redundant null guards
-  in the enabled source files.
+The groups check persistence layout, EF mappings, read repository sorting and
+projection, and Npgsql `ILike` calls. See the
+[architecture diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
+and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md).
 
-The `PEf` category includes [architecture rules](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
-`PEF001`–`PEF024` and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md)
-`PEF101`–`PEF109`.
-Code fixes support Solution Fix All for sealing eligible internal types,
-renaming eligible internal types already in the expected file, and naming
-arguments on an existing Npgsql `ILike` call.
-File and folder moves, mapping changes, and changes to public types require a
-manual edit.
+Apply available fixes in the IDE or run `dotnet format analyzers` from the
+solution root. A type rename fix requires the source file to already have the
+target name. Use `dotnet format analyzers --verify-no-changes` to check for
+formatter changes and `dotnet build` to enforce diagnostics configured as errors.
 
-### Configuration
+## Configuration
 
 The built-in PostgreSQL registration methods read the connection string named `PostgreSqlConnectionString`.
 
@@ -383,6 +368,10 @@ var items = await query.ToListAsync(cancellationToken);
 |       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/
 |       `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/
 |-- tests/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/
+|   |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests/
+|   |   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests/
 |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/
 |   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/
 |-- .github/workflows/ci.yml
@@ -418,7 +407,7 @@ dotnet test --configuration Release
 
 Integration tests start a PostgreSQL container through Testcontainers. Docker must be running before executing the full test suite.
 
-To run only unit tests:
+To run the package unit tests:
 
 ```bash
 dotnet test tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.csproj --configuration Release

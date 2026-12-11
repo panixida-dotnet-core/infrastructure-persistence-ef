@@ -2,7 +2,7 @@ using PANiXiDA.Core.Application.Querying.Sorting;
 using PANiXiDA.Core.Domain.Enumerations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Sorting;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.Read.Sorting;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests.Read.Sorting;
 
 public sealed partial class EnumerationSortMappingTests
 {

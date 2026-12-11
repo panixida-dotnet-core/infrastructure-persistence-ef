@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
 
-namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.Generators.Read.Sorting;
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests.Read.Sorting;
 
 public sealed partial class SortingGeneratorTests
 {
