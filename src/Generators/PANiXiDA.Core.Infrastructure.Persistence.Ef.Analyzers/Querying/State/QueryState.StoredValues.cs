@@ -56,7 +56,7 @@ internal sealed partial class QueryState
 
     internal (QueryGuarantees Evidence, ImmutableHashSet<IOperation> Origins)? GetSourceResult(IOperation operation) =>
         operation is IAwaitOperation or IInvocationOperation or IPropertyReferenceOperation or IEventReferenceOperation or IDynamicMemberReferenceOperation
-            or IFieldReferenceOperation
+            or IFieldReferenceOperation or IArrayElementReferenceOperation
             or ICollectionExpressionOperation { ConstructMethod.IsStatic: true }
             or IPatternOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
             or IConversionOperation { OperatorMethod: not null }

@@ -58,4 +58,23 @@ public sealed partial class ReadQueriesTests
             }
             """, "");
     }
+
+    [Theory(DisplayName = "Invoking an array element executes its stored delegate")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }]; actions[0]();", "PEF021")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }, () => { }]; actions[1]();", "")]
+    [InlineData("Action[] actions = [() => { query = " + Project + "; }, () => { }]; actions[choice ? 0 : 1]();", "PEF021")]
+    [InlineData("Action[] actions = [() => { }, () => { }]; actions[choice ? 0 : 1] = () => { query = " + Project + "; }; actions[0]();", "PEF021")]
+    [InlineData("var actions = new Action[1]; actions[0] = () => { query = " + Project + "; }; var action = actions[0]; action();", "PEF021")]
+    [InlineData("try { Action[] actions = [() => { query = " + Project + "; throw new InvalidOperationException(); }]; actions[0](); } catch (InvalidOperationException) { }", "PEF021")]
+    public async Task ArrayDelegateInvocation(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice)
+            {
+                var query = {{Sorted}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected);
+    }
 }

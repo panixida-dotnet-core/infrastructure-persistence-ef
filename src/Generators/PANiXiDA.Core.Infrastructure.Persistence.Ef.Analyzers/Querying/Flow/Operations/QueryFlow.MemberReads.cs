@@ -16,6 +16,10 @@ internal sealed partial class QueryFlow
         else
         {
             StoreElement(element, element.ArrayReference, state);
+            if (IsDelegateArray(element.ArrayReference.Type) && ReadsMember(element))
+            {
+                ReadDelegateElement(element, state);
+            }
         }
     }
 

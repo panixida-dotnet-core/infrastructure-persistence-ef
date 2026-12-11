@@ -74,6 +74,15 @@ internal sealed partial class QueryFlow
         }
     }
 
+    private void ReadDelegateElement(IArrayElementReferenceOperation element, QueryState state)
+    {
+        var index = PersistenceOperations.IntConstant(element.Indices.FirstOrDefault());
+        var origins = evaluator.InputOrigins(element.ArrayReference, state).SelectMany(state.DelegateElements)
+            .Where(slot => index is null || slot.Index is null || slot.Index == index)
+            .SelectMany(slot => state.GetOrigins(slot));
+        state.StoreSourceResult(element, QueryGuarantees.None, origins.ToImmutableHashSet());
+    }
+
     private static void StoreDelegateElement(IOperation array, int? index, ImmutableHashSet<IOperation> origins,
         QueryState state, bool replace)
     {

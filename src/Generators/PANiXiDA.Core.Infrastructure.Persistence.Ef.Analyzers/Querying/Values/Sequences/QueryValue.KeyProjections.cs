@@ -10,6 +10,8 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 internal sealed partial class QueryValue
 {
     private const string ToLookupAsyncMember = "ToLookupAsync";
+    private const string AggregateByMember = "AggregateBy";
+    private const string CountByMember = "CountBy";
 
     internal bool IsKeyProjection(IPropertySymbol property)
     {
@@ -71,7 +73,7 @@ internal sealed partial class QueryValue
     internal ITypeSymbol? KeyedEqualityType(InvocationTarget call)
     {
         var method = call.Method;
-        if (!(IsKeyedMaterialization(method) || IsDeferredGrouping(method) || IsKeyedSetOperator(method)) || method.TypeArguments.Length < 2)
+        if (!(IsKeyedMaterialization(method) || IsDeferredGrouping(method) || IsKeyedSequenceOperator(method)) || method.TypeArguments.Length < 2)
         {
             return null;
         }
@@ -80,9 +82,10 @@ internal sealed partial class QueryValue
         return method.TypeArguments[keyIndex];
     }
 
-    internal bool IsKeyedSetOperator(IMethodSymbol method) => IsLinq(method.ContainingType)
-        && method.Name is QueryMemberNames.DistinctBy or QueryMemberNames.UnionBy or IntersectByMethod or ExceptByMethod;
+    private bool IsKeyedSequenceOperator(IMethodSymbol method) => IsLinq(method.ContainingType)
+        && method.Name is QueryMemberNames.DistinctBy or QueryMemberNames.UnionBy or IntersectByMethod or ExceptByMethod
+            or AggregateByMember or CountByMember;
 
-    internal IArgumentOperation? KeyedSetSecondaryKeys(InvocationTarget call) => IsKeyedSetOperator(call.Method)
+    internal IArgumentOperation? KeyedSetSecondaryKeys(InvocationTarget call) => IsKeyedSequenceOperator(call.Method)
         && call.Method.Name is IntersectByMethod or ExceptByMethod ? call.SecondInput : null;
 }

@@ -61,7 +61,7 @@ internal sealed partial class QueryFlow
         var projection = projects && !flattens ? call.Argument(ResultSelectorParameter) : null;
         var keyed = evaluator.IsKeyedMaterialization(method) || groups;
         var value = keyed ? call.Argument(QueryParameterNames.ElementSelector) : null;
-        var key = keyed || evaluator.IsKeyedSetOperator(method) ? call.Argument(QueryParameterNames.KeySelector) : evaluator.OrderingSelector(call);
+        var key = evaluator.KeyedEqualityType(call) is not null ? call.Argument(QueryParameterNames.KeySelector) : evaluator.OrderingSelector(call);
         return new CallbackPipeline((aggregates, flattens, groups, converts, projects, keyed), (result, projection, value, key));
     }
 
