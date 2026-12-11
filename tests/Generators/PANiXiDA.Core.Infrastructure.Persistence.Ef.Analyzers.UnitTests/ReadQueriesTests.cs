@@ -1218,7 +1218,7 @@ public sealed class ReadQueriesTests
     [InlineData("_ = cache.TryRemove(externalPair);", "PEF021")]
     [InlineData("cache[0] = 0;", "PEF021")]
     [InlineData("_ = cache[0];", "PEF021")]
-    [InlineData("_ = cache.Count; cache.Clear();", "")]
+    [InlineData("_ = cache.Count; _ = cache.ToArray(); cache.Clear();", "")]
     [InlineData("_ = new ConcurrentDictionary<int, int>(new[] { KeyValuePair.Create(0, 0) }, equality);", "PEF021")]
     [InlineData("try { _ = cache.GetOrAdd(1, 0); } catch (InvalidOperationException) { return items; }"
         + " items = " + Sorted + ".ToArray();", "PEF021")]
@@ -1288,10 +1288,13 @@ public sealed class ReadQueriesTests
     [InlineData("_ = Array.AsReadOnly(items).Contains(items[1]);", "PEF021")]
     [InlineData("_ = Array.AsReadOnly(items).IndexOf(items[1]);", "PEF021")]
     [InlineData("_ = items.ToList().AsReadOnly().IndexOf(items[1]);", "PEF021")]
+    [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(new List<HeroReadModel>(items)).IndexOf(items[1]);", "PEF021")]
+    [InlineData("_ = Enumerable.Contains(new List<HeroReadModel>(items), items[1]);", "PEF021")]
     [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(items).Contains(items[1]);", "PEF021")]
     [InlineData("Func<HeroReadModel, int> search = Array.AsReadOnly(items).IndexOf; _ = search(items[1]);", "PEF021")]
     [InlineData("_ = Array.AsReadOnly(Array.Empty<HeroReadModel>()).IndexOf(items[1]);", "")]
     [InlineData("_ = Array.AsReadOnly(items).Contains(null!);", "")]
+    [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(external).Contains(new HeroReadModel());", "")]
     [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(new SearchList(items[0])).Contains(new HeroReadModel());", "PEF021")]
     [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(new SearchList(items[0])).IndexOf(new HeroReadModel());", "PEF021")]
     [InlineData("try { _ = Array.AsReadOnly(items).IndexOf(new HeroReadModel { SortKey = int.MinValue }); }"
@@ -1299,7 +1302,7 @@ public sealed class ReadQueriesTests
     public async Task ReadOnlyCollectionSearchEquality(string statements, string expected)
     {
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(IList<HeroReadModel> external)
             {
                 var items = {{Sorted}}.ToArray();
                 {{statements}}
