@@ -7917,8 +7917,10 @@ public sealed class ReadQueriesTests
             """);
     }
 
-    [Fact(DisplayName = "LazyInitializer includes member initializers and exceptional constructor effects")]
-    public async Task LazyInitializerConstructorException()
+    [Theory(DisplayName = "LazyInitializer includes member initializers and exceptional constructor effects")]
+    [InlineData("return items;", Sorted + ".ToArray()", "PEF021")]
+    [InlineData("items = " + Sorted + ".ToArray();", "items", "")]
+    public async Task LazyInitializerConstructorException(string handler, string result, string expected)
     {
         await AnalyzeAsync($$"""
             public HeroReadModel[] Read()
@@ -7927,10 +7929,10 @@ public sealed class ReadQueriesTests
                 Holder.Model = items[0];
                 Touch? target = null;
                 try { _ = System.Threading.LazyInitializer.EnsureInitialized(ref target); }
-                catch (System.Reflection.TargetInvocationException) { return items; }
-                return {{Sorted}}.ToArray();
+                catch (System.Reflection.TargetInvocationException) { {{handler}} }
+                return {{result}};
             }
-            """, "PEF021", """
+            """, expected, """
             internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
             internal static class Holder { public static HeroReadModel Model = null!; }
             internal sealed class Touch
@@ -7945,6 +7947,8 @@ public sealed class ReadQueriesTests
     [Theory(DisplayName = "Priority queue reads retain the origins of stored elements")]
     [InlineData("queue.Enqueue(items[0], 0); queue.Peek().SortKey = int.MaxValue;", "PEF021")]
     [InlineData("queue.Enqueue(items[0], 0); Func<HeroReadModel> peek = queue.Peek; peek().SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); Func<HeroReadModel> peek = queue.Peek; HeroReadModel Lookup() => peek();"
+        + " _ = Lookup(); peek = () => new HeroReadModel(); Lookup().SortKey = int.MaxValue;", "")]
     [InlineData("queue.Enqueue(items[0], 0); queue.Dequeue().SortKey = int.MaxValue;", "PEF021")]
     [InlineData("queue.Enqueue(items[0], 0); if (queue.TryPeek(out var item, out _)) item.SortKey = int.MaxValue;", "PEF021")]
     [InlineData("queue.Enqueue(items[0], 0); if (queue.TryDequeue(out var item, out _)) item.SortKey = int.MaxValue;", "PEF021")]

@@ -423,6 +423,7 @@ internal sealed partial class QueryFlow
 
     private void ApplyCall(IInvocationOperation invocation, QueryState state, QueryState? exceptional)
     {
+        state.ForgetSourceResult(invocation);
         state.Forget(new ReturnedBoolean(invocation));
         var method = invocation.TargetMethod;
         if (method.MethodKind == MethodKind.LocalFunction)

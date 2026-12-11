@@ -104,9 +104,10 @@ internal sealed partial class QueryFlow
         var operation = call.Operation;
         state.Assign(operation, QueryGuarantees.None, [operation]);
         state.StoreSourceResult(operation, QueryGuarantees.None, [operation]);
-        if (evaluator.ResolveTypeParameter(call.Method.TypeArguments[0]) is INamedTypeSymbol type)
+        if (evaluator.ResolveTypeParameter(call.Method.TypeArguments[0]) is INamedTypeSymbol type
+            && AnalyzeDefaultConstruction(type, operation, state.Copy(), exceptional, includeEscapedEffects: false) is { } initialized)
         {
-            state.ReplaceWith(AnalyzeDefaultConstruction(type, operation, state.Copy(), exceptional));
+            state.ReplaceWith(initialized);
         }
 
         if (flag is null)

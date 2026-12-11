@@ -1539,12 +1539,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             ? owner.GetLocalFunctionControlFlowGraph(method, cancellationToken) : null;
     }
 
-    private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, FunctionInputs inputs, QueryState? exceptional = null)
+    private QueryState? AnalyzeSourceHelper(IMethodSymbol method, IOperation call, QueryState state, FunctionInputs inputs,
+        QueryState? exceptional = null, bool includeEscapedEffects = true)
     {
         var helper = SourceHelperGraph(method);
         if (helper is not null)
         {
-            return AnalyzeMethodEffects(helper, method, call, state, inputs, exceptional);
+            return includeEscapedEffects ? AnalyzeMethodEffects(helper, method, call, state, inputs, exceptional)
+                : AnalyzeFunction(helper, method, call, state, inputs, new FunctionEffects(exceptional: exceptional));
         }
 
         return method.MethodKind == MethodKind.Constructor && inputs.Receiver is { } receiver
@@ -1634,7 +1636,8 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
-    private QueryState? AnalyzeDefaultConstruction(INamedTypeSymbol type, IOperation creation, QueryState state, QueryState? exceptional)
+    private QueryState? AnalyzeDefaultConstruction(INamedTypeSymbol type, IOperation creation, QueryState state, QueryState? exceptional,
+        bool includeEscapedEffects = true)
     {
         var constructor = type.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.IsEmpty
             && candidate.DeclaredAccessibility == Accessibility.Public);
@@ -1647,7 +1650,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         return evaluator.SourceHelper(constructor) is { } method
             ? AnalyzeSourceHelper(method, creation, state,
                 inputs: new FunctionInputs(receiver: creation, constructedMethod: constructor, bindArguments: false),
-                exceptional: exceptional)
+                exceptional: exceptional, includeEscapedEffects: includeEscapedEffects)
             : state;
     }
 
