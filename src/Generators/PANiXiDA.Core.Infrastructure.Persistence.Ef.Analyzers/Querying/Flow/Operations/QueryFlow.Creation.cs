@@ -77,17 +77,7 @@ internal sealed partial class QueryFlow
             state.Forget(new LazyInitialized(creation));
         }
 
-        if (evaluator.IsDictionary(creation.Type))
-        {
-            var sources = evaluator.InputOrigins(collectionSource, state);
-            var evidence = collectionSource is null ? QueryGuarantees.Mapped : QueryValue.KeyEvidence(sources, state);
-            state.Assign(new KeyedCollectionKeys(creation), evidence, DictionaryKeyOrigins(sources, state));
-            var values = new DictionaryValues(creation);
-            if (!sources.IsEmpty)
-            {
-                state.Assign(values, QueryGuarantees.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
-            }
-        }
+        RecordDictionaryConstruction(creation, collectionSource, state);
     }
 
     private void ApplyTuple(ITupleOperation literal, QueryState state)

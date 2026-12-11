@@ -6,6 +6,34 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryFlow
 {
+    private bool ApplyCancellationInvocation(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (evaluator.IsCancellationRegistration(call.Method))
+        {
+            ApplyCancellationRegistration(call, state, exceptional);
+            return true;
+        }
+
+        if (evaluator.IsSynchronousCancellation(call.Method))
+        {
+            ApplySynchronousCancellation(call, state, exceptional);
+            return true;
+        }
+
+        if (evaluator.IsLinkedCancellationSource(call.Method))
+        {
+            RecordLinkedCancellationSource(call, state);
+            return true;
+        }
+
+        if (evaluator.ReleasesCancellationRegistration(call.Method))
+        {
+            ReleaseCancellationRegistration(call.Receiver, state);
+        }
+
+        return false;
+    }
+
     private void ApplyCancellationRegistration(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var tokens = evaluator.InputOrigins(call.Receiver, state);

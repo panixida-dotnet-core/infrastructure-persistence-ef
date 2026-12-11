@@ -175,27 +175,9 @@ internal sealed partial class QueryFlow
             return;
         }
 
-        if (evaluator.IsCancellationRegistration(call.Method))
+        if (ApplyCancellationInvocation(call, state, exceptional))
         {
-            ApplyCancellationRegistration(call, state, exceptional);
             return;
-        }
-
-        if (evaluator.IsSynchronousCancellation(call.Method))
-        {
-            ApplySynchronousCancellation(call, state, exceptional);
-            return;
-        }
-
-        if (evaluator.IsLinkedCancellationSource(call.Method))
-        {
-            RecordLinkedCancellationSource(call, state);
-            return;
-        }
-
-        if (evaluator.ReleasesCancellationRegistration(call.Method))
-        {
-            ReleaseCancellationRegistration(call.Receiver, state);
         }
 
         if (evaluator.ConcurrentDictionaryFactories(call) is { } factories)

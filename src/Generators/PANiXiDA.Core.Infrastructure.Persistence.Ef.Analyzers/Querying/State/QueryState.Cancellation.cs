@@ -29,9 +29,10 @@ internal sealed partial class QueryState
     {
         var registrations = Registrations(source);
         var order = registrations.Values.Select(registration => registration.Order).DefaultIfEmpty(-1).Max() + 1;
-        var registration = new CancellationRegistration(targets, arguments, order, optional, linkedSource: linkedSource);
+        var flags = optional ? CancellationRegistrationFlags.Optional : CancellationRegistrationFlags.None;
+        var registration = new CancellationRegistration(targets, arguments, order, flags, linkedSource);
         _cancellationRegistrations = _cancellationRegistrations.SetItem(source, registrations.SetItem(operation,
-            registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, repeated: true) : registration));
+            registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, CancellationRegistrationFlags.Repeated) : registration));
     }
 
     internal ImmutableArray<CancellationRegistration> TakeCancellationRegistrations(IOperation source)
@@ -93,31 +94,5 @@ internal sealed partial class QueryState
     private readonly struct CanceledSource(IOperation source)
     {
         internal IOperation Source { get; } = source;
-    }
-
-    internal readonly struct CancellationRegistration(ImmutableHashSet<IOperation> targets,
-        ImmutableArray<QueryValue.CallbackArgument> arguments, int order, bool optional, bool repeated = false,
-        IOperation? linkedSource = null)
-    {
-        internal ImmutableHashSet<IOperation> Targets { get; } = targets;
-        internal ImmutableArray<QueryValue.CallbackArgument> Arguments { get; } = arguments;
-        internal int Order { get; } = order;
-        internal bool Optional { get; } = optional;
-        internal bool Repeated { get; } = repeated;
-        internal IOperation? LinkedSource { get; } = linkedSource;
-
-        internal CancellationRegistration AsOptional() => new(Targets, Arguments, Order, optional: true, Repeated, LinkedSource);
-
-        internal CancellationRegistration Merge(CancellationRegistration other, bool repeated = false) =>
-            new(Targets.Union(other.Targets),
-                [.. Arguments.Zip(other.Arguments, (left, right) =>
-                    new QueryValue.CallbackArgument(left.Evidence & right.Evidence, left.Origins.Union(right.Origins)))],
-                Math.Min(Order, other.Order), Optional | other.Optional, Repeated | other.Repeated | repeated, LinkedSource);
-
-        internal bool SameAs(CancellationRegistration other) =>
-            Order == other.Order && Optional == other.Optional && Repeated == other.Repeated && Targets.SetEquals(other.Targets)
-            && Arguments.Length == other.Arguments.Length
-            && Arguments.Zip(other.Arguments, (left, right) =>
-                (left.Evidence == right.Evidence) & left.Origins.SetEquals(right.Origins)).All(equal => equal);
     }
 }

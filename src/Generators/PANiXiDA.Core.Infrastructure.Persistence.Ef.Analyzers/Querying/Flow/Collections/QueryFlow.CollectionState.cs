@@ -9,6 +9,23 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryFlow
 {
+    private void RecordDictionaryConstruction(IObjectCreationOperation creation, IOperation? collectionSource, QueryState state)
+    {
+        if (!evaluator.IsDictionary(creation.Type))
+        {
+            return;
+        }
+
+        var sources = evaluator.InputOrigins(collectionSource, state);
+        var evidence = collectionSource is null ? QueryGuarantees.Mapped : QueryValue.KeyEvidence(sources, state);
+        state.Assign(new KeyedCollectionKeys(creation), evidence, DictionaryKeyOrigins(sources, state));
+        if (!sources.IsEmpty)
+        {
+            var values = new DictionaryValues(creation);
+            state.Assign(values, QueryGuarantees.None, state.GetOrigins(values).Union(StoredDictionaryValues(sources, state)));
+        }
+    }
+
     private void RecordCollectionState(IObjectCreationOperation creation, IOperation? source, QueryState state)
     {
         if (!evaluator.IsComparerCollection(creation.Type) && !evaluator.IsSequentialCollection(creation.Type))

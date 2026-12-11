@@ -94,7 +94,7 @@ public sealed partial class ReadQueriesTests
         return AnalyzeCancellationSourceAsync(registration, cancellation, expected);
     }
 
-    private Task AnalyzeCancellationSourceAsync(string registration, string cancellation, string expected)
+    private static Task AnalyzeCancellationSourceAsync(string registration, string cancellation, string expected)
     {
         return AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool condition, CancellationTokenSource external)
