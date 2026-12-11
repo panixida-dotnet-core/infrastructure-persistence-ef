@@ -63,7 +63,7 @@ internal static class PersistenceWorkspace
         Dictionary<string, string>? forSource = null) : AnalyzerConfigOptionsProvider
     {
         private readonly Options _global = new(groups.ToDictionary(group => "panixida_ef." + group, _ => "true")
-            .Concat(includeProjectDirectory ? [new KeyValuePair<string, string>("build_property.MSBuildProjectDirectory", Root)] : [])
+            .Concat(includeProjectDirectory ? [new KeyValuePair<string, string>("build_property.ProjectDir", Root)] : [])
             .ToDictionary());
 
         public override AnalyzerConfigOptions GlobalOptions => _global;

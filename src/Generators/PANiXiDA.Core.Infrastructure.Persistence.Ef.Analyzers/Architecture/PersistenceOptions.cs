@@ -7,7 +7,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 
 internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
 {
-    private const string ProjectDirectoryOption = "build_property.MSBuildProjectDirectory";
+    private const string ProjectDirectoryOption = "build_property.ProjectDir";
     private const string ConventionOptionPrefix = "panixida_ef.";
     private const string GeneratedCodeOption = "generated_code";
     private const string GeneratedDirectory = "Generated";
