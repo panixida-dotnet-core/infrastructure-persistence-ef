@@ -1205,6 +1205,127 @@ public sealed class ReadQueriesTests
             """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "Concurrent dictionary operations invoke the stored key comparer")]
+    [InlineData("_ = cache.GetOrAdd(0, 0);", "PEF021")]
+    [InlineData("_ = cache.GetOrAdd(0, _ => 0);", "PEF021")]
+    [InlineData("_ = cache.AddOrUpdate(0, 0, (_, value) => value);", "PEF021")]
+    [InlineData("_ = cache.TryAdd(0, 0);", "PEF021")]
+    [InlineData("_ = cache.ContainsKey(0);", "PEF021")]
+    [InlineData("_ = cache.TryGetValue(0, out _);", "PEF021")]
+    [InlineData("_ = cache.TryUpdate(0, 0, 0);", "PEF021")]
+    [InlineData("_ = cache.TryRemove(0, out _);", "PEF021")]
+    [InlineData("_ = cache.TryRemove(KeyValuePair.Create(0, 0));", "PEF021")]
+    [InlineData("_ = cache.TryRemove(externalPair);", "PEF021")]
+    [InlineData("cache[0] = 0;", "PEF021")]
+    [InlineData("_ = cache[0];", "PEF021")]
+    [InlineData("_ = cache.Count; cache.Clear();", "")]
+    [InlineData("_ = new ConcurrentDictionary<int, int>(new[] { KeyValuePair.Create(0, 0) }, equality);", "PEF021")]
+    [InlineData("try { _ = cache.GetOrAdd(1, 0); } catch (InvalidOperationException) { return items; }"
+        + " items = " + Sorted + ".ToArray();", "PEF021")]
+    public async Task ConcurrentDictionaryKeyComparers(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(KeyValuePair<int, int> externalPair)
+            {
+                var items = {{Sorted}}.ToArray();
+                var equality = EqualityComparer<int>.Create((left, right) => left == right, key =>
+                {
+                    items[0].SortKey = int.MaxValue;
+                    if (key == 1) throw new InvalidOperationException();
+                    return 0;
+                });
+                var cache = new ConcurrentDictionary<int, int>(equality);
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Concurrent dictionary sends the actual stored and searched keys to equality")]
+    [InlineData("left", "PEF021")]
+    [InlineData("right", "")]
+    public async Task ConcurrentDictionaryKeyEqualityOperands(string operand, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var equality = EqualityComparer<HeroReadModel>.Create((left, right) =>
+                {
+                    {{operand}}!.SortKey = int.MaxValue;
+                    return false;
+                }, _ => 0);
+                var cache = new ConcurrentDictionary<HeroReadModel, int>(equality) { [items[0]] = 0 };
+                _ = cache.ContainsKey(new HeroReadModel());
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Concurrent dictionary hashes only the requested key when that key is valid")]
+    [InlineData("new HeroReadModel()")]
+    [InlineData("null!")]
+    public async Task ConcurrentDictionaryKeyHashOperand(string key)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var equality = EqualityComparer<HeroReadModel>.Create((left, right) => ReferenceEquals(left, right), requested =>
+                {
+                    requested.SortKey = int.MaxValue;
+                    return 0;
+                });
+                var cache = new ConcurrentDictionary<HeroReadModel, int>(equality) { [items[0]] = 0 };
+                items = HeroSorter.ApplySorting(items.AsQueryable(), SortingParameters.None).ToArray();
+                try { _ = cache.ContainsKey({{key}}); } catch (ArgumentNullException) { }
+                return items;
+            }
+            """, "", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Read-only collection searches follow the backing collection's equality callbacks")]
+    [InlineData("_ = Array.AsReadOnly(items).Contains(items[1]);", "PEF021")]
+    [InlineData("_ = Array.AsReadOnly(items).IndexOf(items[1]);", "PEF021")]
+    [InlineData("_ = items.ToList().AsReadOnly().IndexOf(items[1]);", "PEF021")]
+    [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(items).Contains(items[1]);", "PEF021")]
+    [InlineData("Func<HeroReadModel, int> search = Array.AsReadOnly(items).IndexOf; _ = search(items[1]);", "PEF021")]
+    [InlineData("_ = Array.AsReadOnly(Array.Empty<HeroReadModel>()).IndexOf(items[1]);", "")]
+    [InlineData("_ = Array.AsReadOnly(items).Contains(null!);", "")]
+    [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(new SearchList(items[0])).Contains(new HeroReadModel());", "PEF021")]
+    [InlineData("_ = new ReadOnlyCollection<HeroReadModel>(new SearchList(items[0])).IndexOf(new HeroReadModel());", "PEF021")]
+    [InlineData("try { _ = Array.AsReadOnly(items).IndexOf(new HeroReadModel { SortKey = int.MinValue }); }"
+        + " catch (InvalidOperationException) { return items; } items = " + Sorted + ".ToArray();", "PEF021")]
+    public async Task ReadOnlyCollectionSearchEquality(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+                public bool Equals(HeroReadModel? other)
+                {
+                    SortKey = int.MaxValue;
+                    if (other?.SortKey == int.MinValue) throw new InvalidOperationException();
+                    return false;
+                }
+                public override int GetHashCode() => 0;
+            }
+
+            internal sealed class SearchList(HeroReadModel row) : List<HeroReadModel>, IList<HeroReadModel>
+            {
+                bool ICollection<HeroReadModel>.Contains(HeroReadModel item) { row.SortKey = int.MaxValue; return false; }
+                int IList<HeroReadModel>.IndexOf(HeroReadModel item) { row.SortKey = int.MaxValue; return -1; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Set relations invoke comparison on their stored comparer")]
     [InlineData("_ = set.Overlaps(new[] { 1 });", "PEF021")]
     [InlineData("_ = set.SetEquals(new[] { 1 });", "PEF021")]
@@ -1297,6 +1418,8 @@ public sealed class ReadQueriesTests
     [InlineData("var set = new HashSet<HeroReadModel>(ReferenceEqualityComparer.Instance); set.Add(items[0]);", "SortKey++;", "", "", "")]
     [InlineData("var set = new HashSet<HeroReadModel>(); set.Add(new HeroReadModel());", "SortKey++;", "", "", "")]
     [InlineData("var map = new Dictionary<HeroReadModel, int>(); map.Add(items[0], 0);", "SortKey++;", "", "", "PEF021")]
+    [InlineData("var map = new ConcurrentDictionary<HeroReadModel, int>(); _ = map.TryAdd(items[0], 0);", "SortKey++;", "", "", "PEF021")]
+    [InlineData("var map = new ConcurrentDictionary<HeroReadModel, int>(); map[items[0]] = 0; _ = map.ContainsKey(new HeroReadModel());", "", "SortKey++;", "", "PEF021")]
     [InlineData("var map = new Dictionary<int, HeroReadModel>(); map.Add(0, items[0]);", "SortKey++;", "", "", "")]
     [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(items[0]);", "", "", "SortKey++;", "")]
     [InlineData("var set = new SortedSet<HeroReadModel>(); set.Add(new HeroReadModel()); set.Add(items[0]);", "", "", "SortKey++;", "PEF021")]

@@ -120,6 +120,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private const string ConfiguredAsyncEnumerable = "System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable`1";
     private const string CollectionsMarshal = "System.Runtime.InteropServices.CollectionsMarshal";
+    private const string EqualityComparerContract = "System.Collections.Generic.IEqualityComparer`1";
     private const int SuppressTaskExceptionsFlag = 2;
 
     private static readonly HashSet<string> s_efQueryOptions = new(StringComparer.Ordinal)
@@ -961,18 +962,22 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     }
 
     internal bool UsesStoredComparer(IMethodSymbol method) => !method.IsStatic && IsComparerCollection(method.ContainingType)
-        && (s_storedComparerOperators.Contains(method.Name) || IsBulkSetOperation(method));
+        && (s_storedComparerOperators.Contains(method.Name) || IsBulkSetOperation(method)
+            || (IsConcurrentDictionary(method.ContainingType) && method.Name is "GetOrAdd" or "AddOrUpdate" or "TryRemove" or "TryUpdate"));
 
     internal bool IsBulkSetOperation(IMethodSymbol method) => IsSet(method.ContainingType) && s_eagerSetOperators.Contains(method.Name);
 
-    internal bool UsesCollectionContains(IMethodSymbol method) => method.IsStatic && method.Name == nameof(Enumerable.Contains) && method.Parameters.Length == 2
-        && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EnumerableType));
+    internal bool UsesCollectionSearchDispatch(IMethodSymbol method) => IsReadOnlyCollectionSearch(method)
+        || (method.IsStatic && method.Name == nameof(Enumerable.Contains) && method.Parameters.Length == 2
+            && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(EnumerableType)));
 
-    internal IMethodSymbol? CollectionContainsImplementation(IOperation receiver, IMethodSymbol operation, QueryState state)
+    internal IMethodSymbol? CollectionSearchImplementation(IOperation receiver, IMethodSymbol operation, QueryState state)
     {
         var value = PersistenceOperations.ArgumentValue(receiver);
+        var element = ResolveTypeParameter(operation.IsStatic ? operation.TypeArguments[0] : operation.ContainingType.TypeArguments[0]);
+        var contract = operation.Name == nameof(List<>.IndexOf) ? ConstructContract("System.Collections.Generic.IList`1", element) : GenericCollection(element);
         return ExactReceiverType(value, state) is { } type
-            ? VirtualImplementation(type, InterfaceMethod(GenericCollection(operation.TypeArguments[0]), nameof(Enumerable.Contains))) : null;
+            ? VirtualImplementation(type, InterfaceMethod(contract, operation.Name)) : null;
     }
 
     private static IMethodSymbol? InterfaceMethod(INamedTypeSymbol? contract, string member) =>
@@ -1009,7 +1014,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     internal bool IsDictionary(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.Dictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.SortedDictionary`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IDictionary`2"))
-        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2"));
+        || PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Generic.IReadOnlyDictionary`2")) || IsConcurrentDictionary(type);
 
     private bool IsLookup(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.ILookup`2"))
         || PersistenceSymbols.IsDefinition(type, module.Type("System.Linq.Lookup`2"));
@@ -1180,6 +1185,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsConcurrentDictionary(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.Concurrent.ConcurrentDictionary`2"));
+
+    internal ITypeSymbol? ConcurrentDictionaryKeyComparerContract(ITypeSymbol type) =>
+        ConstructContract(EqualityComparerContract, ResolveTypeParameter(((INamedTypeSymbol)type).TypeArguments[0]));
 
     internal (IArgumentOperation? Add, IArgumentOperation? Update)? ConcurrentDictionaryFactories(InvocationTarget call)
     {
@@ -2643,7 +2651,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
             || PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.IComparer")));
 
     internal bool IsEqualityComparer(IParameterSymbol? parameter) => parameter is not null
-        && PersistenceSymbols.IsDefinition(parameter.Type, module.Type("System.Collections.Generic.IEqualityComparer`1"));
+        && PersistenceSymbols.IsDefinition(parameter.Type, module.Type(EqualityComparerContract));
 
     internal bool UsesComparer(InvocationTarget call, IParameterSymbol? parameter)
     {
@@ -2728,7 +2736,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         }
 
         var factory = module.Type(ordered ? ComparerType : "System.Collections.Generic.EqualityComparer`1");
-        var generic = module.Type(ordered ? ComparerContract : "System.Collections.Generic.IEqualityComparer`1");
+        var generic = module.Type(ordered ? ComparerContract : EqualityComparerContract);
         var nongeneric = module.Type(ordered ? "System.Collections.IComparer" : "System.Collections.IEqualityComparer");
         if (!PersistenceSymbols.IsDefinition(method.ContainingType, factory) && !PersistenceSymbols.IsDefinition(method.ContainingType, generic)
             && !PersistenceSymbols.IsDefinition(method.ContainingType, nongeneric))
@@ -2838,7 +2846,8 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
     {
         var owner = method.ContainingType;
         var indexedSearch = method.Name is "IndexOf" or "LastIndexOf";
-        if (IsSequentialCollectionSearch(method) || (IsList(owner) && (indexedSearch || method.Name is nameof(Enumerable.Contains) or nameof(List<>.Remove))))
+        if (IsReadOnlyCollectionSearch(method) || IsSequentialCollectionSearch(method)
+            || (IsList(owner) && (indexedSearch || method.Name is nameof(Enumerable.Contains) or nameof(List<>.Remove))))
         {
             return owner.TypeArguments[0];
         }
@@ -3096,7 +3105,7 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         bool comparesOnly = false, bool hashesOnly = false, ITypeSymbol? comparerContract = null)
     {
         var factoryType = module.Type(equality ? "System.Collections.Generic.EqualityComparer`1" : ComparerType);
-        var contractType = module.Type(equality ? "System.Collections.Generic.IEqualityComparer`1" : ComparerContract);
+        var contractType = module.Type(equality ? EqualityComparerContract : ComparerContract);
         var nonGenericContract = equality ? null : module.Type("System.Collections.IComparer");
         foreach (var origin in comparerOrigins)
         {
@@ -3297,6 +3306,9 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     private bool IsReadOnlyCollection(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type("System.Collections.ObjectModel.ReadOnlyCollection`1"));
+
+    private bool IsReadOnlyCollectionSearch(IMethodSymbol method) => !method.IsStatic && method.Parameters.Length == 1
+        && (method.Name is nameof(Enumerable.Contains) or nameof(List<>.IndexOf)) && IsReadOnlyCollection(method.ContainingType);
 
     private bool IsStorageView(IMethodSymbol method) => (method.Name is AsSpanMethod or "AsMemory" && IsMemoryExtension(method))
         || (method.Name == AsSpanMethod && PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(CollectionsMarshal)))

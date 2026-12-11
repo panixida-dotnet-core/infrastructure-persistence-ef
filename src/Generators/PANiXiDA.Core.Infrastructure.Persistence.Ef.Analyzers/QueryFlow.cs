@@ -432,14 +432,14 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             }
         }
 
-        if (operation is IObjectCreationOperation dictionary && evaluator.IsDictionary(dictionary.Type))
-        {
-            state.Assign(new DictionaryValues(dictionary), QueryGuarantees.None, []);
-        }
-        else if (operation is IObjectCreationOperation concurrent && evaluator.IsConcurrentDictionary(concurrent.Type))
+        if (operation is IObjectCreationOperation concurrent && evaluator.IsConcurrentDictionary(concurrent.Type))
         {
             var startsEmpty = concurrent.Arguments.All(argument => argument.Parameter?.Name != "collection");
             state.Assign(new DictionaryValues(concurrent), startsEmpty ? QueryGuarantees.Both : QueryGuarantees.None, []);
+        }
+        else if (operation is IObjectCreationOperation dictionary && evaluator.IsDictionary(dictionary.Type))
+        {
+            state.Assign(new DictionaryValues(dictionary), QueryGuarantees.None, []);
         }
 
         return (comparerCollection, construction);
@@ -1339,7 +1339,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         ApplyDictionaryIndexerComparers(indexer, state, exceptional, writes: true);
         var owner = indexer.Property.ContainingType;
         if (value is not null && indexer is { Property.IsIndexer: true, Instance: { } dictionary }
-            && (evaluator.IsDictionary(owner) || evaluator.IsConcurrentDictionary(owner)))
+            && evaluator.IsDictionary(owner))
         {
             RecordDictionaryValues(dictionary, value, state, input);
         }
@@ -2906,7 +2906,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         CaptureInvocationProjection(call, state);
         CompleteInvocationTasks(call, state, exceptional);
 
-        if (ApplyCollectionContains(call, state, exceptional))
+        if (ApplyCollectionSearch(call, state, exceptional))
         {
             return;
         }
@@ -3988,13 +3988,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         var owners = evaluator.InputOrigins(receiver, state);
         if (call.Method.Name == nameof(Array.Clear) && owners.Count == 1)
         {
-            var owner = owners.Single();
-            state.Assign(new EmptyCollection(owner), QueryGuarantees.Both, []);
-            state.Forget(new KeyedCollectionKeys(owner));
-            if (evaluator.IsDictionary(call.Method.ContainingType))
-            {
-                state.Assign(new DictionaryValues(owner), QueryGuarantees.None, []);
-            }
+            ClearStoredComparerEntries(owners.Single(), call.Method.ContainingType, state);
             return;
         }
 
@@ -4014,12 +4008,49 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             owners = [.. owners.Where(owner => state.Get(new EmptyCollection(owner)) != QueryGuarantees.Both)];
         }
 
-        ApplyStoredComparers(call.Operation, owners, value, state, exceptional, bulk);
+        var keys = StoredComparerInputs(call, value, state);
+        foreach (var key in keys)
+        {
+            ApplyStoredComparers(call.Operation, owners, key, state, exceptional, bulk);
+        }
 
-        if (call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith")
+        if (!keys.IsEmpty && call.Method.Name is "Add" or "TryAdd" or "UnionWith" or "SymmetricExceptWith" or "GetOrAdd" or "AddOrUpdate")
         {
             UpdateStoredComparerEntries(owners, value, state);
+            if (evaluator.IsConcurrentDictionary(call.Method.ContainingType))
+            {
+                AddKey(receiver, value, state);
+            }
         }
+    }
+
+    private void ClearStoredComparerEntries(IOperation owner, INamedTypeSymbol type, QueryState state)
+    {
+        state.Assign(new EmptyCollection(owner), QueryGuarantees.Both, []);
+        state.Forget(new KeyedCollectionKeys(owner));
+        if (evaluator.IsDictionary(type))
+        {
+            var empty = evaluator.IsConcurrentDictionary(type) ? QueryGuarantees.Both : QueryGuarantees.None;
+            state.Assign(new DictionaryValues(owner), empty, []);
+        }
+    }
+
+    private ImmutableArray<IArgumentOperation> StoredComparerInputs(QueryValue.InvocationTarget call, IArgumentOperation value, QueryState state)
+    {
+        if (!evaluator.IsConcurrentDictionary(call.Method.ContainingType))
+        {
+            return [value];
+        }
+
+        if (HasNullValue(value, state))
+        {
+            return [];
+        }
+
+        return call.Method is { Name: "TryRemove", Parameters.Length: 1 }
+            ? [.. evaluator.InputOrigins(value, state).Select(evaluator.PairKey).OfType<IArgumentOperation>()
+                .DefaultIfEmpty(value).Where(key => !HasNullValue(key, state))]
+            : [value];
     }
 
     private static void UpdateStoredComparerEntries(ImmutableHashSet<IOperation> owners, IArgumentOperation value, QueryState state)
@@ -4076,20 +4107,20 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         }
     }
 
-    private bool ApplyCollectionContains(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    private bool ApplyCollectionSearch(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        if (!evaluator.UsesCollectionContains(call.Method) || call.Source is not { } source || call.SecondInput is not { } value)
+        if (!evaluator.UsesCollectionSearchDispatch(call.Method) || call.Source is not { } source || call.SecondInput is not { } value)
         {
             return false;
         }
 
         var bufferedSources = new HashSet<IOperation>();
         state.ReplaceWith(Merge(evaluator.InputOrigins(source, state).DefaultIfEmpty(source).Select(receiver =>
-            AnalyzeCollectionContains(call, value, receiver, state.Copy(), exceptional, bufferedSources))));
+            AnalyzeCollectionSearch(call, value, receiver, state.Copy(), exceptional, bufferedSources))));
         return true;
     }
 
-    private QueryState AnalyzeCollectionContains(QueryValue.InvocationTarget call, IOperation value, IOperation receiver,
+    private QueryState AnalyzeCollectionSearch(QueryValue.InvocationTarget call, IOperation value, IOperation receiver,
         QueryState input, QueryState? exceptional, HashSet<IOperation> bufferedSources)
     {
         if (QueryValue.HasBufferedInput(receiver, input))
@@ -4097,7 +4128,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             if (bufferedSources.Add(receiver))
             {
                 var sources = QueryValue.GetBufferedInput(receiver, input);
-                input.ReplaceWith(Merge(sources.Select(origin => AnalyzeCollectionContains(call, value, origin, input.Copy(), exceptional, bufferedSources))));
+                input.ReplaceWith(Merge(sources.Select(origin => AnalyzeCollectionSearch(call, value, origin, input.Copy(), exceptional, bufferedSources))));
                 bufferedSources.Remove(receiver);
             }
 
@@ -4111,7 +4142,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return input;
         }
 
-        var implementation = evaluator.CollectionContainsImplementation(receiver, call.Method, input);
+        var implementation = evaluator.CollectionSearchImplementation(receiver, call.Method, input);
         if (TryGetSourceBody(implementation, out var method, out var body, dispatchResolved: true))
         {
             return AnalyzeFunction(body, method, call.Operation, input,
@@ -4119,12 +4150,15 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
                 effects: new FunctionEffects(exceptional: exceptional)) ?? input;
         }
 
-        if (implementation is null)
+        if (implementation is null && call.Method.IsStatic)
         {
             ApplyDeferredEffects([receiver], input, exceptional, call.Method.Parameters[0].Type);
         }
 
-        ApplyComparers(call, input, exceptional, receiver);
+        if (call.Method.IsStatic || (evaluator.KnownElementCount(receiver) != 0 && !HasNullValue(value, input)))
+        {
+            ApplyComparers(call, input, exceptional, receiver);
+        }
         return input;
     }
 
@@ -4142,20 +4176,42 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         var compare = bulk || state.Get(new EmptyCollection(owner)) != QueryGuarantees.Both;
         var entries = evaluator.IsDictionary(owner.Type) ? QueryValue.KeyOrigins([owner], state).ToImmutableHashSet() : [owner];
-        var item = new QueryValue.CallbackArgument(candidate.Evidence, candidate.Origins.Union(entries));
+        var explicitCallbacks = evaluator.IsConcurrentDictionary(owner.Type)
+            ? ConcurrentKeyComparerCallbacks(owner, candidate, new QueryValue.CallbackArgument(candidate.Evidence, entries), state, compare)
+            : StoredExplicitComparerCallbacks(owner, new QueryValue.CallbackArgument(candidate.Evidence, candidate.Origins.Union(entries)), state, compare);
+        return explicitCallbacks.Concat(evaluator.DefaultCollectionComparerMethods(owner, state, compare)
+            .Select(target => (Target: (IOperation?)owner, Callback: BindStoredComparer(target, owner, value, candidate, entries, state))));
+    }
+
+    private IEnumerable<(IOperation? Target, Callback Callback)> StoredExplicitComparerCallbacks(IOperation owner,
+        QueryValue.CallbackArgument item, QueryState state, bool compare)
+    {
         var callback = new Callback([item, item], enumeratesResult: false, returnsResult: false);
         var equality = evaluator.ComparerCallbacks(state.GetOrigins(new CollectionComparer(owner, equality: true)), state, equality: true,
             hashesOnly: !compare);
         var explicitCallbacks = compare ? equality.Concat(evaluator.ComparerCallbacks(
             state.GetOrigins(new CollectionComparer(owner, equality: false)), state, equality: false)) : equality;
-        foreach (var target in explicitCallbacks)
+        return explicitCallbacks.Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
+    }
+
+    private IEnumerable<(IOperation? Target, Callback Callback)> ConcurrentKeyComparerCallbacks(IOperation owner, QueryValue.CallbackArgument candidate,
+        QueryValue.CallbackArgument incumbent, QueryState state, bool compare)
+    {
+        var comparer = state.GetOrigins(new CollectionComparer(owner, equality: true));
+        var contract = evaluator.ConcurrentDictionaryKeyComparerContract(owner.Type!);
+        var hash = new Callback([candidate], enumeratesResult: false, returnsResult: false);
+        foreach (var target in evaluator.ComparerCallbacks(comparer, state, equality: true, hashesOnly: true, comparerContract: contract))
         {
-            yield return (target.Operation, callback.ForComparer(target.Method));
+            yield return (target.Operation, hash.ForComparer(target.Method));
         }
 
-        foreach (var target in evaluator.DefaultCollectionComparerMethods(owner, state, compare))
+        if (compare)
         {
-            yield return (owner, BindStoredComparer(target, owner, value, candidate, entries, state));
+            var equality = new Callback([incumbent, candidate], enumeratesResult: false, returnsResult: false);
+            foreach (var target in evaluator.ComparerCallbacks(comparer, state, equality: true, comparesOnly: true, comparerContract: contract))
+            {
+                yield return (target.Operation, equality.ForComparer(target.Method));
+            }
         }
     }
 

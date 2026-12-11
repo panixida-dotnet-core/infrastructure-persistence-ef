@@ -1009,7 +1009,7 @@ public sealed class QueryValueTests
         var (evaluator, operation) = BindExpression(expression);
         var call = new QueryValue.InvocationTarget(Assert.IsType<IInvocationOperation>(operation, exactMatch: false));
 
-        var implementation = evaluator.CollectionContainsImplementation(call.Source!, call.Method, new QueryState());
+        var implementation = evaluator.CollectionSearchImplementation(call.Source!, call.Method, new QueryState());
 
         Assert.Equal(declaringType, implementation?.ContainingType.Name);
     }

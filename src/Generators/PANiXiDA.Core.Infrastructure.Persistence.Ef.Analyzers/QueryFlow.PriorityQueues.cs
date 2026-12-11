@@ -26,6 +26,8 @@ internal sealed partial class QueryFlow
     }
 
     private const int MaximumTrackedPriorityQueueSize = 3;
+    private const string EnqueueDequeueMethod = "EnqueueDequeue";
+    private const string DequeueEnqueueMethod = "DequeueEnqueue";
 
     private void ApplyPriorityQueueCreation(IObjectCreationOperation creation, QueryState state, QueryState? exceptional)
     {
@@ -84,7 +86,7 @@ internal sealed partial class QueryFlow
         }
     }
 
-    private PriorityQueueRead? CapturePriorityQueueRead(QueryValue.InvocationTarget call, ImmutableHashSet<IOperation> owners,
+    private static PriorityQueueRead? CapturePriorityQueueRead(QueryValue.InvocationTarget call, ImmutableHashSet<IOperation> owners,
         QueryValue.CallbackArgument? incoming, QueryState state)
     {
         var method = call.Method.Name;
@@ -94,14 +96,14 @@ internal sealed partial class QueryFlow
             "Remove" => call.Argument("removedElement"),
             _ => null
         };
-        if (output is null && method is not ("Peek" or "Dequeue" or "DequeueEnqueue" or "EnqueueDequeue"))
+        if (output is null && method is not ("Peek" or "Dequeue" or DequeueEnqueueMethod or EnqueueDequeueMethod))
         {
             return null;
         }
 
         var nonempty = owners.Where(owner => GetPriorityQueueSize(owner, state) != 0).ToArray();
         var elements = ReadPriorityQueueValues(nonempty.Select(owner => (object)new PriorityQueueElements(owner)), state);
-        if (method == "EnqueueDequeue")
+        if (method == EnqueueDequeueMethod)
         {
             var offered = incoming!.Value;
             elements = nonempty.Length == 0 && !owners.IsEmpty ? offered
@@ -156,7 +158,7 @@ internal sealed partial class QueryFlow
         if (comparisons != 0)
         {
             ApplyPriorityQueueComparisons(call.Operation, owner, incoming?.Priority ?? stored, stored, comparisons, state, exceptional);
-            if (size is not (1 or 2) && method is "EnqueueDequeue" or "DequeueEnqueue")
+            if (size is not (1 or 2) && method is EnqueueDequeueMethod or DequeueEnqueueMethod)
             {
                 ApplyPriorityQueueComparisons(call.Operation, owner, stored, stored, count: null, state, exceptional);
             }
@@ -164,7 +166,7 @@ internal sealed partial class QueryFlow
 
         if (incoming is { } value && (method == "Enqueue" || size != 0))
         {
-            if (method == "DequeueEnqueue" && size == 1)
+            if (method == DequeueEnqueueMethod && size == 1)
             {
                 state.Assign(new PriorityQueueElements(owner), value.Element.Evidence, value.Element.Origins);
                 state.Assign(new KeyedCollectionKeys(owner), value.Priority.Evidence, value.Priority.Origins);
@@ -203,7 +205,7 @@ internal sealed partial class QueryFlow
             return (size + 1, size is > 0 ? 1 : size);
         }
 
-        if (method is "EnqueueDequeue" or "DequeueEnqueue")
+        if (method is EnqueueDequeueMethod or DequeueEnqueueMethod)
         {
             return (size, size is <= 1 ? size : null);
         }
