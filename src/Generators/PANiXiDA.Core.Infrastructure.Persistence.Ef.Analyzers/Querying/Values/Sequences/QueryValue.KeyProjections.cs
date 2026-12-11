@@ -38,18 +38,22 @@ internal sealed partial class QueryValue
     internal static IEnumerable<IOperation> KeyOrigins(IEnumerable<IOperation> collections, QueryState state) =>
         collections.SelectMany(collection => state.GetOrigins(new KeyedCollectionKeys(collection)));
 
-    internal IArgumentOperation? PairKey(IOperation element)
+    internal IArgumentOperation? PairKey(IOperation element) => PairArgument(element, 0);
+
+    internal IArgumentOperation? PairValue(IOperation element) => PairArgument(element, 1);
+
+    private IArgumentOperation? PairArgument(IOperation element, int ordinal)
     {
         if (element is IObjectCreationOperation creation)
         {
             return creation.Constructor is { Parameters.Length: 2 } constructor
                 && PersistenceSymbols.IsDefinition(creation.Type, module.Type(KeyValuePairType))
-                ? creation.Arguments.FirstOrDefault(argument => PersistenceSymbols.Equal(argument.Parameter, constructor.Parameters[0])) : null;
+                ? creation.Arguments.FirstOrDefault(argument => PersistenceSymbols.Equal(argument.Parameter, constructor.Parameters[ordinal])) : null;
         }
 
         return element is IInvocationOperation { TargetMethod: { Name: nameof(Comparer<>.Create), IsStatic: true } } call
             && PersistenceSymbols.IsDefinition(call.TargetMethod.ContainingType, module.Type(QueryMetadataNames.KeyValuePair))
-            ? new InvocationTarget(call).Argument(QueryParameterNames.Key) : null;
+            ? new InvocationTarget(call).Argument(ordinal) : null;
     }
 
     internal bool IsKeyedMaterialization(IMethodSymbol method) => method.Name switch

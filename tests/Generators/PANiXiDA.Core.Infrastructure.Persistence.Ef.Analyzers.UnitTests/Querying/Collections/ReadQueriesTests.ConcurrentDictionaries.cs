@@ -123,10 +123,49 @@ public sealed partial class ReadQueriesTests
         + " _ = update(0, items[1], new HeroReadModel());", "PEF021")]
     [InlineData("cache[0] = items[0]; try { _ = cache.TryUpdate(0, items[1], new HeroReadModel { SortKey = int.MinValue }); }"
         + " catch (InvalidOperationException) { return items; } items = " + Sorted + ".ToArray();", "PEF021")]
-    public async Task ConcurrentDictionaryTryUpdateEquality(string statements, string expected)
+    public Task ConcurrentDictionaryTryUpdateEquality(string statements, string expected) =>
+        AnalyzeDictionaryValueEqualityAsync(statements, expected);
+
+    [Theory(DisplayName = "Concurrent dictionary pair removal compares the supplied value with the stored value")]
+    [InlineData("cache[0] = new HeroReadModel(); _ = cache.TryRemove(new KeyValuePair<int, HeroReadModel?>(0, items[0]));", "PEF021")]
+    [InlineData("_ = external.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "PEF021")]
+    [InlineData("_ = Sample.External.Cache.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "")]
+    [InlineData("cache[0] = new HeroReadModel(); ICollection<KeyValuePair<int, HeroReadModel?>> entries = cache;"
+        + " _ = entries.Remove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "PEF021")]
+    [InlineData("ICollection<KeyValuePair<int, HeroReadModel?>> entries = new List<KeyValuePair<int, HeroReadModel?>>();"
+        + " _ = entries.Remove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "")]
+    [InlineData("_ = externalEntries.Remove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "")]
+    [InlineData("cache[0] = new HeroReadModel(); var pair = KeyValuePair.Create<int, HeroReadModel?>(value: items[0], key: 0); _ = cache.TryRemove(pair);", "PEF021")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, new HeroReadModel()));", "")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryRemove(0, out _);", "")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryRemove(default(KeyValuePair<int, HeroReadModel?>));", "")]
+    [InlineData("_ = cache.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "")]
+    [InlineData("cache[0] = null; _ = cache.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryRemove(KeyValuePair.Create<int, HeroReadModel?>(0, null));", "")]
+    [InlineData("""var keyed = new ConcurrentDictionary<string, HeroReadModel?> { ["key"] = new HeroReadModel() };"""
+        + " try { _ = keyed.TryRemove(KeyValuePair.Create<string, HeroReadModel?>(null!, items[0])); } catch (ArgumentNullException) { }", "")]
+    [InlineData("cache[0] = new HeroReadModel(); Func<KeyValuePair<int, HeroReadModel?>, bool> remove = cache.TryRemove;"
+        + " _ = remove(KeyValuePair.Create<int, HeroReadModel?>(0, items[0]));", "PEF021")]
+    [InlineData("cache[0] = new HeroReadModel { SortKey = int.MinValue }; var pair = KeyValuePair.Create<int, HeroReadModel?>(0, items[0]);"
+        + " try { _ = cache.TryRemove(pair); }"
+        + " catch (InvalidOperationException) { return items; } items = " + Sorted + ".ToArray();", "PEF021")]
+    [InlineData("cache[0] = new HeroReadModel { SortKey = int.MinValue };"
+        + " try { _ = cache.TryRemove(new KeyValuePair<int, HeroReadModel?>(0, items[0])); }"
+        + " catch (InvalidOperationException) { return items; } items = " + Sorted + ".ToArray();", "PEF021")]
+    public Task ConcurrentDictionaryPairRemovalEquality(string statements, string expected) =>
+        AnalyzeDictionaryValueEqualityAsync(statements, expected);
+
+    private static async Task AnalyzeDictionaryValueEqualityAsync(string statements, string expected)
     {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            namespace Sample.External;
+            public static class Cache
+            {
+                public static bool TryRemove<T>(T value) => false;
+            }
+            """);
         await AnalyzeAsync($$"""
-            public HeroReadModel[] Read()
+            public HeroReadModel[] Read(ConcurrentDictionary<int, HeroReadModel?> external, ICollection<KeyValuePair<int, HeroReadModel?>> externalEntries)
             {
                 var items = {{Sorted}}.ToArray();
                 var cache = new ConcurrentDictionary<int, HeroReadModel?>();
@@ -147,6 +186,6 @@ public sealed partial class ReadQueriesTests
 
                 public override int GetHashCode() => 0;
             }
-            """);
+            """, references: reference);
     }
 }

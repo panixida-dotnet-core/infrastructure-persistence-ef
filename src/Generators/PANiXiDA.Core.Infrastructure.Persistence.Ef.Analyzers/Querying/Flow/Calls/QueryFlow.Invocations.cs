@@ -122,6 +122,7 @@ internal sealed partial class QueryFlow
         ApplyStoredInvocationComparers(call, state, exceptional);
         UpdateSequentialCollectionState(call, state);
         ApplyConcurrentDictionaryWrite(call, state, exceptional);
+        ApplyConcurrentDictionaryPairRemoval(call, state, exceptional);
         ApplyPriorityQueueCall(call, state, exceptional);
         if (evaluator.ReferencedDictionary(call) is { } lookup && call.Argument(QueryParameterNames.Key) is { } lookupKey)
         {

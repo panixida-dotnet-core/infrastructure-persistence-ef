@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
@@ -38,6 +39,14 @@ internal sealed partial class QueryFlow
         if (target is IPropertyReferenceOperation indexer)
         {
             AssignDictionaryIndexer(indexer, value, state, input, exceptional);
+        }
+        else if (target is IFlowCaptureReferenceOperation capture)
+        {
+            foreach (var captured in input.GetOrigins(capture.Id).OfType<IPropertyReferenceOperation>().Where(property =>
+                evaluator.IsConcurrentDictionary(property.Property.ContainingType)))
+            {
+                AssignDictionaryIndexer(captured, value, state, input, exceptional);
+            }
         }
 
         if (value is not null && evaluator.HasReferenceElements)

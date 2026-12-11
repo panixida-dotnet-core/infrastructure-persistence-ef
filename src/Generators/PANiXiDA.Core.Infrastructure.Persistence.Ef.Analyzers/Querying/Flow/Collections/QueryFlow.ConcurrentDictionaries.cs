@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
@@ -43,14 +44,14 @@ internal sealed partial class QueryFlow
     private void ApplyConcurrentDictionaryWrite(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var method = call.Method;
-        if (method.Name is not (nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.GetOrAdd) or nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.TryAdd) or nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.TryUpdate))
+        if (method.Name is not (nameof(ConcurrentDictionary<,>.GetOrAdd) or nameof(ConcurrentDictionary<,>.TryAdd) or nameof(ConcurrentDictionary<,>.TryUpdate))
             || !evaluator.IsConcurrentDictionary(method.ContainingType))
         {
             return;
         }
 
-        var owners = evaluator.InputOrigins(call.Receiver, state).DefaultIfEmpty(call.Receiver!).ToImmutableHashSet();
-        var update = method.Name == nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.TryUpdate);
+        var owners = ConcurrentDictionaryOwners(call, state);
+        var update = method.Name == nameof(ConcurrentDictionary<,>.TryUpdate);
         if (update)
         {
             var stored = ReadConcurrentDictionaryValues(owners, state);
@@ -59,7 +60,7 @@ internal sealed partial class QueryFlow
                 return;
             }
 
-            ApplyConcurrentDictionaryValueComparison(call, stored, state, exceptional);
+            ApplyConcurrentDictionaryUpdateComparison(call, stored, state, exceptional);
         }
 
         var value = call.Argument(update ? QueryParameterNames.NewValue : ValueParameter);
@@ -72,7 +73,10 @@ internal sealed partial class QueryFlow
         }
     }
 
-    private void ApplyConcurrentDictionaryValueComparison(QueryValue.InvocationTarget call, QueryValue.CallbackArgument stored,
+    private ImmutableHashSet<IOperation> ConcurrentDictionaryOwners(QueryValue.InvocationTarget call, QueryState state) =>
+        evaluator.InputOrigins(call.Receiver, state).DefaultIfEmpty(call.Receiver!).ToImmutableHashSet();
+
+    private void ApplyConcurrentDictionaryUpdateComparison(QueryValue.InvocationTarget call, QueryValue.CallbackArgument stored,
         QueryState state, QueryState? exceptional)
     {
         var comparison = call.Argument(ComparisonValueParameter)!;
@@ -83,8 +87,48 @@ internal sealed partial class QueryFlow
 
         var methods = evaluator.DefaultValueEqualityComparers(call.Method.ContainingType.TypeArguments[1]);
         var targets = DefaultComparerTargets(call.Receiver!, methods, stored, CallbackValue(comparison, state), state);
+        ApplyConditionalValueComparison(call.Operation, state, targets, exceptional);
+    }
+
+    private void ApplyConcurrentDictionaryPairRemoval(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
+    {
+        if (ConcurrentDictionaryPairRemovalType(call, state) is not { } dictionary)
+        {
+            return;
+        }
+
+        var stored = ReadConcurrentDictionaryValues(ConcurrentDictionaryOwners(call, state), state);
+        if ((stored.Origins.IsEmpty && stored.Evidence == QueryGuarantees.Both) || AllOriginsNull(stored.Origins))
+        {
+            return;
+        }
+
+        var methods = evaluator.DefaultValueEqualityComparers(dictionary.TypeArguments[1]);
+        var values = evaluator.InputOrigins(call.Argument(0), state)
+            .Where(pair => !HasNullValue(evaluator.PairKey(pair) ?? pair, state))
+            .Select(evaluator.PairValue).OfType<IArgumentOperation>()
+            .Where(value => !HasNullValue(value, state));
+        var targets = values.SelectMany(value => DefaultComparerTargets(call.Receiver!, methods, CallbackValue(value, state), stored, state));
+        ApplyConditionalValueComparison(call.Operation, state, targets, exceptional);
+    }
+
+    private INamedTypeSymbol? ConcurrentDictionaryPairRemovalType(QueryValue.InvocationTarget call, QueryState state)
+    {
+        var method = call.Method;
+        if (method is { Name: nameof(ConcurrentDictionary<,>.TryRemove), Parameters.Length: 1 })
+        {
+            return evaluator.IsConcurrentDictionary(method.ContainingType) ? method.ContainingType : null;
+        }
+
+        return method is { Name: nameof(ICollection<>.Remove), ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Collections_Generic_ICollection_T }
+            && evaluator.ExactReceiverType(call.Receiver!, state) is { } type && evaluator.IsConcurrentDictionary(type) ? type : null;
+    }
+
+    private void ApplyConditionalValueComparison(IOperation call, QueryState state,
+        IEnumerable<(IOperation? Target, Callback Callback)> targets, QueryState? exceptional)
+    {
         var noMatchingKey = state.Copy();
-        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        ApplyCallbackTargets(call, state, targets, count: 1, exceptional);
         state.Intersect(noMatchingKey);
     }
 
