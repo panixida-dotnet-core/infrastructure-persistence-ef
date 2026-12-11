@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
@@ -139,9 +137,10 @@ internal sealed partial class QueryFlow
 
         ApplyPackedStringValues(values, state, (arguments, path) =>
         {
-            foreach (var argument in arguments)
+            foreach (var alternatives in arguments.Values)
             {
-                ApplyStringConversion(call.Operation, argument, path, exceptional);
+                ApplyFormattingAlternatives(alternatives, path,
+                    (argument, input) => ApplyStringConversion(call.Operation, argument, input, exceptional));
             }
         });
     }
@@ -180,32 +179,6 @@ internal sealed partial class QueryFlow
         else if (evaluator.CanRepresentElement(element))
         {
             state.InvalidateElementOrdering(evaluator.ElementCollectionOrigins(values, state));
-        }
-    }
-
-    private void ApplyPackedStringValues(IOperation packed, QueryState state, Action<ImmutableArray<IOperation>, QueryState> apply)
-    {
-        var paths = evaluator.InputOrigins(packed, state).Select(origin =>
-        {
-            var path = state.Copy();
-            switch (origin)
-            {
-                case IArrayCreationOperation { Initializer: { } initializer }:
-                    apply(initializer.ElementValues, path);
-                    break;
-                case ICollectionExpressionOperation collection when collection.Elements.All(element => element is not ISpreadOperation):
-                    apply(collection.Elements, path);
-                    break;
-                default:
-                    path.InvalidateElementOrdering(evaluator.ElementCollectionOrigins([origin], path));
-                    break;
-            }
-
-            return path;
-        });
-        if (Merge(paths) is { } merged)
-        {
-            state.ReplaceWith(merged);
         }
     }
 }

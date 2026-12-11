@@ -14,6 +14,7 @@ internal static class QueryParameterNames
     internal const string Element = "element";
     internal const string ElementSelector = "elementSelector";
     internal const string Format = "format";
+    internal const string Func = "func";
     internal const string Index = "index";
     internal const string Items = "items";
     internal const string Key = "key";
@@ -23,6 +24,7 @@ internal static class QueryParameterNames
     internal const string Other = "other";
     internal const string Priority = "priority";
     internal const string Seed = "seed";
+    internal const string SeedSelector = "seedSelector";
     internal const string Source = "source";
     internal const string State = "state";
     internal const string ValueFactory = "valueFactory";

@@ -11,8 +11,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryValue
 {
-    private const string FuncParameter = "func";
-
     internal bool IsEagerCallbackApi(IMethodSymbol method)
     {
         var type = method.ContainingType;
@@ -63,6 +61,20 @@ internal sealed partial class QueryValue
         if (callbackParameter.Name == ResultSelectorParameter && (IsFlatteningProjection(call.Method) || IsDeferredGrouping(call.Method)))
         {
             return ResultSelectorArguments(call, argument, state);
+        }
+
+        if (IsKeyedAggregate(call.Method))
+        {
+            if (callbackParameter.Name == QueryParameterNames.SeedSelector)
+            {
+                var key = new KeyedCollectionKeys(call.Operation);
+                return [new CallbackArgument(state.Get(key), state.GetOrigins(key))];
+            }
+
+            if (callbackParameter.Name == QueryParameterNames.Func)
+            {
+                return [new CallbackArgument(state.Get(call.Operation), state.GetOrigins(call.Operation)), ElementArgument(call.Source, state)];
+            }
         }
 
         return CollectionCallbackArguments(call, callbackParameter, signature, state);
@@ -125,7 +137,7 @@ internal sealed partial class QueryValue
         var sequences = inputs.Where(input => IsLinqSequence(input.Type))
             .Select(input => (Type: (INamedTypeSymbol)input.Type, input.Source))
             .ToArray();
-        var aggregates = IsAggregate(method) && callbackParameter.Name == FuncParameter;
+        var aggregates = IsAggregate(method) && callbackParameter.Name == QueryParameterNames.Func;
         return [.. signature.Parameters.Select(parameter => BindSequenceCallbackArgument(parameter, call, state, sequences, aggregates))];
     }
 

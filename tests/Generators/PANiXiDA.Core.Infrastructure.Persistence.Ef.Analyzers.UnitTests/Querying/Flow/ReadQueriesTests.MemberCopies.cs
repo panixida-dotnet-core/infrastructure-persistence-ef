@@ -2,6 +2,63 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed partial class ReadQueriesTests
 {
+    [Theory(DisplayName = "A synthesized record copy follows the base copy constructor chain")]
+    [InlineData("_ = new Touch() with { };", "Holder.Model.SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("_ = new Touch() with { };", "", "")]
+    [InlineData("try { _ = new Touch() with { }; } catch (InvalidOperationException) { }",
+        "Holder.Model.SortKey = int.MaxValue; throw new InvalidOperationException();", "PEF021")]
+    public async Task BaseRecordCopyEffects(string operation, string constructor, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{operation}}
+                return items;
+            }
+            """, expected, $$"""
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal record BaseTouch
+            {
+                public BaseTouch() { }
+                protected BaseTouch(BaseTouch other) { {{constructor}} }
+            }
+            internal record IntermediateTouch : BaseTouch;
+            internal sealed record Touch : IntermediateTouch;
+            """);
+    }
+
+    [Theory(DisplayName = "A generated derived copy retains nested shared members and respects the base copy constructor")]
+    [InlineData("copy.Derived.Model.SortKey++;", "PEF021")]
+    [InlineData("copy.BaseModel.SortKey++;", "")]
+    public async Task BaseRecordCopyMemberOrigins(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var source = new DerivedHolder { BaseModel = items[0], Derived = (items[0], 0) };
+                var copy = source with { };
+                {{operation}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal record BaseHolder
+            {
+                public BaseHolder() { }
+                protected BaseHolder(BaseHolder source) => BaseModel = new();
+                public HeroReadModel BaseModel { get; init; } = new();
+            }
+            internal sealed record DerivedHolder : BaseHolder
+            {
+                public (HeroReadModel Model, int Tag) Derived { get; init; }
+            }
+            """);
+    }
+
     [Theory(DisplayName = "Anonymous properties preserve each initializer's evidence and reference origins")]
     [InlineData("var holder = new { Model = items[0] }; holder.Model.SortKey++; return items;", "PEF021")]
     [InlineData("var holder = new { Inner = new { Model = items[0] } }; holder.Inner.Model.SortKey++; return items;", "PEF021")]

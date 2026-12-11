@@ -34,7 +34,7 @@ internal sealed partial class QueryFlow
         if ((call.Argument(QueryParameterNames.Args) ?? call.Argument(ArgParameter)) is not { } packed)
         {
             var arguments = new[] { call.Argument(QueryParameterNames.Arg0), call.Argument(QueryParameterNames.Arg1), call.Argument(QueryParameterNames.Arg2) }.OfType<IOperation>().ToImmutableArray();
-            ApplyCompositeArguments(arguments, state, invocation);
+            ApplyCompositeArguments(new PackedStringArguments(arguments), state, invocation);
             return;
         }
 
@@ -51,15 +51,17 @@ internal sealed partial class QueryFlow
         internal QueryValue.CompositeFormatPlan Format { get; } = format;
     }
 
-    private void ApplyCompositeArguments(ImmutableArray<IOperation> arguments, QueryState path, CompositeFormatting invocation)
+    private void ApplyCompositeArguments(PackedStringArguments arguments, QueryState path, CompositeFormatting invocation)
     {
         if (!invocation.Format.IsKnown)
         {
-            foreach (var argument in arguments)
+            foreach (var alternatives in arguments.Values)
             {
                 var aligned = path.Copy();
-                ApplyCompositeArgument(argument, aligned, invocation, allowsSpan: false);
-                ApplyCompositeArgument(argument, path, invocation, allowsSpan: true);
+                ApplyFormattingAlternatives(alternatives, aligned,
+                    (argument, input) => ApplyCompositeArgument(argument, input, invocation, allowsSpan: false));
+                ApplyFormattingAlternatives(alternatives, path,
+                    (argument, input) => ApplyCompositeArgument(argument, input, invocation, allowsSpan: true));
                 path.Intersect(aligned);
             }
 
@@ -68,10 +70,8 @@ internal sealed partial class QueryFlow
 
         foreach (var (index, allowsSpan) in invocation.Format.Items)
         {
-            if (index < arguments.Length)
-            {
-                ApplyCompositeArgument(arguments[index], path, invocation, allowsSpan);
-            }
+            ApplyFormattingAlternatives(arguments.At(index), path,
+                (argument, input) => ApplyCompositeArgument(argument, input, invocation, allowsSpan));
         }
     }
 

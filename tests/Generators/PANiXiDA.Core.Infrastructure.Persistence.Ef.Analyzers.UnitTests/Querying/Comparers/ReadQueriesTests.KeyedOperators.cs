@@ -2,6 +2,24 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed partial class ReadQueriesTests
 {
+    [Theory(DisplayName = "AggregateBy uses the seed and returned accumulator while enumerating each group")]
+    [InlineData("_ = new[] { 0 }.AggregateBy(x => x, items[0], (acc, _) => { acc.SortKey++; return acc; }).ToArray();", "PEF021")]
+    [InlineData("_ = new[] { 0 }.AggregateBy(x => x, items[0], (acc, _) => { acc.SortKey++; return acc; });", "")]
+    [InlineData("_ = new[] { 0, 0 }.AggregateBy(x => x, new HeroReadModel(), (acc, _) => { acc.SortKey++; return items[0]; }).ToArray();", "PEF021")]
+    [InlineData("_ = new[] { 0 }.AggregateBy(x => x, _ => items[0], (acc, _) => { acc.SortKey++; return acc; }).ToArray();", "PEF021")]
+    [InlineData("_ = Array.Empty<int>().AggregateBy(x => x, items[0], (acc, _) => { acc.SortKey++; return acc; }).ToArray();", "")]
+    public async Task AggregateByAccumulatorEffects(string operation, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                {{operation}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
     [Theory(DisplayName = "Keyed materializers dispatch comparison using the keys returned by the selector")]
     [InlineData("_ = items.ToDictionary(item => item);", "if (SortKey == 1) SortKey = int.MaxValue;", "", "PEF021")]
     [InlineData("_ = items.ToDictionary(keySelector: item => item, elementSelector: _ => 0, comparer: null);", "SortKey++;", "", "PEF021")]

@@ -29,6 +29,11 @@ internal sealed partial class QueryFlow
 
     private bool ApplyCallbackEffects(QueryValue.InvocationTarget call, QueryState state, int? count, QueryState? exceptional = null)
     {
+        if (evaluator.IsKeyedAggregate(call.Method))
+        {
+            return ApplyKeyedAccumulatorCallbacks(call, state, count, exceptional);
+        }
+
         var pipeline = DescribeCallbackPipeline(call);
         if (pipeline.Aggregates)
         {

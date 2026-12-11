@@ -13,9 +13,9 @@ internal sealed partial class QueryFlow
         var effects = evaluator.InputOrigins(call.Argument(ActionsParameter), state).Select(group =>
         {
             var input = state.Copy();
-            var callbacks = input.DelegateElements(group).SelectMany(element => input.GetOrigins(element)).Distinct()
+            var callbacks = input.ArrayElements(group).SelectMany(element => input.GetOrigins(element)).Distinct()
                 .Select(target => (Target: (IOperation?)target, Callback: default(Callback)));
-            var count = DelegateArrayLength(group) == 1 ? (int?)1 : null;
+            var count = ArrayValueLength(group) == 1 ? (int?)1 : null;
             ApplyCallbackTargets(call.Operation, input, callbacks, count, exceptional);
             return input;
         });

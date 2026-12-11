@@ -70,6 +70,8 @@ internal sealed partial class QueryValue
     internal bool IsDeferredGrouping(IMethodSymbol method) => method.Name == nameof(Enumerable.GroupBy)
         && (PersistenceSymbols.IsDefinition(method.ContainingType, module.Type(QueryMetadataNames.Enumerable)) || IsAsyncLinq(method.ContainingType));
 
+    internal bool IsKeyedAggregate(IMethodSymbol method) => IsLinq(method.ContainingType) && method.Name == AggregateByMember;
+
     internal ITypeSymbol? KeyedEqualityType(InvocationTarget call)
     {
         var method = call.Method;

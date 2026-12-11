@@ -17,11 +17,13 @@ internal sealed partial class QueryState
             || member.Instance is ObjectMember parent && BelongsTo(parent, instance);
     }
 
-    internal void CopyMemberValues(IEnumerable<object> sources, object instance, QueryState? input = null, bool replaces = true)
+    internal void CopyMemberValues(IEnumerable<object> sources, object instance, QueryState? input = null, bool replaces = true,
+        INamedTypeSymbol? declaringType = null)
     {
         input ??= this;
         var owners = sources.ToImmutableHashSet();
         var members = input._values.Keys.OfType<ObjectMember>()
+            .Where(member => declaringType is null || SymbolEqualityComparer.Default.Equals(RootMemberType(member), declaringType.OriginalDefinition))
             .Select(member => (Source: member, Target: CopyMemberSlot(member, owners, instance)))
             .Where(member => member.Target.HasValue)
             .GroupBy(member => member.Target.GetValueOrDefault(), member => member.Source);
@@ -32,7 +34,7 @@ internal sealed partial class QueryState
             return (Target: group.Key, Evidence: group.Count() == owners.Count ? evidence : QueryGuarantees.None, Origins: origins);
         }).ToArray();
 
-        if (replaces)
+        if (replaces && declaringType is null)
         {
             ForgetMemberValues(instance);
         }
@@ -42,6 +44,16 @@ internal sealed partial class QueryState
             Assign(Target, replaces ? Evidence : Get(Target) & Evidence,
                 replaces ? Origins : GetOrigins(Target).Union(Origins));
         }
+    }
+
+    private static INamedTypeSymbol RootMemberType(ObjectMember member)
+    {
+        while (member.Instance is ObjectMember parent)
+        {
+            member = parent;
+        }
+
+        return member.Symbol.ContainingType!.OriginalDefinition;
     }
 
     private static ObjectMember? CopyMemberSlot(ObjectMember member, ImmutableHashSet<object> owners, object destination)

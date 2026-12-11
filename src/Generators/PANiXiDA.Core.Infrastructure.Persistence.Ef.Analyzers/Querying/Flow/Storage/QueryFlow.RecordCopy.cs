@@ -14,37 +14,35 @@ internal sealed partial class QueryFlow
         var dispatched = dispatches && evaluator.ExactReceiverType(source, state) is { } receiver
             ? QueryValue.VirtualImplementation(receiver, clone) : null;
         var type = (dispatched ?? clone).ContainingType;
-        var opaqueCopy = dispatches && dispatched is null;
+        state.ForgetMemberValues(call);
+        var copied = ApplyRecordCopyConstructor(type, call, source, state, exceptional);
+        if (!copied || (dispatches && dispatched is null))
+        {
+            InvalidateExposedValue(source, state);
+        }
+    }
+
+    private bool ApplyRecordCopyConstructor(INamedTypeSymbol type, IInvocationOperation call, IOperation source,
+        QueryState state, QueryState? exceptional)
+    {
         var constructor = type.InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.Length == 1
             && candidate.Parameters[0].RefKind == RefKind.None && SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, type));
         if (constructor is { IsImplicitlyDeclared: true })
         {
-            state.CopyMemberValues(evaluator.InputOrigins(source, state), call);
-        }
-        else
-        {
-            state.ForgetMemberValues(call);
-            QueryState? copied = null;
-            if (TryGetSourceBody(constructor, out var method, out var body))
-            {
-                copied = AnalyzeMethodEffects(body, method, call, state,
-                    inputs: new FunctionInputs(receiver: call, constructedMethod: constructor, valueArguments: [source]),
-                    exceptional: exceptional);
-            }
-
-            if (copied is null)
-            {
-                opaqueCopy = true;
-            }
-            else
-            {
-                state.ReplaceWith(copied);
-            }
+            var copiedBase = type.BaseType is not { IsRecord: true } baseType || ApplyRecordCopyConstructor(baseType, call, source, state, exceptional);
+            state.CopyMemberValues(evaluator.InputOrigins(source, state), call, declaringType: type);
+            return copiedBase;
         }
 
-        if (opaqueCopy)
+        if (!TryGetSourceBody(constructor, out var method, out var body)
+            || AnalyzeMethodEffects(body, method, call, state,
+                inputs: new FunctionInputs(receiver: call, constructedMethod: constructor, valueArguments: [source]),
+                exceptional: exceptional) is not { } copied)
         {
-            InvalidateExposedValue(source, state);
+            return false;
         }
+
+        state.ReplaceWith(copied);
+        return true;
     }
 }
