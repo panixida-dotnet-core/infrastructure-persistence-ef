@@ -12,9 +12,14 @@ internal sealed partial class QueryFlow
         internal IOperation Operation { get; } = operation;
     }
 
+    private readonly struct ConstructedLazyTarget(IOperation operation)
+    {
+        internal IOperation Operation { get; } = operation;
+    }
+
     private bool ApplyLazyInitialization(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
-        if (evaluator.LazyInitializationFactory(call) is not { } factory)
+        if (!evaluator.IsLazyInitialization(call))
         {
             return false;
         }
@@ -26,7 +31,7 @@ internal sealed partial class QueryFlow
         state.Assign(call.Operation, prior.Evidence, prior.Origins);
         if (initialized != true)
         {
-            ApplyLazyInitializationFactory(call, factory, target, flag, state, exceptional, initialized is null);
+            InitializeLazyTarget(call, target, flag, state, exceptional, initialized is null);
         }
 
         state.StoreSourceResult(call.Operation, state.Get(call.Operation), state.GetOrigins(call.Operation));
@@ -40,7 +45,9 @@ internal sealed partial class QueryFlow
             return false;
         }
 
-        return AllOriginsNonNull(evaluator.InputOrigins(target, state)) ? true : null;
+        var origins = evaluator.InputOrigins(target, state);
+        return AllOriginsNonNull(origins) || (!origins.IsEmpty && origins.All(origin => state.Get(new ConstructedLazyTarget(origin)) == QueryGuarantees.Both))
+            ? true : null;
     }
 
     private bool? LazyFlagInitialized(IArgumentOperation flag, QueryState state)
@@ -54,7 +61,7 @@ internal sealed partial class QueryFlow
         return KnownBooleanOutcome(origins);
     }
 
-    private void ApplyLazyInitializationFactory(QueryValue.InvocationTarget call, IArgumentOperation factory, IArgumentOperation target,
+    private void InitializeLazyTarget(QueryValue.InvocationTarget call, IArgumentOperation target,
         IArgumentOperation? flag, QueryState state, QueryState? exceptional, bool maySkip)
     {
         var skipped = maySkip ? state.Copy() : null;
@@ -65,11 +72,17 @@ internal sealed partial class QueryFlow
             ForgetReferenceArguments([syncLock], state);
         }
 
-        ApplyCallbackTargets(call.Operation, state, FactoryTargets(factory, [], state), count: 1, exceptional);
-        var origins = state.GetOrigins(call.Operation);
-        if (flag is null && !AllOriginsNonNull(origins))
+        if (call.Argument("valueFactory") is { } factory)
         {
-            exceptional?.Intersect(state);
+            ApplyCallbackTargets(call.Operation, state, FactoryTargets(factory, [], state), count: 1, exceptional);
+            if (flag is null && !AllOriginsNonNull(state.GetOrigins(call.Operation)))
+            {
+                exceptional?.Intersect(state);
+            }
+        }
+        else
+        {
+            ConstructLazyTarget(call, flag, state, exceptional);
         }
 
         ApplyLazyCompareExchange(call.Operation, compareExchange, state);
@@ -83,6 +96,22 @@ internal sealed partial class QueryFlow
         {
             state.Assign(new InitializedLazyFlag(call.Operation), QueryGuarantees.Both, []);
             WriteFrameworkOutput(flag.Value, QueryGuarantees.None, [call.Operation], state);
+        }
+    }
+
+    private void ConstructLazyTarget(QueryValue.InvocationTarget call, IArgumentOperation? flag, QueryState state, QueryState? exceptional)
+    {
+        var operation = call.Operation;
+        state.Assign(operation, QueryGuarantees.None, [operation]);
+        state.StoreSourceResult(operation, QueryGuarantees.None, [operation]);
+        if (evaluator.ResolveTypeParameter(call.Method.TypeArguments[0]) is INamedTypeSymbol type)
+        {
+            state.ReplaceWith(AnalyzeDefaultConstruction(type, operation, state.Copy(), exceptional));
+        }
+
+        if (flag is null)
+        {
+            state.Assign(new ConstructedLazyTarget(operation), QueryGuarantees.Both, []);
         }
     }
 

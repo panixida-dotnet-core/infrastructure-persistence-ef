@@ -7885,6 +7885,130 @@ public sealed class ReadQueriesTests
             """, "PEF021", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
     }
 
+    [Theory(DisplayName = "LazyInitializer runs the default constructor only when initialization is needed")]
+    [InlineData("Touch? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target);", "PEF021")]
+    [InlineData("Touch? target = new Touch(0); _ = System.Threading.LazyInitializer.EnsureInitialized(ref target);", "")]
+    [InlineData("_ = System.Threading.LazyInitializer.EnsureInitialized(ref input);", "PEF021")]
+    [InlineData("_ = System.Threading.LazyInitializer.EnsureInitialized(ref external);", "")]
+    [InlineData("Touch? target = null; Holder.Model = new HeroReadModel(); _ = System.Threading.LazyInitializer.EnsureInitialized(ref target);"
+        + " Holder.Model = items[0]; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target);", "")]
+    [InlineData("Touch? target = null; var initialized = false; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync);", "PEF021")]
+    [InlineData("Touch? target = null; var initialized = true; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync);", "")]
+    public async Task LazyInitializerDefaultConstructor(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read<T>(Touch? input, T? external) where T : class
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal static class Holder { public static HeroReadModel Model = null!; }
+            internal sealed class Touch
+            {
+                public Touch() => Holder.Model.SortKey = int.MaxValue;
+                public Touch(int _) { }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "LazyInitializer includes member initializers and exceptional constructor effects")]
+    public async Task LazyInitializerConstructorException()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                Touch? target = null;
+                try { _ = System.Threading.LazyInitializer.EnsureInitialized(ref target); }
+                catch (System.Reflection.TargetInvocationException) { return items; }
+                return {{Sorted}}.ToArray();
+            }
+            """, "PEF021", """
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal static class Holder { public static HeroReadModel Model = null!; }
+            internal sealed class Touch
+            {
+                public int Value { get; } = Change();
+                public Touch() => throw new InvalidOperationException();
+                private static int Change() => Holder.Model.SortKey = int.MaxValue;
+            }
+            """);
+    }
+
+    [Theory(DisplayName = "Priority queue reads retain the origins of stored elements")]
+    [InlineData("queue.Enqueue(items[0], 0); queue.Peek().SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); Func<HeroReadModel> peek = queue.Peek; peek().SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); queue.Dequeue().SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); if (queue.TryPeek(out var item, out _)) item.SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); if (queue.TryDequeue(out var item, out _)) item.SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); if (queue.Remove(items[0], out var item, out _)) item.SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); queue.DequeueEnqueue(new HeroReadModel(), 1).SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(items[0], 0); _ = queue.DequeueEnqueue(new HeroReadModel(), 1); queue.Peek().SortKey = int.MaxValue;", "")]
+    [InlineData("queue.Enqueue(items[0], 0); queue.EnqueueDequeue(new HeroReadModel(), 1).SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.EnqueueDequeue(items[0], 0).SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("queue.Enqueue(new HeroReadModel(), 0); queue.Peek().SortKey = int.MaxValue;", "")]
+    [InlineData("queue.Enqueue(items[0], 0); queue.Clear(); if (queue.TryPeek(out var item, out _)) item.SortKey = int.MaxValue;", "")]
+    [InlineData("var priorities = new PriorityQueue<int, HeroReadModel>(); priorities.Enqueue(0, items[0]);"
+        + " if (priorities.TryPeek(out _, out var item)) item.SortKey = int.MaxValue;", "PEF021")]
+    public async Task PriorityQueueElementReads(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var queue = new PriorityQueue<HeroReadModel, int>();
+                {{statements}}
+                return items;
+            }
+            """, expected, "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "Concurrent dictionary compares the stored value before an update")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryUpdate(0, items[1], new HeroReadModel());", "PEF021")]
+    [InlineData("cache[0] = new HeroReadModel(); _ = cache.TryUpdate(0, items[1], items[1]);", "")]
+    [InlineData("_ = cache.TryUpdate(0, items[1], items[1]);", "")]
+    [InlineData("cache[0] = null; _ = cache.TryUpdate(0, items[1], items[1]);", "")]
+    [InlineData("cache[0] = items[0]; _ = cache.TryUpdate(0, items[1], null);", "")]
+    [InlineData("var arrays = new ConcurrentDictionary<int, HeroReadModel[]> { [0] = items };"
+        + " _ = arrays.TryUpdate(0, items, items);", "")]
+    [InlineData("cache[0] = items[0]; Func<int, HeroReadModel?, HeroReadModel?, bool> update = cache.TryUpdate;"
+        + " _ = update(0, items[1], new HeroReadModel());", "PEF021")]
+    [InlineData("cache[0] = items[0]; try { _ = cache.TryUpdate(0, items[1], new HeroReadModel { SortKey = int.MinValue }); }"
+        + " catch (InvalidOperationException) { return items; } items = " + Sorted + ".ToArray();", "PEF021")]
+    public async Task ConcurrentDictionaryTryUpdateEquality(string statements, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var cache = new ConcurrentDictionary<int, HeroReadModel?>();
+                {{statements}}
+                return items;
+            }
+            """, expected, """
+            internal sealed partial record HeroReadModel
+            {
+                public int SortKey { get; set; }
+
+                public bool Equals(HeroReadModel? other)
+                {
+                    SortKey = int.MaxValue;
+                    if (other?.SortKey == int.MinValue) throw new InvalidOperationException();
+                    return false;
+                }
+
+                public override int GetHashCode() => 0;
+            }
+            """);
+    }
+
     [Theory(DisplayName = "LazyInitializer applies value factories only when the target may need initialization")]
     [InlineData(Sorted, "object? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
         + Project + "; return new object(); });", "PEF021")]

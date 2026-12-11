@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -14,6 +16,13 @@ internal sealed partial class QueryFlow
     private readonly struct PriorityQueueElements(IOperation queue)
     {
         internal IOperation Queue { get; } = queue;
+    }
+
+    private readonly struct PriorityQueueRead(QueryValue.CallbackArgument element, QueryValue.CallbackArgument priority, IArgumentOperation? output)
+    {
+        internal QueryValue.CallbackArgument Element { get; } = element;
+        internal QueryValue.CallbackArgument Priority { get; } = priority;
+        internal IArgumentOperation? Output { get; } = output;
     }
 
     private const int MaximumTrackedPriorityQueueSize = 3;
@@ -63,10 +72,71 @@ internal sealed partial class QueryFlow
         var hasInput = priority is not null && call.Parameter(priority)!.RefKind == RefKind.None;
         var incoming = hasInput ? (CallbackValue(call.Argument("element"), state), CallbackValue(priority, state))
             : ((QueryValue.CallbackArgument Element, QueryValue.CallbackArgument Priority)?)null;
+        var read = CapturePriorityQueueRead(call, owners, incoming?.Element, state);
         foreach (var owner in owners)
         {
             ApplyPriorityQueueOperation(call, owner, incoming, state, exceptional);
         }
+
+        if (read is { } result)
+        {
+            StorePriorityQueueRead(call, result, state);
+        }
+    }
+
+    private PriorityQueueRead? CapturePriorityQueueRead(QueryValue.InvocationTarget call, ImmutableHashSet<IOperation> owners,
+        QueryValue.CallbackArgument? incoming, QueryState state)
+    {
+        var method = call.Method.Name;
+        var output = method switch
+        {
+            "TryPeek" or "TryDequeue" => call.Argument("element"),
+            "Remove" => call.Argument("removedElement"),
+            _ => null
+        };
+        if (output is null && method is not ("Peek" or "Dequeue" or "DequeueEnqueue" or "EnqueueDequeue"))
+        {
+            return null;
+        }
+
+        var nonempty = owners.Where(owner => GetPriorityQueueSize(owner, state) != 0).ToArray();
+        var elements = ReadPriorityQueueValues(nonempty.Select(owner => (object)new PriorityQueueElements(owner)), state);
+        if (method == "EnqueueDequeue")
+        {
+            var offered = incoming!.Value;
+            elements = nonempty.Length == 0 && !owners.IsEmpty ? offered
+                : new QueryValue.CallbackArgument(elements.Evidence & offered.Evidence, elements.Origins.Union(offered.Origins));
+        }
+
+        var priorities = output is null ? default : ReadPriorityQueueValues(nonempty.Select(owner => (object)new KeyedCollectionKeys(owner)), state);
+        return new PriorityQueueRead(elements, priorities, output);
+    }
+
+    private static QueryValue.CallbackArgument ReadPriorityQueueValues(IEnumerable<object> slots, QueryState state)
+    {
+        var evidence = QueryGuarantees.Both;
+        var origins = ImmutableHashSet.CreateBuilder<IOperation>();
+        foreach (var slot in slots)
+        {
+            evidence &= state.Get(slot);
+            origins.UnionWith(state.GetOrigins(slot));
+        }
+
+        return new QueryValue.CallbackArgument(origins.Count == 0 ? QueryGuarantees.None : evidence, origins.ToImmutable());
+    }
+
+    private void StorePriorityQueueRead(QueryValue.InvocationTarget call, PriorityQueueRead result, QueryState state)
+    {
+        var element = result.Element;
+        if (result.Output is not { } output)
+        {
+            state.Assign(call.Operation, element.Evidence, element.Origins);
+            state.StoreSourceResult(call.Operation, element.Evidence, element.Origins);
+            return;
+        }
+
+        WriteFrameworkOutput(output.Value, element.Evidence, element.Origins, state);
+        WriteFrameworkOutput(call.Argument("priority")!.Value, result.Priority.Evidence, result.Priority.Origins, state);
     }
 
     private void ApplyPriorityQueueOperation(QueryValue.InvocationTarget call, IOperation owner,
@@ -94,6 +164,13 @@ internal sealed partial class QueryFlow
 
         if (incoming is { } value && (method == "Enqueue" || size != 0))
         {
+            if (method == "DequeueEnqueue" && size == 1)
+            {
+                state.Assign(new PriorityQueueElements(owner), value.Element.Evidence, value.Element.Origins);
+                state.Assign(new KeyedCollectionKeys(owner), value.Priority.Evidence, value.Priority.Origins);
+                return;
+            }
+
             RecordPriorityQueueEntry(owner, value.Element, value.Priority, state);
         }
     }

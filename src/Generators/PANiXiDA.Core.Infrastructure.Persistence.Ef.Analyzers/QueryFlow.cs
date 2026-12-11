@@ -2824,7 +2824,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             ApplyArrayMutation(invocation, effects, exceptional);
             ForgetReferenceArguments(call.Arguments, effects);
             ApplyInvocationEffects(invocation, effects, exceptional);
-            if (!BindCollectionReference(invocation, effects))
+            if (!BindCollectionReference(invocation, effects) && effects.GetSourceResult(call) is null)
             {
                 evaluator.StoreMethodGroupValue(invocation, effects);
             }
@@ -3017,7 +3017,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
     {
         ApplyStoredInvocationComparers(call, state, exceptional);
         UpdateSequentialCollectionState(call, state);
-        RecordConcurrentDictionaryWrite(call, state);
+        ApplyConcurrentDictionaryWrite(call, state, exceptional);
         ApplyPriorityQueueCall(call, state, exceptional);
         if (evaluator.ReferencedDictionary(call) is { } lookup && call.Argument("key") is { } lookupKey)
         {

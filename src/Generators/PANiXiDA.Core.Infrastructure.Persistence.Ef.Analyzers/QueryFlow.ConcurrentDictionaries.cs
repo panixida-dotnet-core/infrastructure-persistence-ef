@@ -35,7 +35,7 @@ internal sealed partial class QueryFlow
         return new QueryValue.CallbackArgument(evidence, origins.ToImmutable());
     }
 
-    private void RecordConcurrentDictionaryWrite(QueryValue.InvocationTarget call, QueryState state)
+    private void ApplyConcurrentDictionaryWrite(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
     {
         var method = call.Method;
         if (method.Name is not ("GetOrAdd" or "TryAdd" or "TryUpdate")
@@ -44,14 +44,43 @@ internal sealed partial class QueryFlow
             return;
         }
 
-        var value = call.Argument(method.Name == "TryUpdate" ? "newValue" : ValueParameter);
+        var owners = evaluator.InputOrigins(call.Receiver, state).DefaultIfEmpty(call.Receiver!).ToImmutableHashSet();
+        var update = method.Name == "TryUpdate";
+        if (update)
+        {
+            var stored = ReadConcurrentDictionaryValues(owners, state);
+            if (stored.Origins.IsEmpty && stored.Evidence == QueryGuarantees.Both)
+            {
+                return;
+            }
+
+            ApplyConcurrentDictionaryValueComparison(call, stored, state, exceptional);
+        }
+
+        var value = call.Argument(update ? "newValue" : ValueParameter);
         if (value is not null)
         {
-            foreach (var owner in evaluator.InputOrigins(call.Receiver, state))
+            foreach (var owner in owners)
             {
                 RecordConcurrentDictionaryValue(owner, CallbackValue(value, state), state);
             }
         }
+    }
+
+    private void ApplyConcurrentDictionaryValueComparison(QueryValue.InvocationTarget call, QueryValue.CallbackArgument stored,
+        QueryState state, QueryState? exceptional)
+    {
+        var comparison = call.Argument("comparisonValue")!;
+        if (AllOriginsNull(stored.Origins) || HasNullValue(comparison, state))
+        {
+            return;
+        }
+
+        var methods = evaluator.DefaultValueEqualityComparers(call.Method.ContainingType.TypeArguments[1]);
+        var targets = DefaultComparerTargets(call.Receiver!, methods, stored, CallbackValue(comparison, state), state);
+        var noMatchingKey = state.Copy();
+        ApplyCallbackTargets(call.Operation, state, targets, count: 1, exceptional);
+        state.Intersect(noMatchingKey);
     }
 
     private static void RecordConcurrentDictionaryValue(IOperation owner, QueryValue.CallbackArgument value, QueryState state)
