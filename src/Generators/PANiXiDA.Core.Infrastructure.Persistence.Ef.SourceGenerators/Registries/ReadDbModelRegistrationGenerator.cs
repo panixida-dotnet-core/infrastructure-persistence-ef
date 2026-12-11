@@ -17,14 +17,14 @@ public sealed class ReadDbModelRegistrationGenerator : IIncrementalGenerator
     private const string ModelSuffix = "ReadDbModel";
 
     private static readonly DiagnosticDescriptor InaccessibleModel = new(
-        "PANEFSG005", "Read model registration requires accessible types",
+        "PEF105", "Read model registration requires accessible types",
         "Read model '{0}' must be accessible from generated code; use an internal or public type instead of a private, protected or file-local type",
-        "ReadDbModelRegistration", DiagnosticSeverity.Error, true);
+        "PEf", DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor OpenGenericModel = new(
-        "PANEFSG006", "Read model registration requires closed types",
+        "PEF106", "Read model registration requires closed types",
         "Read model '{0}' cannot be registered as an open generic type; make the generic base abstract and declare a concrete non-generic model",
-        "ReadDbModelRegistration", DiagnosticSeverity.Error, true);
+        "PEf", DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete read models in the consuming project.

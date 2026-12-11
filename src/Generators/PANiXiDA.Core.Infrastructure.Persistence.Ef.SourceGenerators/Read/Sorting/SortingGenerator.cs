@@ -14,30 +14,30 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
 [Generator(LanguageNames.CSharp)]
 public sealed class SortingGenerator : IIncrementalGenerator
 {
-    private const string DiagnosticCategory = "Sorting";
+    private const string DiagnosticCategory = "PEf";
 
     private static readonly DiagnosticDescriptor PartialSorting = new(
-        "PANEFSG001", "Sorting requires a partial sorting class",
+        "PEF101", "Sorting requires a partial sorting class",
         "Sorting type '{0}' and its containing types must be partial to generate sorting",
         DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor ConcreteModel = new(
-        "PANEFSG002", "Sorting requires a concrete projection",
+        "PEF102", "Sorting requires a concrete projection",
         "Sorting type '{0}' must implement exactly one IReadModelSorting contract with a concrete projected model",
         DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor FieldCollision = new(
-        "PANEFSG003", "Sorting field names are ambiguous",
+        "PEF103", "Sorting field names are ambiguous",
         "Projected model '{0}' contains sorting paths that differ only by case: '{1}'",
         DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor InvalidEnumerationMapping = new(
-        "PANEFSG008", "Invalid enumeration sorting mapping",
+        "PEF108", "Invalid enumeration sorting mapping",
         "Enumeration mapping '{0}' must be a static readonly field for '{1}' initialized with a lambda that selects a public string property directly; the concrete enumeration type must expose a public string DisplayName",
         DiagnosticCategory, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor DuplicateEnumerationMapping = new(
-        "PANEFSG009", "Duplicate enumeration sorting mapping",
+        "PEF109", "Duplicate enumeration sorting mapping",
         "Enumeration mappings '{0}' and '{1}' both select the property '{2}'",
         DiagnosticCategory, DiagnosticSeverity.Error, true);
 

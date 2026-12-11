@@ -15,9 +15,9 @@ public sealed class EntityConfigurationRegistrationGenerator : IIncrementalGener
     private const string RegistryName = "PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries.EntityConfigurationRegistry";
 
     private static readonly DiagnosticDescriptor InaccessibleConfiguration = new(
-        "PANEFSG007", "Entity configuration registration requires accessible types",
+        "PEF107", "Entity configuration registration requires accessible types",
         "Entity configuration '{0}' and its entity types must be accessible from generated code; use internal or public types instead of private, protected or file-local types",
-        "EntityConfigurationRegistration", DiagnosticSeverity.Error, true);
+        "PEf", DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete entity configurations in the consuming project.

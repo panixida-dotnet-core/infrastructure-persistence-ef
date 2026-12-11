@@ -54,7 +54,7 @@ public sealed class ReadDbModelRegistrationGeneratorTests
     [InlineData("file class Container { public class Model : ReadDbModel<int> { } }")]
     public void Generate_RejectsInaccessibleModels(string source)
     {
-        Compile(source, "PANEFSG005");
+        Compile(source, "PEF105");
     }
 
     [Theory(DisplayName = "Read model generator diagnoses open generic models")]
@@ -62,7 +62,7 @@ public sealed class ReadDbModelRegistrationGeneratorTests
     [InlineData("public class Container<T> { public class Model : ReadDbModel<int> { } }")]
     public void Generate_RejectsOpenGenericModels(string source)
     {
-        Compile(source, "PANEFSG006");
+        Compile(source, "PEF106");
     }
 
     [Fact(DisplayName = "Read model generator supports nested internal types and escaped identifiers")]
@@ -197,7 +197,9 @@ public sealed class ReadDbModelRegistrationGeneratorTests
         }
         else
         {
-            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expectedDiagnostic);
+            var diagnostic = diagnostics.Should().ContainSingle(item => item.Id == expectedDiagnostic).Subject;
+            diagnostic.Descriptor.Category.Should().Be("PEf");
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         }
 
         return (driver.GetRunResult().Results.Single(), output);

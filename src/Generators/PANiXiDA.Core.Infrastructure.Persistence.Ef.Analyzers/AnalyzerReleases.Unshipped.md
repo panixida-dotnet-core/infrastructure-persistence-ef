@@ -2,27 +2,27 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-PEFPERSISTENCE001 | PEfPersistence | Warning | Write repository name
-PEFPERSISTENCE002 | PEfPersistence | Warning | Read repository name
-PEFPERSISTENCE003 | PEfPersistence | Warning | Write repository location
-PEFPERSISTENCE004 | PEfPersistence | Warning | Read repository location
-PEFPERSISTENCE005 | PEfPersistence | Warning | Read model component name and file
-PEFPERSISTENCE006 | PEfPersistence | Warning | Read model component declaration
-PEFPERSISTENCE007 | PEfPersistence | Warning | Read model component slice
-PEFPERSISTENCE008 | PEfPersistence | Warning | Read model sorting and mapper location
-PEFPERSISTENCE009 | PEfPersistence | Warning | Read database model suffix
-PEFPERSISTENCE010 | PEfPersistence | Warning | Read database model location
-PEFPERSISTENCE011 | PEfPersistence | Warning | Auditable configuration location
-PEFPERSISTENCE012 | PEfPersistence | Warning | Entity configuration location
-PEFPERSISTENCE013 | PEfPersistence | Warning | Auditable configuration store names
-PEFPERSISTENCE014 | PEfPersistence | Warning | Entity configuration store names
-PEFPERSISTENCE015 | PEfPersistence | Warning | Read DbContext name and location
-PEFPERSISTENCE016 | PEfPersistence | Warning | Write DbContext name and location
-PEFPERSISTENCE017 | PEfPersistence | Warning | Migration and snapshot location
-PEFPERSISTENCE018 | PEfPersistence | Warning | Repository sealing
-PEFPERSISTENCE019 | PEfPersistence | Warning | Domain length constant
-PEFPERSISTENCE020 | PEfPersistence | Warning | Read database model navigations
-PEFPERSISTENCE021 | PEfPersistence | Warning | Read repository result sorting
-PEFPERSISTENCE022 | PEfPersistence | Warning | Read repository result mapping
-PEFPERSISTENCE023 | PEfPersistence | Warning | Npgsql ILike substring arguments
-PEFPERSISTENCE024 | PEfPersistence | Warning | Npgsql ILike null guard
+PEF001 | PEf | Warning | Write repository name
+PEF002 | PEf | Warning | Read repository name
+PEF003 | PEf | Warning | Write repository location
+PEF004 | PEf | Warning | Read repository location
+PEF005 | PEf | Warning | Read model component name and file
+PEF006 | PEf | Warning | Read model component declaration
+PEF007 | PEf | Warning | Read model component slice
+PEF008 | PEf | Warning | Read model sorting and mapper location
+PEF009 | PEf | Warning | Read database model suffix
+PEF010 | PEf | Warning | Read database model location
+PEF011 | PEf | Warning | Auditable configuration location
+PEF012 | PEf | Warning | Entity configuration location
+PEF013 | PEf | Warning | Auditable configuration store names
+PEF014 | PEf | Warning | Entity configuration store names
+PEF015 | PEf | Warning | Read DbContext name and location
+PEF016 | PEf | Warning | Write DbContext name and location
+PEF017 | PEf | Warning | Migration and snapshot location
+PEF018 | PEf | Warning | Repository sealing
+PEF019 | PEf | Warning | Domain length constant
+PEF020 | PEf | Warning | Read database model navigations
+PEF021 | PEf | Warning | Read repository result sorting
+PEF022 | PEf | Warning | Read repository result mapping
+PEF023 | PEf | Warning | Npgsql ILike substring arguments
+PEF024 | PEf | Warning | Npgsql ILike null guard

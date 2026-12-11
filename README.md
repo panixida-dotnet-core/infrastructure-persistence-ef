@@ -60,7 +60,7 @@ panixida_ef.layout = true
 panixida_ef.ef_mapping = true
 panixida_ef.query = true
 panixida_ef.ilike = true
-dotnet_analyzer_diagnostic.category-pefpersistence.severity = error
+dotnet_analyzer_diagnostic.category-pef.severity = error
 ```
 
 - `layout` checks repository, read model, EF configuration, and DbContext
@@ -79,8 +79,9 @@ dotnet_analyzer_diagnostic.category-pefpersistence.severity = error
 - `ilike` checks Npgsql substring search arguments and redundant null guards
   in the enabled source files.
 
-The [release tracking file](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
-lists the `PEFPERSISTENCE` diagnostic IDs in the `PEfPersistence` category.
+The `PEf` category includes [architecture rules](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
+`PEF001`–`PEF024` and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md)
+`PEF101`–`PEF109`.
 Code fixes support Solution Fix All for sealing eligible internal types,
 renaming eligible internal types already in the expected file, and naming
 arguments on an existing Npgsql `ILike` call.

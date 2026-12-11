@@ -15,9 +15,9 @@ public sealed class RepositoryRegistrationGenerator : IIncrementalGenerator
     private const string RegistryName = "PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries.RepositoryRegistry";
 
     private static readonly DiagnosticDescriptor InaccessibleRepository = new(
-        "PANEFSG004", "Repository registration requires accessible types",
+        "PEF104", "Repository registration requires accessible types",
         "Repository type or contract '{0}' must be accessible from generated code; use an internal or public type instead of a private, protected or file-local type",
-        "RepositoryRegistration", DiagnosticSeverity.Error, true);
+        "PEf", DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete repository implementations in the consuming project.

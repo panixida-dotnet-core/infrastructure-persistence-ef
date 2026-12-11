@@ -206,7 +206,7 @@ public sealed class EntityConfigurationRegistrationGeneratorTests
             {
                 public void Configure(EntityTypeBuilder<Entity> builder) { }
             }
-            """ + source, "PANEFSG007");
+            """ + source, "PEF107");
     }
 
     [Fact(DisplayName = "Entity configuration generator supports escaped names and empty assemblies")]
@@ -309,7 +309,9 @@ public sealed class EntityConfigurationRegistrationGeneratorTests
         }
         else
         {
-            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expectedDiagnostic);
+            var diagnostic = diagnostics.Should().ContainSingle(item => item.Id == expectedDiagnostic).Subject;
+            diagnostic.Descriptor.Category.Should().Be("PEf");
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         }
 
         return (driver.GetRunResult().Results.Single(), output);

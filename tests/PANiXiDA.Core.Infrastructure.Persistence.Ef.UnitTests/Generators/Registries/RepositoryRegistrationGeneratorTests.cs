@@ -59,7 +59,7 @@ public sealed class RepositoryRegistrationGeneratorTests
     [InlineData("file class Repository : ReadBase<int>, IContract { }")]
     public void Generate_RejectsInaccessibleImplementations(string implementation)
     {
-        Generate("public interface IContract : IReadRepository<int> { } " + implementation, "PANEFSG004");
+        Generate("public interface IContract : IReadRepository<int> { } " + implementation, "PEF104");
     }
 
     [Fact(DisplayName = "Repository generator supports nested internal classes and escaped identifiers")]
@@ -259,7 +259,9 @@ public sealed class RepositoryRegistrationGeneratorTests
         }
         else
         {
-            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expectedDiagnostic);
+            var diagnostic = diagnostics.Should().ContainSingle(item => item.Id == expectedDiagnostic).Subject;
+            diagnostic.Descriptor.Category.Should().Be("PEf");
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         }
 
         return (driver.GetRunResult().Results.Single(), output);

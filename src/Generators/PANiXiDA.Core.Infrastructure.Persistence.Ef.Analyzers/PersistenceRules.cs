@@ -109,6 +109,6 @@ internal static class PersistenceRules
 
     private static DiagnosticDescriptor Create(string id, string title)
     {
-        return new DiagnosticDescriptor(id, title, "{0}", "PEfPersistence", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+        return new DiagnosticDescriptor(id, title, "{0}", "PEf", DiagnosticSeverity.Warning, isEnabledByDefault: true);
     }
 }

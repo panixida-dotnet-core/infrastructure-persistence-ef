@@ -58,8 +58,8 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "Repository names preserve irregular plurals and layout checks the project-relative path")]
     [InlineData("Child", "Children", "ChildrenRepository", "Children", true, "")]
-    [InlineData("Hero", "Heroes", "HeroRepository", "Hero", false, "PEFPERSISTENCE001,PEFPERSISTENCE003,PEFPERSISTENCE018")]
-    [InlineData("Hero", "Heroes", "HeroesRepository", "Hero", true, "PEFPERSISTENCE003")]
+    [InlineData("Hero", "Heroes", "HeroRepository", "Hero", false, "PEF001,PEF003,PEF018")]
+    [InlineData("Hero", "Heroes", "HeroesRepository", "Hero", true, "PEF003")]
     public async Task Repositories(string aggregate, string feature, string name, string folder, bool seal, string expected)
     {
         var source = $$"""
@@ -102,7 +102,8 @@ public sealed class LayoutTests
                     public Task<bool> AnyAsync(CancellationToken ct) => Task.FromResult(false);
                 }
                 """)], ["layout"], references: s_domain.Value);
-        var name = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE001");
+        var name = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEF001");
+        Assert.Equal("PEf", name.Descriptor.Category);
 
         Assert.Empty(name.Properties);
     }
@@ -129,7 +130,7 @@ public sealed class LayoutTests
                     Task<Child?> IRepository<HeroId, Child>.GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Child?>(null);
                 }
                 """)], ["layout"], references: s_domain.Value);
-        var names = diagnostics.Where(diagnostic => diagnostic.Id == "PEFPERSISTENCE001").ToArray();
+        var names = diagnostics.Where(diagnostic => diagnostic.Id == "PEF001").ToArray();
 
         Assert.Equal(2, names.Length);
         Assert.All(names, diagnostic => Assert.Empty(diagnostic.Properties));
@@ -137,9 +138,9 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "Read adapter names follow the sibling domain and closed repository contract")]
     [InlineData("HeroesReadRepository", "Heroes", "IHeroesReadRepository", true, "")]
-    [InlineData("LegacyReadRepository", "Heroes", "IHeroesReadRepository", true, "PEFPERSISTENCE002")]
-    [InlineData("HeroesReadRepository", "Characters", "IHeroesReadRepository", true, "PEFPERSISTENCE004")]
-    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", true, "PEFPERSISTENCE002")]
+    [InlineData("LegacyReadRepository", "Heroes", "IHeroesReadRepository", true, "PEF002")]
+    [InlineData("HeroesReadRepository", "Characters", "IHeroesReadRepository", true, "PEF004")]
+    [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", true, "PEF002")]
     [InlineData("HeroesReadRepository", "Heroes", "IReadRepository", false, "")]
     public async Task ReadRepository(string typeName, string feature, string contract, bool domain, string expected)
     {
@@ -161,8 +162,8 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "The database model identifies the aggregate of an EF read repository")]
     [InlineData("HeroReadDbModel", "", "")]
-    [InlineData("Hero", "PEFPERSISTENCE009", "")]
-    [InlineData("RenamedDbModel", "PEFPERSISTENCE009", "PEFPERSISTENCE002")]
+    [InlineData("Hero", "PEF009", "")]
+    [InlineData("RenamedDbModel", "PEF009", "PEF002")]
     public async Task RepositoryDatabaseFeature(string type, string suffix, string adapter)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
@@ -183,15 +184,15 @@ public sealed class LayoutTests
                 internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                     : ReadDbContext<GameReadDbContext>(options);
                 """)], ["layout"], references: s_domain.Value);
-        Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PEFPERSISTENCE002" or "PEFPERSISTENCE004").Select(diagnostic => diagnostic.Id)));
-        Assert.Equal(suffix, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id == "PEFPERSISTENCE009").Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PEF002" or "PEF004").Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(suffix, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id == "PEF009").Select(diagnostic => diagnostic.Id)));
     }
 
     [Theory(DisplayName = "DbContext class names and namespaces are checked against the project module")]
     [InlineData("GameReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "")]
-    [InlineData("OldReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "PEFPERSISTENCE015")]
-    [InlineData("GameWriteDbContext", "Write", "Persistence", "Persistence.Core", "PEFPERSISTENCE016")]
-    [InlineData("GameWriteDbContext", "Write", "Persistence/Core", "Persistence.Setup", "PEFPERSISTENCE016")]
+    [InlineData("OldReadDbContext", "Read", "Persistence/Core", "Persistence.Core", "PEF015")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence", "Persistence.Core", "PEF016")]
+    [InlineData("GameWriteDbContext", "Write", "Persistence/Core", "Persistence.Setup", "PEF016")]
     public async Task Contexts(string typeName, string mode, string folder, string @namespace, string expected)
     {
         var interceptors = mode == "Write" ? ", System.Collections.Generic.IEnumerable<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor> interceptors" : "";
@@ -208,11 +209,11 @@ public sealed class LayoutTests
     }
 
     [Theory(DisplayName = "Auditable and plain entity configurations have distinct diagnostics")]
-    [InlineData(true, "Outside/Config.cs", "PEFPERSISTENCE011,PEFPERSISTENCE013")]
-    [InlineData(false, "Outside/Config.cs", "PEFPERSISTENCE012,PEFPERSISTENCE014")]
-    [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PEFPERSISTENCE013")]
-    [InlineData(true, "Persistence/Features/Children/Write/Config.cs", "PEFPERSISTENCE011,PEFPERSISTENCE013")]
-    [InlineData(false, "Persistence/Features/Children/Write/Config.cs", "PEFPERSISTENCE012,PEFPERSISTENCE014")]
+    [InlineData(true, "Outside/Config.cs", "PEF011,PEF013")]
+    [InlineData(false, "Outside/Config.cs", "PEF012,PEF014")]
+    [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PEF013")]
+    [InlineData(true, "Persistence/Features/Children/Write/Config.cs", "PEF011,PEF013")]
+    [InlineData(false, "Persistence/Features/Children/Write/Config.cs", "PEF012,PEF014")]
     [InlineData(false, "Outside/Config.Designer.cs", "")]
     public async Task ConfigurationPlacement(bool auditable, string path, string expected)
     {
@@ -243,16 +244,16 @@ public sealed class LayoutTests
                 public int HeroId { get; init; }
             }
             """)], ["layout", "ef_mapping"], references: s_domain.Value);
-        Assert.Equal(["PEFPERSISTENCE009", "PEFPERSISTENCE010", "PEFPERSISTENCE020"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEF009", "PEF010", "PEF020"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
     [Theory(DisplayName = "Aggregate location matches a single directory and namespace pair")]
     [InlineData("Heroes", "Heroes", true, "")]
-    [InlineData("Children", "Heroes", true, "PEFPERSISTENCE010")]
-    [InlineData("Heroes", "Children", true, "PEFPERSISTENCE010")]
+    [InlineData("Children", "Heroes", true, "PEF010")]
+    [InlineData("Heroes", "Children", true, "PEF010")]
     [InlineData("Children", "Children", true, "")]
     [InlineData("Children", "Heroes", false, "")]
-    [InlineData("Children", "Unrecognized", false, "PEFPERSISTENCE010")]
+    [InlineData("Children", "Unrecognized", false, "PEF010")]
     public async Task AggregateLocationPair(string folder, string featureNamespace, bool projectDirectory, string expected)
     {
         var options = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: projectDirectory);
@@ -290,7 +291,7 @@ public sealed class LayoutTests
             """;
         var files = new[] { ("/workspace/linked/GameReadDbContext.cs", source) };
         var withProjectRoot = await PersistenceWorkspace.AnalyzeAsync(files, ["layout"]);
-        Assert.Equal(["PEFPERSISTENCE015"], withProjectRoot.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEF015"], withProjectRoot.Select(diagnostic => diagnostic.Id));
 
         var metadataOnly = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false);
         Assert.Empty(await PersistenceWorkspace.AnalyzeConfiguredAsync(files, metadataOnly));
@@ -313,7 +314,7 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "Migration placement checks generated source and snapshots")]
     [InlineData("Persistence/Core/Migrations", true, "")]
-    [InlineData("Obsolete/Migrations", true, "PEFPERSISTENCE017,PEFPERSISTENCE017")]
+    [InlineData("Obsolete/Migrations", true, "PEF017,PEF017")]
     [InlineData("Obsolete/Migrations", false, "")]
     [InlineData("obj/Persistence/Migrations", true, "")]
     [InlineData("bin/Persistence/Migrations", true, "")]
@@ -345,8 +346,8 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "A common Application model uses Read Common and sorters require a colocated matching mapper")]
     [InlineData("Common", false, "")]
-    [InlineData("Common", true, "PEFPERSISTENCE008")]
-    [InlineData("Details", false, "PEFPERSISTENCE007,PEFPERSISTENCE007")]
+    [InlineData("Common", true, "PEF008")]
+    [InlineData("Details", false, "PEF007,PEF007")]
     public async Task Components(string folder, bool wrongMapper, string expected)
     {
         var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
@@ -381,8 +382,8 @@ public sealed class LayoutTests
                     }
                     """)
             ], ["layout"], references: [application, s_domain.Value]);
-        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEFPERSISTENCE010").Select(diagnostic => diagnostic.Id)));
-        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE010");
+        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEF010").Select(diagnostic => diagnostic.Id)));
+        Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEF010");
     }
 
     [Theory(DisplayName = "A partial sorter shares its mapper directory if any declaration is colocated")]
@@ -426,8 +427,8 @@ public sealed class LayoutTests
                     """)
             ], ["layout"], references: application);
 
-        Assert.Equal(expected, diagnostics.Count(diagnostic => diagnostic.Id == "PEFPERSISTENCE008"));
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE007"
+        Assert.Equal(expected, diagnostics.Count(diagnostic => diagnostic.Id == "PEF008"));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEF007"
             && diagnostic.Location.SourceTree!.FilePath.Contains("/Other/", StringComparison.Ordinal));
     }
 
@@ -522,9 +523,9 @@ public sealed class LayoutTests
     }
 
     [Theory(DisplayName = "Invalid component declarations are diagnosed even when they are non-concrete")]
-    [InlineData("internal abstract class", "PEFPERSISTENCE006")]
-    [InlineData("internal readonly struct", "PEFPERSISTENCE006")]
-    [InlineData("internal class", "PEFPERSISTENCE006")]
+    [InlineData("internal abstract class", "PEF006")]
+    [InlineData("internal readonly struct", "PEF006")]
+    [InlineData("internal class", "PEF006")]
     public async Task ComponentShape(string declaration, string expected)
     {
         var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
@@ -549,14 +550,14 @@ public sealed class LayoutTests
     [Theory(DisplayName = "Mapper placement checks the Application model and mapped database aggregate")]
     [InlineData("Sample.Game.Application.Heroes.Read.Details", "HeroReadDbModel", "")]
     [InlineData("Sample.Game.Application.Heroes.Read.Browse.Details", "HeroReadDbModel", "")]
-    [InlineData("Sample.Game.Application", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes.Read", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes.Write.Details", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes.Common.Views", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Features.Heroes.Read.Details", "HeroReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes.Read.Details", "OrphanReadDbModel", "PEFPERSISTENCE007")]
-    [InlineData("Sample.Game.Application.Heroes.Read.Details", "ChildReadDbModel", "PEFPERSISTENCE007")]
+    [InlineData("Sample.Game.Application", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes.Read", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes.Write.Details", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes.Common.Views", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Features.Heroes.Read.Details", "HeroReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "OrphanReadDbModel", "PEF007")]
+    [InlineData("Sample.Game.Application.Heroes.Read.Details", "ChildReadDbModel", "PEF007")]
     public async Task MapperSliceAndAggregate(string modelNamespace, string databaseType, string expected)
     {
         var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", $$"""
@@ -575,12 +576,12 @@ public sealed class LayoutTests
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{databaseType}}> input) => throw new System.Exception();
                 }
                 """)], ["layout"], references: [application, s_domain.Value]);
-        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEFPERSISTENCE010").Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEF010").Select(diagnostic => diagnostic.Id)));
     }
 
     [Theory(DisplayName = "A model with a matching namespace must also belong to the sibling Application assembly")]
     [InlineData("Sample.Game.Application", "")]
-    [InlineData("Sample.Other.Application", "PEFPERSISTENCE007")]
+    [InlineData("Sample.Other.Application", "PEF007")]
     public async Task MapperModelAssembly(string assembly, string expected)
     {
         var application = PersistenceWorkspace.CompileReference(assembly, """
@@ -625,15 +626,15 @@ public sealed class LayoutTests
                 }
                 """)], ["layout"], compile: false, references: application);
 
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEFPERSISTENCE007");
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEF007");
     }
 
     [Theory(DisplayName = "Length constants in another module must belong to the same product")]
     [InlineData("Sample.Other.Domain", "Sample.Game.Infrastructure", "")]
-    [InlineData("External.Other.Domain", "Sample.Game.Infrastructure", "PEFPERSISTENCE019")]
-    [InlineData("Sample.Other.Shared", "Sample.Game.Infrastructure", "PEFPERSISTENCE019")]
+    [InlineData("External.Other.Domain", "Sample.Game.Infrastructure", "PEF019")]
+    [InlineData("Sample.Other.Shared", "Sample.Game.Infrastructure", "PEF019")]
     [InlineData("Game.Domain", "Game.Infrastructure", "")]
-    [InlineData("External.Game.Domain", "Game.Infrastructure", "PEFPERSISTENCE019")]
+    [InlineData("External.Game.Domain", "Game.Infrastructure", "PEF019")]
     public async Task LengthConstantAssembly(string assembly, string infrastructure, string expected)
     {
         var domain = PersistenceWorkspace.CompileReference(assembly, """
@@ -655,9 +656,9 @@ public sealed class LayoutTests
     }
 
     [Theory(DisplayName = "EF naming and length checks bind actual methods and public domain constants")]
-    [InlineData("HeroName.MaxLength", true, "PEFPERSISTENCE014,PEFPERSISTENCE014,PEFPERSISTENCE014")]
-    [InlineData("Other.MaxLength", true, "PEFPERSISTENCE014,PEFPERSISTENCE014,PEFPERSISTENCE014,PEFPERSISTENCE019")]
-    [InlineData("40", false, "PEFPERSISTENCE019")]
+    [InlineData("HeroName.MaxLength", true, "PEF014,PEF014,PEF014")]
+    [InlineData("Other.MaxLength", true, "PEF014,PEF014,PEF014,PEF019")]
+    [InlineData("40", false, "PEF019")]
     public async Task Configuration(string limit, bool explicitNames, string expected)
     {
         var storeNames = explicitNames ? """
@@ -720,10 +721,10 @@ public sealed class LayoutTests
     }
 
     [Theory(DisplayName = "EF convention-builder length arguments are checked even when the source annotation argument is omitted")]
-    [InlineData("40", "PEFPERSISTENCE019")]
+    [InlineData("40", "PEF019")]
     [InlineData("HeroName.MaxLength", "")]
-    [InlineData("null", "PEFPERSISTENCE019")]
-    [InlineData("fromDataAnnotation: true, maxLength: 40", "PEFPERSISTENCE019")]
+    [InlineData("null", "PEF019")]
+    [InlineData("fromDataAnnotation: true, maxLength: 40", "PEF019")]
     [InlineData("fromDataAnnotation: true, maxLength: HeroName.MaxLength", "")]
     public async Task ConventionPropertyLength(string arguments, string expected)
     {
@@ -801,7 +802,7 @@ public sealed class LayoutTests
 
     [Theory(DisplayName = "An intra-module aggregate foreign key requires nullable and inverse navigations")]
     [InlineData("HeroReadDbModel?", "ICollection<ChildReadDbModel>", "")]
-    [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PEFPERSISTENCE020,PEFPERSISTENCE020")]
+    [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PEF020,PEF020")]
     public async Task Navigations(string reference, string collection, string expected)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""
@@ -839,15 +840,15 @@ public sealed class LayoutTests
             }
             """)], ["layout"], references: domain);
 
-        Assert.Equal("PEFPERSISTENCE010", Assert.Single(diagnostics).Id);
+        Assert.Equal("PEF010", Assert.Single(diagnostics).Id);
     }
 
     [Theory(DisplayName = "Navigation checks resolve one accessible reference and one matching collection")]
     [InlineData("public HeroReadDbModel? Hero { get; }", "")]
-    [InlineData("public HeroReadDbModel? Hero { get; } public HeroReadDbModel? OtherHero { get; }", "PEFPERSISTENCE020")]
-    [InlineData("public static HeroReadDbModel? Hero { get; }", "PEFPERSISTENCE020")]
-    [InlineData("internal HeroReadDbModel? Hero { get; }", "PEFPERSISTENCE020")]
-    [InlineData("public HeroReadDbModel? this[int index] => null;", "PEFPERSISTENCE020")]
+    [InlineData("public HeroReadDbModel? Hero { get; } public HeroReadDbModel? OtherHero { get; }", "PEF020")]
+    [InlineData("public static HeroReadDbModel? Hero { get; }", "PEF020")]
+    [InlineData("internal HeroReadDbModel? Hero { get; }", "PEF020")]
+    [InlineData("public HeroReadDbModel? this[int index] => null;", "PEF020")]
     public async Task AccessibleNavigations(string properties, string expected)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""

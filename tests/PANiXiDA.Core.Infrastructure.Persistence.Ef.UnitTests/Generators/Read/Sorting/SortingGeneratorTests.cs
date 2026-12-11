@@ -29,7 +29,7 @@ public sealed class SortingGeneratorTests
             }
             """;
 
-        var result = Generate(source, expectedDiagnostic: "PANEFSG008");
+        var result = Generate(source, expectedDiagnostic: "PEF108");
 
         result.GeneratedSources.Should().BeEmpty();
     }
@@ -66,7 +66,7 @@ public sealed class SortingGeneratorTests
 
                 public static SortingParameters DefaultSorting { get; } = SortingParameters.None;
             }
-            """, expectedDiagnostic: "PANEFSG008");
+            """, expectedDiagnostic: "PEF108");
 
         result.GeneratedSources.Should().BeEmpty();
     }
@@ -90,7 +90,7 @@ public sealed class SortingGeneratorTests
 
                 public static SortingParameters DefaultSorting => SortingParameters.None;
             }
-            """, expectedDiagnostic: "PANEFSG008");
+            """, expectedDiagnostic: "PEF108");
 
         result.GeneratedSources.Should().BeEmpty();
     }
@@ -139,7 +139,7 @@ public sealed class SortingGeneratorTests
 
                 public static SortingParameters DefaultSorting { get; } = SortingParameters.None;
             }
-            """, expectedDiagnostic: "PANEFSG009");
+            """, expectedDiagnostic: "PEF109");
 
         result.GeneratedSources.Should().BeEmpty();
     }
@@ -378,9 +378,9 @@ public sealed class SortingGeneratorTests
     }
 
     [Theory(DisplayName = "Sorting generator reports unsupported sorting type declarations")]
-    [InlineData("public class Sorting", "Model", "PANEFSG001")]
-    [InlineData("public partial class Sorting<T>", "T", "PANEFSG002")]
-    [InlineData("file partial class Sorting", "Model", "PANEFSG001")]
+    [InlineData("public class Sorting", "Model", "PEF101")]
+    [InlineData("public partial class Sorting<T>", "T", "PEF102")]
+    [InlineData("file partial class Sorting", "Model", "PEF101")]
     public void Generate_ReportsInvalidSorting(string declaration, string projection, string diagnostic)
     {
         var result = Generate($$"""
@@ -403,7 +403,7 @@ public sealed class SortingGeneratorTests
             {
                 public static SortingParameters DefaultSorting { get; } = SortingParameters.None;
             }
-            """, "PANEFSG003");
+            """, "PEF103");
     }
 
     [Fact(DisplayName = "Sorting generator permits a custom sorting implementation without partial")]
@@ -502,7 +502,7 @@ public sealed class SortingGeneratorTests
             {
                 public static SortingParameters DefaultSorting { get; } = SortingParameters.None;
             }
-            """, "PANEFSG002");
+            """, "PEF102");
     }
 
     [Fact(DisplayName = "Sorting generator ignores abstract sorting types and unrelated contracts")]
@@ -548,7 +548,7 @@ public sealed class SortingGeneratorTests
             public record Model;
             public record Other;
             public partial class Sorting : IReadModelSorting<Model>, IReadModelSorting<Other> { }
-            """, "PANEFSG002");
+            """, "PEF102");
     }
 
     [Fact(DisplayName = "Sorting requires the consumer to implement DefaultSorting")]
@@ -607,7 +607,9 @@ public sealed class SortingGeneratorTests
         }
         else
         {
-            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expectedDiagnostic);
+            var diagnostic = diagnostics.Should().ContainSingle(item => item.Id == expectedDiagnostic).Subject;
+            diagnostic.Descriptor.Category.Should().Be("PEf");
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
         }
 
         return driver.GetRunResult().Results.Single();
