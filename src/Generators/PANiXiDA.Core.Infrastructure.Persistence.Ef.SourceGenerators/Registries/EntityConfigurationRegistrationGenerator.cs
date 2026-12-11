@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 
 /// <summary>
@@ -15,9 +17,9 @@ public sealed class EntityConfigurationRegistrationGenerator : IIncrementalGener
     private const string RegistryName = "PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries.EntityConfigurationRegistry";
 
     private static readonly DiagnosticDescriptor InaccessibleConfiguration = new(
-        "PEF107", "Entity configuration registration requires accessible types",
+        PersistenceDiagnosticIds.InaccessibleConfigurationRegistrationType, "Entity configuration registration requires accessible types",
         "Entity configuration '{0}' and its entity types must be accessible from generated code; use internal or public types instead of private, protected or file-local types",
-        "PEf", DiagnosticSeverity.Error, true);
+        PersistenceDiagnosticIds.Category, DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete entity configurations in the consuming project.
@@ -38,7 +40,7 @@ public sealed class EntityConfigurationRegistrationGenerator : IIncrementalGener
     private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol?> candidates, Compilation compilation)
     {
         var registry = compilation.GetTypeByMetadataName(RegistryName);
-        var contract = compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.IEntityTypeConfiguration`1");
+        var contract = compilation.GetTypeByMetadataName(PersistenceMetadataNames.Configuration);
         if (registry is null || contract is null)
         {
             return;

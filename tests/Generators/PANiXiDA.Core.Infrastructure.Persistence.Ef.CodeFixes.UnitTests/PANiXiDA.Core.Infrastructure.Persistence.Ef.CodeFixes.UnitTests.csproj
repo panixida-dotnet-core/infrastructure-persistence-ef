@@ -15,7 +15,7 @@
         <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.csproj" />
         <ProjectReference Include="../../../src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.csproj" />
         <ProjectReference Include="../../../src/PANiXiDA.Core.Infrastructure.Persistence.Ef/PANiXiDA.Core.Infrastructure.Persistence.Ef.csproj" />
-        <Compile Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/PersistenceWorkspace.cs" Link="PersistenceWorkspace.cs" />
+        <Compile Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/Workspace/PersistenceWorkspace.cs" Link="PersistenceWorkspace.cs" />
         <Using Include="Xunit" />
     </ItemGroup>
 </Project>

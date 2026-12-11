@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 
 /// <summary>
@@ -15,9 +17,9 @@ public sealed class RepositoryRegistrationGenerator : IIncrementalGenerator
     private const string RegistryName = "PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries.RepositoryRegistry";
 
     private static readonly DiagnosticDescriptor InaccessibleRepository = new(
-        "PEF104", "Repository registration requires accessible types",
+        PersistenceDiagnosticIds.InaccessibleRepositoryRegistrationType, "Repository registration requires accessible types",
         "Repository type or contract '{0}' must be accessible from generated code; use an internal or public type instead of a private, protected or file-local type",
-        "PEf", DiagnosticSeverity.Error, true);
+        PersistenceDiagnosticIds.Category, DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete repository implementations in the consuming project.
@@ -38,8 +40,8 @@ public sealed class RepositoryRegistrationGenerator : IIncrementalGenerator
     private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol?> candidates, Compilation compilation)
     {
         var registry = compilation.GetTypeByMetadataName(RegistryName);
-        var writeContract = compilation.GetTypeByMetadataName("PANiXiDA.Core.Domain.Abstractions.IRepository`2");
-        var readContract = compilation.GetTypeByMetadataName("PANiXiDA.Core.Application.Persistence.IReadRepository`1");
+        var writeContract = compilation.GetTypeByMetadataName(PersistenceMetadataNames.Repository);
+        var readContract = compilation.GetTypeByMetadataName(PersistenceMetadataNames.ReadRepository);
         if (registry is null || writeContract is null || readContract is null)
         {
             return;

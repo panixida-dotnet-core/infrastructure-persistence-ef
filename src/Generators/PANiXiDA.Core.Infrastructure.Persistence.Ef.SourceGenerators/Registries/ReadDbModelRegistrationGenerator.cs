@@ -5,6 +5,8 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared;
+
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 
 /// <summary>
@@ -14,17 +16,16 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Registries;
 public sealed class ReadDbModelRegistrationGenerator : IIncrementalGenerator
 {
     private const string RegistryName = "PANiXiDA.Core.Infrastructure.Persistence.Ef.Registries.ReadDbModelRegistry";
-    private const string ModelSuffix = "ReadDbModel";
 
     private static readonly DiagnosticDescriptor InaccessibleModel = new(
-        "PEF105", "Read model registration requires accessible types",
+        PersistenceDiagnosticIds.InaccessibleReadDbModelRegistrationType, "Read model registration requires accessible types",
         "Read model '{0}' must be accessible from generated code; use an internal or public type instead of a private, protected or file-local type",
-        "PEf", DiagnosticSeverity.Error, true);
+        PersistenceDiagnosticIds.Category, DiagnosticSeverity.Error, true);
 
     private static readonly DiagnosticDescriptor OpenGenericModel = new(
-        "PEF106", "Read model registration requires closed types",
+        PersistenceDiagnosticIds.OpenReadDbModelRegistrationType, "Read model registration requires closed types",
         "Read model '{0}' cannot be registered as an open generic type; make the generic base abstract and declare a concrete non-generic model",
-        "PEf", DiagnosticSeverity.Error, true);
+        PersistenceDiagnosticIds.Category, DiagnosticSeverity.Error, true);
 
     /// <summary>
     /// Registers discovery of concrete read models in the consuming project.
@@ -45,8 +46,8 @@ public sealed class ReadDbModelRegistrationGenerator : IIncrementalGenerator
     private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol?> candidates, Compilation compilation)
     {
         var registry = compilation.GetTypeByMetadataName(RegistryName);
-        var readModel = compilation.GetTypeByMetadataName("PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel`1");
-        var auditableModel = compilation.GetTypeByMetadataName("PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.AuditableReadDbModel`1");
+        var readModel = compilation.GetTypeByMetadataName(PersistenceMetadataNames.ReadDbModel);
+        var auditableModel = compilation.GetTypeByMetadataName(PersistenceMetadataNames.AuditableReadDbModel);
         if (registry is null || readModel is null || auditableModel is null)
         {
             return;
@@ -110,8 +111,8 @@ public sealed class ReadDbModelRegistrationGenerator : IIncrementalGenerator
     private static void AppendRegistration(StringBuilder source, INamedTypeSymbol model, bool isAuditable)
     {
         var modelName = model.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        var tableName = model.Name.EndsWith(ModelSuffix, StringComparison.Ordinal)
-            ? model.Name.Substring(0, model.Name.Length - ModelSuffix.Length)
+        var tableName = model.Name.EndsWith(PersistenceConventions.ReadDbModelSuffix, StringComparison.Ordinal)
+            ? model.Name.Substring(0, model.Name.Length - PersistenceConventions.ReadDbModelSuffix.Length)
             : model.Name;
 
         source.AppendLine("        {")

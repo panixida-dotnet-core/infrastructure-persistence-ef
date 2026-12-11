@@ -11,5 +11,6 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+        <ProjectReference Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.csproj" />
     </ItemGroup>
 </Project>

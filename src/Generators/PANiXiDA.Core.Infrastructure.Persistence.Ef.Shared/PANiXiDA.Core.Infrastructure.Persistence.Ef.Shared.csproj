@@ -10,5 +10,6 @@
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators" />
     </ItemGroup>
 </Project>
