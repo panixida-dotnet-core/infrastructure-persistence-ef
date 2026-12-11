@@ -11,7 +11,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal sealed partial class QueryValue
 {
-    private const string BodyParameter = "body";
     private const string FuncParameter = "func";
 
     internal bool IsEagerCallbackApi(IMethodSymbol method)
@@ -86,7 +85,7 @@ internal sealed partial class QueryValue
         }
 
         if (call.Method.Name == nameof(System.Threading.Tasks.Parallel.ForEach) && IsSynchronousParallel(call.Method)
-            && callbackParameter.Name == BodyParameter && call.Argument(QueryParameterNames.Source) is { } parallelSource)
+            && callbackParameter.Name == QueryParameterNames.Body && call.Argument(QueryParameterNames.Source) is { } parallelSource)
         {
             var element = ElementArgument(parallelSource, state);
             return [.. signature.Parameters.Select(parameter => parameter.Ordinal == 0 ? element : new CallbackArgument(QueryGuarantees.None, []))];

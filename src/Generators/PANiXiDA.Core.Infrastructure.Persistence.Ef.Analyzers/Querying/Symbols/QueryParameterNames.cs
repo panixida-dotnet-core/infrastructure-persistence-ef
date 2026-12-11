@@ -6,6 +6,7 @@ internal static class QueryParameterNames
     internal const string Arg1 = "arg1";
     internal const string Arg2 = "arg2";
     internal const string Args = "args";
+    internal const string Body = "body";
     internal const string Collection = "collection";
     internal const string Comparer = "comparer";
     internal const string Count = "count";

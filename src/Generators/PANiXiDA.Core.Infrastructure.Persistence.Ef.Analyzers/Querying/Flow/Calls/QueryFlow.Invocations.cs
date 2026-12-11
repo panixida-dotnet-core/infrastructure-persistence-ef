@@ -170,6 +170,11 @@ internal sealed partial class QueryFlow
             return;
         }
 
+        if (ApplyThreadLocalParallelLoop(call, state, exceptional))
+        {
+            return;
+        }
+
         if (evaluator.IsCancellationRegistration(call.Method))
         {
             ApplyCancellationRegistration(call, state, exceptional);
