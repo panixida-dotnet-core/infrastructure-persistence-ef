@@ -7823,6 +7823,134 @@ public sealed class ReadQueriesTests
             """);
     }
 
+    [Theory(DisplayName = "Priority queue removal uses equality on the searched and stored elements")]
+    [InlineData("queue.Enqueue(new Touch(), 0); _ = queue.Remove(new Touch(), out _, out _);", "Holder.Model.SortKey++;", "PEF021")]
+    [InlineData("_ = queue.Remove(new Touch(), out _, out _);", "Holder.Model.SortKey++;", "")]
+    [InlineData("queue.Enqueue(new Touch(), 0); _ = queue.Remove(new Touch { Model = items[0] }, out _, out _);",
+        "if (Model is { } item) item.SortKey++;", "PEF021")]
+    [InlineData("queue.Enqueue(new Touch { Model = items[0] }, 0); _ = queue.Remove(new Touch(), out _, out _);",
+        "if (other?.Model is { } item) item.SortKey++;", "PEF021")]
+    [InlineData("queue.Enqueue(new Touch { Model = items[0] }, 0); _ = queue.Remove(new Touch(), out _, out _);",
+        "if (Model is { } item) item.SortKey++;", "")]
+    [InlineData("queue.EnqueueRange(new[] { (new Touch { Model = items[0] }, 0) }); _ = queue.Remove(new Touch(), out _, out _);",
+        "if (other?.Model is { } item) item.SortKey++;", "PEF021")]
+    [InlineData("queue.EnqueueRange(new[] { new Touch { Model = items[0] } }, 0); _ = queue.Remove(new Touch(), out _, out _);",
+        "if (other?.Model is { } item) item.SortKey++;", "PEF021")]
+    [InlineData("queue = new(new[] { (new Touch { Model = items[0] }, 0) }); _ = queue.Remove(new Touch(), out _, out _);",
+        "if (other?.Model is { } item) item.SortKey++;", "PEF021")]
+    [InlineData("queue.Enqueue(new Touch { Model = items[0] }, 0); _ = queue.Remove(null!, out _, out _, EqualityComparer<Touch>.Create((left, right) =>"
+        + " { if (right?.Model is { } item) item.SortKey++; return false; }));", "", "PEF021")]
+    [InlineData("queue.Enqueue(new Touch(), 0); _ = queue.Remove(null!, out _, out _);", "Holder.Model.SortKey++;", "")]
+    [InlineData("queue.Enqueue(null!, 0); _ = queue.Remove(new Touch(), out _, out _);", "Holder.Model.SortKey++;", "")]
+    [InlineData("queue.Enqueue(null!, 0); populate(queue); _ = queue.Remove(new Touch(), out _, out _);", "Holder.Model.SortKey++;", "PEF021")]
+    [InlineData("queue.Enqueue(new Touch(), 0); queue.Clear(); _ = queue.Remove(new Touch(), out _, out _);",
+        "Holder.Model.SortKey++;", "")]
+    [InlineData("queue.Enqueue(new Touch(), 0); try { _ = queue.Remove(new Touch(), out _, out _); } catch (InvalidOperationException) { return items; }"
+        + " return " + Sorted + ".ToArray();",
+        "if (Holder.Model.SortKey >= 0) { Holder.Model.SortKey++; throw new InvalidOperationException(); }", "PEF021")]
+    public async Task PriorityQueueRemovalEquality(string statements, string equality, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(Action<PriorityQueue<Touch, int>> populate)
+            {
+                var items = {{Sorted}}.ToArray();
+                Holder.Model = items[0];
+                var queue = new PriorityQueue<Touch, int>();
+                {{statements}}
+                return items;
+            }
+            """, expected, $$"""
+            internal static class Holder { internal static HeroReadModel Model = null!; }
+            internal sealed partial record HeroReadModel { public int SortKey { get; set; } }
+            internal sealed class Touch : IEquatable<Touch>
+            {
+                public HeroReadModel? Model { get; init; }
+                public bool Equals(Touch? other) { {{equality}} return false; }
+            }
+            """);
+    }
+
+    [Fact(DisplayName = "Priority queue removal uses an explicit comparer for array elements")]
+    public async Task PriorityQueueRemovalEqualityArray()
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read()
+            {
+                var items = {{Sorted}}.ToArray();
+                var queue = new PriorityQueue<int[], int>();
+                queue.Enqueue([0], 0);
+                _ = queue.Remove([0], out _, out _, EqualityComparer<int[]>.Create((_, _) => { items[0].SortKey++; return false; }));
+                return items;
+            }
+            """, "PEF021", "internal sealed partial record HeroReadModel { public int SortKey { get; set; } }");
+    }
+
+    [Theory(DisplayName = "LazyInitializer applies value factories only when the target may need initialization")]
+    [InlineData(Sorted, "object? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "PEF021")]
+    [InlineData(Sorted, "object? target = new object(); _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "")]
+    [InlineData(Sorted, "object? target = new int[1]; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "")]
+    [InlineData(Sorted, "object? target = new { Value = 1 }; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "")]
+    [InlineData(Sorted, "object? target = \"cached\"; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "")]
+    [InlineData(Sorted, "object? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target);", "")]
+    [InlineData(Sorted, "object? target = null; _ = Sample.External.Initializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return new object(); });", "")]
+    [InlineData(Project, "object? target = input; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Sorted + "; return new object(); });", "PEF021")]
+    [InlineData(Sorted, "object? target = null; object? sync = null; _ = System.Threading.LazyInitializer.EnsureInitialized(valueFactory: () => { query = "
+        + Project + "; return new object(); }, syncLock: ref sync, target: ref target);", "PEF021")]
+    [InlineData(Sorted, "var target = 0; var initialized = false; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync, () => { query = "
+        + Project + "; return 1; });", "PEF021")]
+    [InlineData(Sorted, "var target = 0; var initialized = true; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync, () => { query = "
+        + Project + "; return 1; });", "")]
+    [InlineData(Project, "IQueryable<HeroReadModel>? target = null; query = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => "
+        + Sorted + ");", "")]
+    [InlineData(Project, "IQueryable<HeroReadModel>? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => "
+        + Sorted + "); query = target;", "")]
+    [InlineData(Project, "IQueryable<HeroReadModel>? target = null; query = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { target = "
+        + Project + "; return " + Sorted + "; });", "PEF021")]
+    [InlineData(Project, "IQueryable<HeroReadModel>? target = null; query = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { target = "
+        + "new EnumerableQuery<HeroReadModel>(Array.Empty<HeroReadModel>()); return " + Sorted + "; });", "PEF021,PEF022")]
+    [InlineData(Project, "IQueryable<HeroReadModel>? target = null; object? sync = null; query = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref sync, () => { target = "
+        + Project + "; return " + Sorted + "; });", "")]
+    [InlineData(Sorted, "try { object? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; throw new InvalidOperationException(); }); } catch (InvalidOperationException) { return query.ToArray(); } query = "
+        + Sorted + ";", "PEF021")]
+    [InlineData(Sorted, "try { object? target = null; _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, () => { query = "
+        + Project + "; return null!; }); } catch (InvalidOperationException) { return query.ToArray(); } query = "
+        + Sorted + ";", "PEF021")]
+    [InlineData(Sorted, "object? target = null; Initializer initialize = System.Threading.LazyInitializer.EnsureInitialized;"
+        + " _ = initialize(ref target, () => { query = " + Project + "; return new object(); });", "PEF021")]
+    [InlineData(Sorted, "var target = 0; var initialized = false; object? sync = null;"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync, () => 1);"
+        + " _ = System.Threading.LazyInitializer.EnsureInitialized(ref target, ref initialized, ref sync, () => { query = "
+        + Project + "; return 2; });", "")]
+    public async Task LazyInitializerFactories(string initial, string statements, string expected)
+    {
+        var reference = PersistenceWorkspace.CompileReference("Sample.External", """
+            using System;
+            namespace Sample.External;
+            public static class Initializer
+            {
+                public static object EnsureInitialized(ref object? target, Func<object> factory) => target ?? new object();
+            }
+            """);
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(object? input)
+            {
+                var query = {{initial}};
+                {{statements}}
+                return query.ToArray();
+            }
+            """, expected, "internal delegate object Initializer(ref object? value, Func<object> factory);", references: reference);
+    }
+
     [Theory(DisplayName = "Caller handlers see mutations before a synchronous callback throws")]
     [InlineData("new List<int> { 0 }.ForEach(_ => Change());", "", "PEF021")]
     [InlineData("new List<int> { 0 }.ForEach(_ => { if (choice) { query = " + Project + "; throw new Exception(); } });", "", "PEF021")]

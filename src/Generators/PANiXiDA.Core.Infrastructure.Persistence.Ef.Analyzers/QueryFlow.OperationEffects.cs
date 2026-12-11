@@ -470,6 +470,11 @@ internal sealed partial class QueryFlow
         }
 
         var target = new QueryValue.InvocationTarget(invocation);
+        if (ApplyLazyInitialization(target, state, exceptional))
+        {
+            return;
+        }
+
         ApplyCollectionMutation(target, state, exceptional);
         ForgetReferenceArguments(invocation.Arguments, state);
         ApplyInvocationEffects(target, state, exceptional);

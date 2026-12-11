@@ -876,6 +876,11 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
 
     internal bool IsLazyType(ITypeSymbol? type) => PersistenceSymbols.IsDefinition(type, module.Type("System.Lazy`1"));
 
+    internal IArgumentOperation? LazyInitializationFactory(InvocationTarget call) =>
+        call.Method.Name == "EnsureInitialized"
+        && PersistenceSymbols.IsDefinition(call.Method.ContainingType, module.Type("System.Threading.LazyInitializer"))
+            ? call.Argument("valueFactory") : null;
+
     internal IEnumerable<ComparerCallback> CollectionConstructorComparers(IObjectCreationOperation creation, IOperation source, QueryState state)
     {
         var count = KnownElementCount(source);
@@ -923,6 +928,12 @@ internal sealed class QueryValue(PersistenceModule module, ITypeSymbol model, IT
         return UsesDefaultComparer(comparer, state, equality: false)
             ? DefaultComponentComparers(priority, hashes: false, compares: true, ordered: true) : [];
     }
+
+    internal IEnumerable<DefaultComparerCallback> DefaultPriorityQueueElementComparers(InvocationTarget call,
+        IArgumentOperation? comparer, QueryState state) =>
+        ResolveTypeParameter(call.Method.ContainingType.TypeArguments[0]) is INamedTypeSymbol element
+        && UsesDefaultComparer(comparer, state, equality: true)
+            ? DefaultComponentComparers(element, hashes: false, compares: true, ordered: false) : [];
 
     internal bool IsComparerCollectionExpression(ICollectionExpressionOperation expression) =>
         expression.ConstructMethod is { MethodKind: MethodKind.Constructor } method && IsComparerCollection(method.ContainingType);

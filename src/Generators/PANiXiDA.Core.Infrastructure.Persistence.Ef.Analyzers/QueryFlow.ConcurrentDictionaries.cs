@@ -72,6 +72,8 @@ internal sealed partial class QueryFlow
         foreach (var owner in origins.Where(origin => evaluator.IsPriorityQueue(origin.Type)))
         {
             SetPriorityQueueSize(owner, size: null, state);
+            var elements = new PriorityQueueElements(owner);
+            state.Assign(elements, QueryGuarantees.None, state.GetOrigins(elements).Add(owner));
             var slot = new KeyedCollectionKeys(owner);
             state.Assign(slot, QueryGuarantees.None, state.GetOrigins(slot));
         }

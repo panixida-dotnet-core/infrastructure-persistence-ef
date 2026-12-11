@@ -2816,6 +2816,11 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         if (bindArguments)
         {
             var invocation = BindMethodGroup(call, reference);
+            if (ApplyLazyInitialization(invocation, effects, exceptional))
+            {
+                return effects;
+            }
+
             ApplyArrayMutation(invocation, effects, exceptional);
             ForgetReferenceArguments(call.Arguments, effects);
             ApplyInvocationEffects(invocation, effects, exceptional);
@@ -4941,7 +4946,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
             return;
         }
 
-        var element = ReplacementElement(source, state);
+        var element = CollectionElementArgument(source, state);
         var old = CallbackValue(oldValue, state);
         var comparer = call.Argument("comparer");
         var (receiver, argument) = comparer is null ? (old, element) : (element, old);
@@ -4957,7 +4962,7 @@ internal sealed partial class QueryFlow(ControlFlowGraph graph, QueryValue evalu
         ApplyCallbackTargets(call.Operation, state, targets, count, exceptional);
     }
 
-    private QueryValue.CallbackArgument ReplacementElement(IOperation source, QueryState state)
+    private QueryValue.CallbackArgument CollectionElementArgument(IOperation source, QueryState state)
     {
         var element = evaluator.ElementArgument(source, state);
         var origins = evaluator.InputOrigins(source, state)

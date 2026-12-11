@@ -11,6 +11,11 @@ internal sealed partial class QueryFlow
         internal int Count { get; } = count;
     }
 
+    private readonly struct PriorityQueueElements(IOperation queue)
+    {
+        internal IOperation Queue { get; } = queue;
+    }
+
     private const int MaximumTrackedPriorityQueueSize = 3;
 
     private void ApplyPriorityQueueCreation(IObjectCreationOperation creation, QueryState state, QueryState? exceptional)
@@ -29,14 +34,14 @@ internal sealed partial class QueryFlow
 
         ApplyDeferredEffects(items, state, exceptional);
         var size = evaluator.KnownElementCount(items);
-        var priorities = ReadPriorityQueueItems(items, state);
+        var priorities = ReadPriorityQueueItems(items, index: 1, state);
         SetPriorityQueueSize(creation, size, state);
         if (size is not (0 or 1))
         {
             ApplyPriorityQueueComparisons(creation, creation, priorities, priorities, size == 2 ? 1 : null, state, exceptional);
         }
 
-        RecordPriorityQueuePriorities(creation, priorities, state);
+        RecordPriorityQueueEntry(creation, ReadPriorityQueueItems(items, index: 0, state), priorities, state);
     }
 
     private void ApplyPriorityQueueCall(QueryValue.InvocationTarget call, QueryState state, QueryState? exceptional)
@@ -56,24 +61,31 @@ internal sealed partial class QueryFlow
         var owners = evaluator.InputOrigins(call.Receiver, state);
         var priority = call.Argument("priority");
         var hasInput = priority is not null && call.Parameter(priority)!.RefKind == RefKind.None;
-        var incoming = hasInput ? CallbackValue(priority, state) : (QueryValue.CallbackArgument?)null;
+        var incoming = hasInput ? (CallbackValue(call.Argument("element"), state), CallbackValue(priority, state))
+            : ((QueryValue.CallbackArgument Element, QueryValue.CallbackArgument Priority)?)null;
         foreach (var owner in owners)
         {
             ApplyPriorityQueueOperation(call, owner, incoming, state, exceptional);
         }
     }
 
-    private void ApplyPriorityQueueOperation(QueryValue.InvocationTarget call, IOperation owner, QueryValue.CallbackArgument? incoming,
+    private void ApplyPriorityQueueOperation(QueryValue.InvocationTarget call, IOperation owner,
+        (QueryValue.CallbackArgument Element, QueryValue.CallbackArgument Priority)? incoming,
         QueryState state, QueryState? exceptional)
     {
         var method = call.Method.Name;
         var size = GetPriorityQueueSize(owner, state);
+        if (method == "Remove" && size != 0)
+        {
+            ApplyPriorityQueueRemovalEquality(call, owner, size, state, exceptional);
+        }
+
         var (nextSize, comparisons) = PriorityQueueOperation(method, size);
         var stored = PriorityQueuePriorities(owner, state);
         SetPriorityQueueSize(owner, nextSize, state);
         if (comparisons != 0)
         {
-            ApplyPriorityQueueComparisons(call.Operation, owner, incoming ?? stored, stored, comparisons, state, exceptional);
+            ApplyPriorityQueueComparisons(call.Operation, owner, incoming?.Priority ?? stored, stored, comparisons, state, exceptional);
             if (size is not (1 or 2) && method is "EnqueueDequeue" or "DequeueEnqueue")
             {
                 ApplyPriorityQueueComparisons(call.Operation, owner, stored, stored, count: null, state, exceptional);
@@ -82,8 +94,29 @@ internal sealed partial class QueryFlow
 
         if (incoming is { } value && (method == "Enqueue" || size != 0))
         {
-            RecordPriorityQueuePriorities(owner, value, state);
+            RecordPriorityQueueEntry(owner, value.Element, value.Priority, state);
         }
+    }
+
+    private void ApplyPriorityQueueRemovalEquality(QueryValue.InvocationTarget call, IOperation owner, int? size,
+        QueryState state, QueryState? exceptional)
+    {
+        var searched = call.Argument("element")!;
+        var left = CallbackValue(searched, state);
+        var slot = new PriorityQueueElements(owner);
+        var right = new QueryValue.CallbackArgument(state.Get(slot), state.GetOrigins(slot));
+        var comparer = call.Argument("equalityComparer");
+        var callback = new Callback([left, right], enumeratesResult: false, returnsResult: false);
+        var targets = evaluator.ComparerCallbacks(evaluator.InputOrigins(comparer, state), state, equality: true, comparesOnly: true,
+                comparerContract: call.Method.Parameters[3].Type)
+            .Select(target => (Target: (IOperation?)target.Operation, Callback: callback.ForComparer(target.Method)));
+        if (!HasNullValue(searched, state) && !AllOriginsNull(right.Origins))
+        {
+            targets = targets.Concat(DefaultComparerTargets(owner, evaluator.DefaultPriorityQueueElementComparers(call, comparer, state),
+                left, right, state));
+        }
+
+        ApplyCallbackTargets(call.Operation, state, targets, size == 1 ? 1 : null, exceptional, maySkip: size is null);
     }
 
     private static (int? NextSize, int? Comparisons) PriorityQueueOperation(string method, int? size)
@@ -135,7 +168,8 @@ internal sealed partial class QueryFlow
 
         ApplyDeferredEffects(items, state, exceptional);
         var priority = call.Argument("priority");
-        var incoming = priority is null ? ReadPriorityQueueItems(items, state) : CallbackValue(priority, state);
+        var incoming = priority is null ? ReadPriorityQueueItems(items, index: 1, state) : CallbackValue(priority, state);
+        var elements = priority is null ? ReadPriorityQueueItems(items, index: 0, state) : CollectionElementArgument(items, state);
         foreach (var owner in evaluator.InputOrigins(call.Receiver, state))
         {
             var currentSize = GetPriorityQueueSize(owner, state);
@@ -146,7 +180,7 @@ internal sealed partial class QueryFlow
                 ApplyPriorityQueueComparisons(call.Operation, owner, incoming, stored, nextSize == 2 ? 1 : null, state, exceptional);
             }
 
-            RecordPriorityQueuePriorities(owner, incoming, state);
+            RecordPriorityQueueEntry(owner, elements, incoming, state);
             SetPriorityQueueSize(owner, nextSize, state);
         }
     }
@@ -164,8 +198,8 @@ internal sealed partial class QueryFlow
             : new QueryValue.CallbackArgument(stored.Evidence & incoming.Evidence, stored.Origins.Union(incoming.Origins));
     }
 
-    private QueryValue.CallbackArgument ReadPriorityQueueItems(IOperation items, QueryState state) =>
-        TryTupleElement(items, 1, state, out var evidence, out var origins)
+    private QueryValue.CallbackArgument ReadPriorityQueueItems(IOperation items, int index, QueryState state) =>
+        TryTupleElement(items, index, state, out var evidence, out var origins)
             ? new QueryValue.CallbackArgument(evidence, origins) : new QueryValue.CallbackArgument(QueryGuarantees.None, []);
 
     private static QueryValue.CallbackArgument PriorityQueuePriorities(IOperation owner, QueryState state)
@@ -174,11 +208,15 @@ internal sealed partial class QueryFlow
         return new QueryValue.CallbackArgument(state.Get(key), state.GetOrigins(key));
     }
 
-    private static void RecordPriorityQueuePriorities(IOperation owner, QueryValue.CallbackArgument priorities, QueryState state)
+    private static void RecordPriorityQueueEntry(IOperation owner, QueryValue.CallbackArgument element,
+        QueryValue.CallbackArgument priority, QueryState state)
     {
-        var key = new KeyedCollectionKeys(owner);
-        state.Assign(key, priorities.Evidence & state.Get(key), state.GetOrigins(key).Union(priorities.Origins));
+        RecordPriorityQueueValue(new PriorityQueueElements(owner), element, state);
+        RecordPriorityQueueValue(new KeyedCollectionKeys(owner), priority, state);
     }
+
+    private static void RecordPriorityQueueValue(object slot, QueryValue.CallbackArgument value, QueryState state) =>
+        state.Assign(slot, value.Evidence & state.Get(slot), state.GetOrigins(slot).Union(value.Origins));
 
     private void ApplyPriorityQueueComparisons(IOperation call, IOperation owner, QueryValue.CallbackArgument left, QueryValue.CallbackArgument right,
         int? count, QueryState state, QueryState? exceptional)
@@ -212,6 +250,7 @@ internal sealed partial class QueryFlow
 
         if (size == 0)
         {
+            state.Assign(new PriorityQueueElements(owner), QueryGuarantees.Both, []);
             state.Assign(new KeyedCollectionKeys(owner), QueryGuarantees.Both, []);
         }
     }
