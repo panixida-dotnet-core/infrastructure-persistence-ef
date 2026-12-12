@@ -17,61 +17,58 @@ internal static class ConfigurationConventions
     private const string HasColumnNameMethod = "HasColumnName";
     private const string HasMaxLengthMethod = "HasMaxLength";
     private const string MaxLengthParameter = "maxLength";
-    private const string StoreNameParameter = "name";
     private const string MaxLengthConstant = "MaxLength";
 
-    internal static void Analyze(OperationAnalysisContext context, PersistenceModule module)
+    internal static void AnalyzeStoreNaming(OperationAnalysisContext context, PersistenceModule module)
     {
         var call = (IInvocationOperation)context.Operation;
-        var tree = call.Syntax.SyntaxTree;
-        if (!module.Options.IsAuthorSource(tree))
-        {
-            return;
-        }
-
         var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
-        var assembly = method.ContainingAssembly.Identity;
-        if (assembly.Name is not (EfCoreAssembly or EfCoreRelationalAssembly)
-            || !assembly.PublicKeyToken.AsSpan().SequenceEqual<byte>([0xad, 0xb9, 0x79, 0x38, 0x29, 0xdd, 0xae, 0x60]))
+        if (method.Name is not (ToTableMethod or ToViewMethod or HasColumnNameMethod) || !IsEfCoreMethod(method))
         {
             return;
         }
 
-        var configuration = context.ContainingSymbol.ContainingType;
-        if (configuration is not { TypeKind: TypeKind.Class, IsAbstract: false }
-            || !module.Contracts(configuration, PersistenceMetadataNames.Configuration).Any())
+        for (var type = context.ContainingSymbol.ContainingType; type is not null; type = type.ContainingType)
         {
-            return;
-        }
-
-        if (method.Name is ToTableMethod or ToViewMethod or HasColumnNameMethod)
-        {
-            CheckStoreName(context, module, configuration, call, method.Name);
-            return;
-        }
-
-        if (method.Name == HasMaxLengthMethod)
-        {
-            var length = call.Arguments.First(argument => argument.Parameter!.Name == MaxLengthParameter);
-            if (!IsDomainLength(length.Value, module))
+            if (IsConfiguration(type, module))
             {
-                context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
-                    $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
+                var rule = module.BaseType(type, PersistenceMetadataNames.AuditableConfiguration) is null
+                    ? PersistenceRules.StoreName : PersistenceRules.AuditableStoreName;
+                context.ReportDiagnostic(Diagnostic.Create(rule, call.Syntax.GetLocation(),
+                    $"'{type.Name}' must not call EF Core '{method.Name}'. Use conventional store names."));
+                return;
             }
         }
     }
 
-    private static void CheckStoreName(OperationAnalysisContext context, PersistenceModule module, INamedTypeSymbol configuration,
-        IInvocationOperation call, string method)
+    internal static void AnalyzeMaximumLength(OperationAnalysisContext context, PersistenceModule module)
     {
-        if (call.Arguments.Any(argument => !argument.IsImplicit
-            && argument.Parameter!.Name == StoreNameParameter && !PersistenceOperations.IsNullConstant(argument.Value)))
+        var call = (IInvocationOperation)context.Operation;
+        var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
+        var configuration = context.ContainingSymbol.ContainingType;
+        if (method.Name != HasMaxLengthMethod || !IsEfCoreMethod(method)
+            || !module.Options.IsAuthorSource(call.Syntax.SyntaxTree) || !IsConfiguration(configuration, module))
         {
-            var rule = module.BaseType(configuration, PersistenceMetadataNames.AuditableConfiguration) is null
-                ? PersistenceRules.StoreName : PersistenceRules.AuditableStoreName;
-            context.ReportDiagnostic(Diagnostic.Create(rule, call.Syntax.GetLocation(),
-                $"'{configuration.Name}' explicitly sets a store name with '{method}'."));
+            return;
         }
+
+        var length = call.Arguments.First(argument => argument.Parameter!.Name == MaxLengthParameter);
+        if (!IsDomainLength(length.Value, module))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.MaximumLength, length.Syntax.GetLocation(),
+                $"'{configuration.Name}' must pass a public domain 'MaxLength' constant to 'HasMaxLength'."));
+        }
+    }
+
+    private static bool IsConfiguration(INamedTypeSymbol type, PersistenceModule module) =>
+        type is { TypeKind: TypeKind.Class, IsAbstract: false }
+        && module.Contracts(type, PersistenceMetadataNames.Configuration).Any();
+
+    private static bool IsEfCoreMethod(IMethodSymbol method)
+    {
+        var assembly = method.ContainingAssembly.Identity;
+        return assembly.Name is EfCoreAssembly or EfCoreRelationalAssembly
+            && assembly.PublicKeyToken.AsSpan().SequenceEqual<byte>([0xad, 0xb9, 0x79, 0x38, 0x29, 0xdd, 0xae, 0x60]);
     }
 
     private static bool IsDomainLength(IOperation value, PersistenceModule module)

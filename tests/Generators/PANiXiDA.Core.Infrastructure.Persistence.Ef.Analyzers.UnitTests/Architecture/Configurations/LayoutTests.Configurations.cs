@@ -12,8 +12,8 @@ public sealed partial class LayoutTests
     [InlineData(true, "Persistence/Features/Heroes/Write/Config.cs", "PEF013")]
     [InlineData(true, "Persistence/Features/Children/Write/Config.cs", "PEF011,PEF013")]
     [InlineData(false, "Persistence/Features/Children/Write/Config.cs", "PEF012,PEF014")]
-    [InlineData(false, "Outside/Config.Designer.cs", "")]
-    [InlineData(false, "Generated/Config.cs", "")]
+    [InlineData(false, "Outside/Config.Designer.cs", "PEF014")]
+    [InlineData(false, "Generated/Config.cs", "PEF014")]
     public async Task ConfigurationPlacement(bool auditable, string path, string expected)
     {
         var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
@@ -35,7 +35,7 @@ public sealed partial class LayoutTests
     [Theory(DisplayName = "EF naming and length checks bind actual methods and public domain constants")]
     [InlineData("HeroName.MaxLength", true, "PEF014,PEF014,PEF014")]
     [InlineData("Other.MaxLength", true, "PEF014,PEF014,PEF014,PEF019")]
-    [InlineData("40", false, "PEF019")]
+    [InlineData("40", false, "PEF014,PEF019")]
     public async Task Configuration(string limit, bool explicitNames, string expected)
     {
         var storeNames = explicitNames ? """
@@ -94,7 +94,8 @@ public sealed partial class LayoutTests
                 }
             }
             """)], references: s_domain.Value);
-        Assert.Empty(diagnostics);
+        Assert.Equal(5, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PEF014", diagnostic.Id));
     }
 
     [Theory(DisplayName = "An assembly with the EF name but a different identity cannot supply EF mapping methods")]

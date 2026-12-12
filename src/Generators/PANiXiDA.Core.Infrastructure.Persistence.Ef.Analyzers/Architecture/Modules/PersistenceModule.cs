@@ -12,14 +12,16 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Mod
 internal sealed partial class PersistenceModule
 {
     private readonly string _assemblyName;
-    private readonly Lazy<(bool HasDomain, ImmutableArray<INamedTypeSymbol> Aggregates)> _domain;
+    private readonly Lazy<(IAssemblySymbol? Assembly, ImmutableArray<INamedTypeSymbol> Types)> _domain;
+    private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _aggregates;
 
     internal PersistenceModule(Compilation compilation, PersistenceOptions options)
     {
         Compilation = compilation;
         Options = options;
         _assemblyName = compilation.AssemblyName ?? string.Empty;
-        _domain = new(FindDomainAggregates);
+        _domain = new(FindDomain);
+        _aggregates = new(FindDomainAggregates);
         _types = new(FindConcreteTypes);
     }
 
@@ -29,8 +31,14 @@ internal sealed partial class PersistenceModule
     internal string AssemblyName => _assemblyName;
     internal string ModuleName => _assemblyName.Substring(0, _assemblyName.Length - PersistenceConventions.InfrastructureAssemblySuffix.Length);
     internal string ShortName => ModuleName.Substring(ModuleName.LastIndexOf('.') + 1);
-    internal bool HasDomain => _domain.Value.HasDomain;
-    internal ImmutableArray<INamedTypeSymbol> Aggregates => _domain.Value.Aggregates;
+    internal IAssemblySymbol? Domain => _domain.Value.Assembly;
+    internal bool HasDomain => Domain is not null;
+    internal ImmutableArray<INamedTypeSymbol> DomainTypes => _domain.Value.Types;
+    internal ImmutableArray<INamedTypeSymbol> ConcreteTypes => _types.Value;
+    internal ImmutableArray<INamedTypeSymbol> Aggregates => _aggregates.Value;
+
+    internal IAssemblySymbol? Reference(string name) =>
+        Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == name);
 
     internal INamedTypeSymbol? Type(string name) => Compilation.GetTypeByMetadataName(name);
 
@@ -59,11 +67,13 @@ internal sealed partial class PersistenceModule
         return matches.Length == 1 ? Pluralize(matches[0].Name) : null;
     }
 
-    private (bool HasDomain, ImmutableArray<INamedTypeSymbol> Aggregates) FindDomainAggregates()
+    private (IAssemblySymbol? Assembly, ImmutableArray<INamedTypeSymbol> Types) FindDomain()
     {
-        var domainName = ModuleName + PersistenceConventions.DomainAssemblySuffix;
-        var domain = Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == domainName);
-        return domain is null ? (false, []) : (true, [.. PersistenceSymbols.Types(domain.GlobalNamespace).Where(type =>
-            type is { TypeKind: TypeKind.Class, IsAbstract: false } && Contracts(type, PersistenceMetadataNames.AggregateRoot).Any())]);
+        var domain = Reference(ModuleName + PersistenceConventions.DomainAssemblySuffix);
+        return (domain, domain is null ? [] : [.. PersistenceSymbols.Types(domain.GlobalNamespace)]);
     }
+
+    private ImmutableArray<INamedTypeSymbol> FindDomainAggregates() =>
+        [.. DomainTypes.Where(type => type is { TypeKind: TypeKind.Class, IsAbstract: false }
+            && Contracts(type, PersistenceMetadataNames.AggregateRoot).Any())];
 }

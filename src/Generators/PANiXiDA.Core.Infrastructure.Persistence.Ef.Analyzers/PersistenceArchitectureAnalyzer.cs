@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Configurations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Repositories;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.PostgreSql;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
@@ -26,7 +27,7 @@ public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.RegisterCompilationStartAction(start =>
         {
             var options = new PersistenceOptions(start.Options.AnalyzerConfigOptionsProvider);
@@ -41,9 +42,10 @@ public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
+            start.RegisterCompilationEndAction(end => RepositoryImplementations.Analyze(end, module));
             start.RegisterSymbolAction(symbol => PersistenceDeclarations.Analyze(symbol, module), SymbolKind.NamedType);
             start.RegisterSymbolAction(symbol => ReadQueries.AnalyzeInherited(symbol, module), SymbolKind.NamedType);
-            start.RegisterOperationAction(operation => ConfigurationConventions.Analyze(operation, module), OperationKind.Invocation);
+            start.RegisterOperationAction(operation => ConfigurationConventions.AnalyzeMaximumLength(operation, module), OperationKind.Invocation);
             start.RegisterOperationAction(operation => ReadQueries.Analyze(operation, module), OperationKind.MethodBody);
         });
     }
