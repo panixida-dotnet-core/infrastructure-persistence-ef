@@ -12,6 +12,33 @@ public sealed partial class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(PaginationParameters pagination) => ApplyPagination(paginationParameters: pagination, query: {query}).ToArray();", expected);
     }
 
+    [Theory(DisplayName = "Projected pagination sorts the query and checks its mapping")]
+    [InlineData(Project, "")]
+    [InlineData(Project + ".Concat(" + Project + ")", "")]
+    [InlineData("Query.Select(item => new HeroReadModel())", "PEF022")]
+    [InlineData(Project + ".Concat(Query.Select(item => new HeroReadModel()))", "PEF022")]
+    public async Task ProjectedPagination(string query, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public Task<PaginationResult<HeroReadModel>> Read(PaginationParameters page) =>
+                GetPagedResultAsync<HeroReadModel, HeroSorter>(
+                    paginationParameters: page, query: {{query}}, sortingParameters: SortingParameters.None, cancellationToken: default);
+            """, expected);
+    }
+
+    [Theory(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]
+    [InlineData("HeroReadModel")]
+    [InlineData("HeroReadModel, HeroSorter")]
+    [InlineData("HeroReadDbModel, HeroSorter")]
+    public async Task UnrelatedPagingHelper(string typeArguments)
+    {
+        await AnalyzeAsync($$"""
+            public HeroReadModel[] Read(bool choice) => GetPagedResultAsync<{{typeArguments}}>(choice);
+            private static HeroReadModel[] GetPagedResultAsync<T>(bool choice) => [new HeroReadModel()];
+            private static HeroReadModel[] GetPagedResultAsync<T, TSorter>(bool choice) => [new HeroReadModel()];
+            """, "PEF021,PEF022");
+    }
+
     [Fact(DisplayName = "A hidden pagination method does not replace the base helper used by the query")]
     public async Task HiddenPaginationMethod()
     {

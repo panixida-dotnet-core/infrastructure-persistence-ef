@@ -84,9 +84,33 @@ public abstract class EfReadRepository
         where TReadModelMapper : IReadModelMapper<TId, TReadDbModel, TReadModel>
         where TReadModelSorting : IReadModelSorting<TReadModel>
     {
-        var dtoQuery = TReadModelMapper.ProjectTo(query);
-        dtoQuery = TReadModelSorting.ApplySorting(dtoQuery, sortingParameters);
-        var totalCount = await dtoQuery.LongCountAsync(cancellationToken);
+        return await GetPagedResultAsync<TReadModel, TReadModelSorting>(
+            TReadModelMapper.ProjectTo(query),
+            paginationParameters,
+            sortingParameters,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Sorts and paginates a query already projected to the application read model.
+    /// </summary>
+    /// <typeparam name="TReadModel">The projected application model implementing <see cref="IReadModel"/>.</typeparam>
+    /// <typeparam name="TReadModelSorting">The sorting implementation and defaults for the projected model.</typeparam>
+    /// <param name="query">The projected EF Core query to paginate.</param>
+    /// <param name="paginationParameters">The page-based pagination parameters.</param>
+    /// <param name="sortingParameters">The sorting parameters.</param>
+    /// <param name="cancellationToken">The token used to cancel the operation.</param>
+    /// <returns>The requested page and the total number of projected rows.</returns>
+    protected async Task<PaginationResult<TReadModel>> GetPagedResultAsync<TReadModel, TReadModelSorting>(
+        IQueryable<TReadModel> query,
+        PaginationParameters paginationParameters,
+        SortingParameters sortingParameters,
+        CancellationToken cancellationToken)
+        where TReadModel : IReadModel
+        where TReadModelSorting : IReadModelSorting<TReadModel>
+    {
+        var sorted = TReadModelSorting.ApplySorting(query, sortingParameters);
+        var totalCount = await sorted.LongCountAsync(cancellationToken);
 
         if (totalCount == 0)
         {
@@ -95,9 +119,7 @@ public abstract class EfReadRepository
                 paginationParameters.PageSize);
         }
 
-        dtoQuery = ApplyPagination(dtoQuery, paginationParameters);
-
-        var items = await dtoQuery.ToListAsync(cancellationToken);
+        var items = await ApplyPagination(sorted, paginationParameters).ToListAsync(cancellationToken);
 
         return PaginationResult<TReadModel>.Create(
             items,

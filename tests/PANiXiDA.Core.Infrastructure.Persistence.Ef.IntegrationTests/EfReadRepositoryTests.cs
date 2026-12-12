@@ -5,6 +5,7 @@ using PANiXiDA.Core.Application.Querying.Pagination;
 using PANiXiDA.Core.Application.Querying.Sorting;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.DbContexts;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.Infrastructure;
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.Mappers;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.ReadModels;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.Repositories;
 
@@ -111,6 +112,41 @@ public sealed class EfReadRepositoryTests(PostgreSqlContainerFixture fixture)
         result.TotalPages.Should().Be(2);
         result.HasPreviousPage.Should().BeFalse();
         result.HasNextPage.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "GetPagedResultAsync counts and sorts combined projections before paging")]
+    public async Task GetPagedResultAsync_PagesCombinedProjections()
+    {
+        await using var context = await CreateContextAsync();
+        await SeedProductsAsync(context);
+        var repository = new ExposedReadRepository(context);
+        var low = ProductReadModelMapper.ProjectTo(repository.Products.Where(item => item.Score < 20));
+        var high = ProductReadModelMapper.ProjectTo(repository.Products.Where(item => item.Score > 20));
+
+        var result = await repository.GetProductsPageAsync(
+            low.Concat(high),
+            new PaginationParameters(2, 1),
+            SortingParameters.Descending(nameof(ProductReadModel.Score)));
+
+        result.Items.Should().Equal(new ProductReadModel { Id = 1, Name = "Alpha", Score = 10 });
+        result.PageNumber.Should().Be(2);
+        result.TotalCount.Should().Be(2);
+        result.TotalPages.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "GetPagedResultAsync rejects unsupported sorting on a projected query")]
+    public async Task GetPagedResultAsync_RejectsUnsupportedProjectedSortField()
+    {
+        await using var context = await CreateContextAsync();
+        var repository = new ExposedReadRepository(context);
+        var query = ProductReadModelMapper.ProjectTo(repository.Products);
+
+        var action = () => repository.GetProductsPageAsync(
+            query,
+            new PaginationParameters(1, 2),
+            SortingParameters.Ascending("Unknown"));
+
+        await action.Should().ThrowAsync<ArgumentException>();
     }
 
     [Fact(DisplayName = "ApplyPagination skips and takes items")]

@@ -23,7 +23,7 @@ internal sealed partial class QueryValue
 
         if (IsRepositoryHelper(method))
         {
-            return RepositoryHelperEvidence(method);
+            return RepositoryHelperEvidence(call, state);
         }
 
         if (name == PersistenceMemberNames.ProjectTo && MatchesMapper(type, method))
@@ -39,22 +39,33 @@ internal sealed partial class QueryValue
         return null;
     }
 
-    private QueryGuarantees RepositoryHelperEvidence(IMethodSymbol method)
+    private QueryGuarantees RepositoryHelperEvidence(InvocationTarget call, QueryState state)
     {
+        var method = call.Method;
         var name = method.Name;
         if (name == GetByIdAsyncMember && HasUnmappedDefault(method.TypeArguments[0]))
         {
             return QueryGuarantees.None;
         }
 
-        var result = MatchesMapper(method.TypeArguments[1]) ? QueryGuarantees.Mapped : QueryGuarantees.None;
-        if (name == GetPagedResultAsyncMember)
+        QueryGuarantees mapping;
+        if (name == GetPagedResultAsyncMember && method.Arity == 2)
         {
-            var sorting = MatchesSorter(method.TypeArguments[2]) ? QueryGuarantees.Sorted : QueryGuarantees.None;
-            return (result | sorting) & pagination;
+            mapping = Evaluate(call.Argument(0), state) & QueryGuarantees.Mapped;
+        }
+        else
+        {
+            mapping = MatchesMapper(method.TypeArguments[1]) ? QueryGuarantees.Mapped : QueryGuarantees.None;
         }
 
-        return result;
+        if (name == GetPagedResultAsyncMember)
+        {
+            var sorter = method.TypeArguments[method.Arity - 1];
+            var sorting = MatchesSorter(sorter) ? QueryGuarantees.Sorted : QueryGuarantees.None;
+            return (mapping | sorting) & pagination;
+        }
+
+        return mapping;
     }
 
     private IOperation? PaginationSource(InvocationTarget call) =>
@@ -79,7 +90,7 @@ internal sealed partial class QueryValue
     private bool IsRepositoryHelper(IMethodSymbol method)
     {
         if (repository is null || method.Name is not (GetByIdAsyncMember or GetPagedResultAsyncMember)
-            || method.TypeArguments.Length != (method.Name == GetByIdAsyncMember ? 2 : 3)
+            || (method.Arity != 2 && (method.Name != GetPagedResultAsyncMember || method.Arity != 3))
             || !TypesEqual(method.TypeArguments[0], model))
         {
             return false;
