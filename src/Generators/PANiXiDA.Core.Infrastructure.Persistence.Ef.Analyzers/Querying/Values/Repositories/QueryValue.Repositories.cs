@@ -105,9 +105,12 @@ internal sealed partial class QueryValue
             ? PersistenceMetadataNames.TwoSourceMapper
             : PersistenceMetadataNames.Mapper;
         return repository is not null && Matches(mapper, contractName, method, contract =>
-            TypesEqual(contract.TypeArguments[0], repository.TypeArguments[1])
-            && TypesEqual(contract.TypeArguments[1], repository.TypeArguments[2])
-            && TypesEqual(contract.TypeArguments[contract.Arity - 1], model));
+        {
+            var projection = contract.ContainingType ?? contract;
+            return TypesEqual(projection.TypeArguments[0], repository.TypeArguments[1])
+                && TypesEqual(projection.TypeArguments[1], repository.TypeArguments[2])
+                && TypesEqual(projection.TypeArguments[2], model);
+        });
     }
 
     private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>

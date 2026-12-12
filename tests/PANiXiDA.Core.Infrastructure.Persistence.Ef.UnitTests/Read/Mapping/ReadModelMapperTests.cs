@@ -45,7 +45,7 @@ public sealed class ReadModelMapperTests
         var errors = Compile($$"""
             public sealed record Projection(int Id) : IReadModel;
             public sealed class AdditionalModel : {{baseType}} { }
-            public sealed class CombinedMapper : IReadModelMapper<int, DatabaseModel, AdditionalModel, Projection>
+            public sealed class CombinedMapper : IReadModelMapper<int, DatabaseModel, Projection>.IWithSource<AdditionalModel>
             {
                 public static IQueryable<Projection> ProjectTo(
                     IQueryable<DatabaseModel> query, IQueryable<AdditionalModel> additionalQuery) =>

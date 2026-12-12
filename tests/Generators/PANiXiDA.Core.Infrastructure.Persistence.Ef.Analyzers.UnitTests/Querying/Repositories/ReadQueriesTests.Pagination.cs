@@ -45,7 +45,7 @@ public sealed partial class ReadQueriesTests
             internal sealed class OtherReadDbModel : ReadDbModel<int>;
             internal sealed class CombinedMapper :
                 IReadModelMapper<int, HeroReadDbModel, HeroReadModel>,
-                IReadModelMapper<int, {{primary}}, OtherReadDbModel, HeroReadModel>
+                IReadModelMapper<int, {{primary}}, HeroReadModel>.IWithSource<OtherReadDbModel>
             {
                 public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) =>
                     query.Select(item => new HeroReadModel());

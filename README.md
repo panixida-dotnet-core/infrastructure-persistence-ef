@@ -243,7 +243,7 @@ public sealed class ArchivedOrderReadDbModel : ReadDbModel<Guid>
 
 internal sealed class OrderReadModelMapper
     : IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>,
-        IReadModelMapper<Guid, OrderReadDbModel, ArchivedOrderReadDbModel, OrderReadModel>
+        IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>.IWithSource<ArchivedOrderReadDbModel>
 {
     public static IQueryable<OrderReadModel> ProjectTo(IQueryable<OrderReadDbModel> query)
     {
@@ -349,7 +349,7 @@ public sealed class OrderReadRepository(AppReadDbContext dbContext)
 }
 ```
 
-A mapper can also implement `IReadModelMapper<TId, TDbReadModel, TAdditionalDbReadModel, TReadModel>` for two sources.
+A mapper can implement the nested `IWithSource<TAdditionalDbReadModel>` contract for two sources.
 The first source belongs to the repository. Both sources use the same identifier type and read context.
 The analyzer checks that the called overload implements the contract for the repository's primary model and the returned read model.
 

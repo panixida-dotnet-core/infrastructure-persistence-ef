@@ -23,7 +23,7 @@ public sealed partial class LayoutTests
             public sealed record OtherReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
             """);
         var mapperModel = wrongMapper ? "OtherReadModel" : "HeroReadModel";
-        var additionalType = twoSources ? ", HeroReadDbModel" : "";
+        var additionalSource = twoSources ? ".IWithSource<HeroReadDbModel>" : "";
         var additionalParameter = twoSources ? ", IQueryable<HeroReadDbModel> extra" : "";
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
             [
@@ -33,7 +33,7 @@ public sealed partial class LayoutTests
                     using Sample.Game.Application.Heroes.Common.ReadModels;
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.{{folder}};
                     internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
-                    internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel{{additionalType}}, {{mapperModel}}>
+                    internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel, {{mapperModel}}>{{additionalSource}}
                     {
                         public static IQueryable<{{mapperModel}}> ProjectTo(IQueryable<HeroReadDbModel> query{{additionalParameter}}) => throw new System.Exception();
                     }

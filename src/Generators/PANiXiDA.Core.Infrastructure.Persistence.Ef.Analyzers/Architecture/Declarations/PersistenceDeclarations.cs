@@ -45,7 +45,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
     private void CheckLayout(TypeDeclarationSyntax[] declarations, bool concrete)
     {
-        var mappers = module.MapperModels(_type).ToArray();
+        var mappers = module.MapperContracts(_type).ToArray();
         var sorters = module.Contracts(_type, PersistenceMetadataNames.Sorting).ToArray();
         foreach (var declaration in declarations)
         {

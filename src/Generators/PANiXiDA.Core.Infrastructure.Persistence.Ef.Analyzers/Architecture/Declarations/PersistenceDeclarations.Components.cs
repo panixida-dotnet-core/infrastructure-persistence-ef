@@ -17,11 +17,7 @@ internal sealed partial class PersistenceDeclarations
     private const string MapperSuffix = "Mapper";
     private const string SortingSuffix = "Sorting";
 
-    private void CheckComponents(
-        TypeDeclarationSyntax declaration,
-        (ITypeSymbol Source, ITypeSymbol Model)[] mappers,
-        INamedTypeSymbol[] sorters,
-        bool concrete)
+    private void CheckComponents(TypeDeclarationSyntax declaration, INamedTypeSymbol[] mappers, INamedTypeSymbol[] sorters, bool concrete)
     {
         if (mappers.Length + sorters.Length == 0)
         {
@@ -41,17 +37,17 @@ internal sealed partial class PersistenceDeclarations
             return;
         }
 
-        foreach (var (source, model) in mappers)
+        foreach (var arguments in mappers.Select(mapper => mapper.TypeArguments))
         {
-            CheckComponent(declaration, model, MapperSuffix, mappers.Length + sorters.Length == 1);
+            CheckComponent(declaration, arguments[2], MapperSuffix, mappers.Length + sorters.Length == 1);
 
-            var feature = module.ReadFeature(source);
+            var feature = module.ReadFeature(arguments[1]);
             if (module.HasDomain && feature is null)
             {
                 Report(PersistenceRules.ComponentSlice, declaration,
-                    $"'{_type.Name}' maps '{source}', which must correspond to an aggregate root in '{module.ModuleName}'.");
+                    $"'{_type.Name}' maps '{arguments[1]}', which must correspond to an aggregate root in '{module.ModuleName}'.");
             }
-            else if (feature is not null && GetSlice(model) is { } slice && slice.Feature != feature)
+            else if (feature is not null && GetSlice(arguments[2]) is { } slice && slice.Feature != feature)
             {
                 CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(feature, PersistenceConventions.ReadDirectory, slice.Slice)]);
             }
