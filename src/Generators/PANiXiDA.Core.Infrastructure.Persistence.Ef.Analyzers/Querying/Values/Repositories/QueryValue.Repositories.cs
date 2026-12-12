@@ -89,7 +89,7 @@ internal sealed partial class QueryValue
 
     private bool IsRepositoryHelper(IMethodSymbol method) =>
         repository is not null
-        && method is { Name: GetByIdAsyncMember, Arity: 2 } or { Name: GetPagedResultAsyncMember, Arity: 2 or 3 }
+        && (method.Name, method.Arity) is (GetByIdAsyncMember, 2) or (GetPagedResultAsyncMember, 2 or 3)
         && TypesEqual(method.TypeArguments[0], model)
         && TypesEqual(method.ContainingType, repository);
 

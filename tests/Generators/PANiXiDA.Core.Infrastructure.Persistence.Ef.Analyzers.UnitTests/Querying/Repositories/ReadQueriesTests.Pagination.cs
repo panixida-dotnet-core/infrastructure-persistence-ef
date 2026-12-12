@@ -26,6 +26,15 @@ public sealed partial class ReadQueriesTests
             """, expected);
     }
 
+    [Fact(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]
+    public async Task UnrelatedPagingHelper()
+    {
+        await AnalyzeAsync("""
+            public HeroReadModel[] Read(bool choice) => GetPagedResultAsync<HeroReadModel>(choice);
+            private static HeroReadModel[] GetPagedResultAsync<T>(bool choice) => [new HeroReadModel()];
+            """, "PEF021,PEF022");
+    }
+
     [Fact(DisplayName = "A hidden pagination method does not replace the base helper used by the query")]
     public async Task HiddenPaginationMethod()
     {
