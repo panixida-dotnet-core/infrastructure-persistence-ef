@@ -85,7 +85,7 @@ internal static class PersistenceRules
     internal static readonly DiagnosticDescriptor RepositoryImplementation = new(
         PersistenceDiagnosticIds.RepositoryImplementation, "Provide exactly one concrete implementation per repository contract",
         MessageFormat, PersistenceDiagnosticIds.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true,
-        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     internal static ImmutableArray<DiagnosticDescriptor> AuthorSource { get; } =
     [

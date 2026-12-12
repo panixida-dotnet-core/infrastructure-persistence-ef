@@ -125,7 +125,7 @@ public sealed partial class RepositoryImplementationTests
         return [.. diagnostics.Where(diagnostic => diagnostic.Id == "PEF025")];
     }
 
-    private static MetadataReference Reference(string assembly, string source)
+    private static PortableExecutableReference Reference(string assembly, string source)
     {
         var compilation = PersistenceWorkspace.Create(assembly, [("Contracts.g.cs", source)]);
         using var output = new MemoryStream();
