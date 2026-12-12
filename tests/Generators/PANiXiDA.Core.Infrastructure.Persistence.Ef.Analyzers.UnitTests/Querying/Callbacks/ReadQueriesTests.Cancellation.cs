@@ -13,7 +13,14 @@ public sealed partial class ReadQueriesTests
     [InlineData(Sorted, "_ = default(CancellationToken).Register(() => query = " + Project + ");", "")]
     [InlineData(Sorted, "_ = token.Register(() => query = " + Project + ");", "PEF021")]
     [InlineData(Sorted, "_ = ((CancellationToken)boxed).Register(() => query = " + Project + ");", "PEF021")]
-    [InlineData(Sorted, "_ = new CancellationTokenSource().Token.Register(() => query = " + Project + ");", "PEF021")]
+    [InlineData(Sorted, "_ = new CancellationTokenSource().Token.Register(() => query = " + Project + ");", "")]
+    [InlineData(Sorted, "_ = new CancellationTokenSource(1).Token.Register(() => query = " + Project + ");", "PEF021")]
+    [InlineData(Sorted, "using var source = new CancellationTokenSource(); source.CancelAfter(1);"
+        + " _ = source.Token.Register(() => query = " + Project + ");", "PEF021")]
+    [InlineData(Sorted, "using var source = new CancellationTokenSource(); _ = source.CancelAsync();"
+        + " _ = source.Token.Register(() => query = " + Project + ");", "PEF021")]
+    [InlineData(Sorted, "using var source = new CancellationTokenSource(); if (canceled) source.Cancel();"
+        + " _ = source.Token.Register(() => query = " + Project + ");", "PEF021")]
     [InlineData(Sorted, "_ = Sample.External.TokenFactory.None.Register(() => query = " + Project + ");", "PEF021")]
     [InlineData(Sorted, "_ = new Sample.External.TokenFactory().Instance.None.Register(() => query = " + Project + ");", "PEF021")]
     [InlineData(Sorted, "var tokenValue = new CancellationToken(true); Func<Action, CancellationTokenRegistration> register = tokenValue.Register;"

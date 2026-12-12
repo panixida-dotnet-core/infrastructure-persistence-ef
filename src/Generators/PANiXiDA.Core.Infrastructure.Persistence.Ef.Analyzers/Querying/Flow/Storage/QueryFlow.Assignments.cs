@@ -36,6 +36,11 @@ internal sealed partial class QueryFlow
             AssignTupleField(field, value, state, input);
         }
 
+        if (TryAssignTaskElement(target, value, state, input))
+        {
+            return;
+        }
+
         AssignDictionaryIndexers(target, value, state, input, exceptional);
         AssignArrayElement(target, value, state, input);
 

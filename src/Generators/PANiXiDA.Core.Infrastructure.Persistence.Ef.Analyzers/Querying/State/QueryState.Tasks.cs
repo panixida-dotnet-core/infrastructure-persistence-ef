@@ -49,7 +49,17 @@ internal sealed partial class QueryState
         }
     }
 
-    internal void RecordTaskGroup(IOperation task, ImmutableArray<ImmutableHashSet<IOperation>> members) => _taskGroups[task] = members;
+    internal void RecordTaskGroup(IOperation task, ImmutableArray<ImmutableHashSet<IOperation>> members) =>
+        _taskGroups[task] = members.Select((origins, index) => new KeyValuePair<int, ImmutableHashSet<IOperation>>(index, origins))
+            .ToImmutableSortedDictionary();
+
+    internal void AssignTaskElement(IOperation array, int index, ImmutableHashSet<IOperation> origins)
+    {
+        var members = _taskGroups.TryGetValue(array, out var current)
+            ? current : ImmutableSortedDictionary<int, ImmutableHashSet<IOperation>>.Empty;
+        InvalidateContents([array], QueryGuarantees.Both);
+        _taskGroups[array] = members.SetItem(index, origins);
+    }
 
     internal void RecordAsyncCallbacks(IOperation task) => _pendingAsyncCallbacks.Add(task);
 
@@ -60,7 +70,7 @@ internal sealed partial class QueryState
     internal bool ForwardsTask(IOperation call) => _forwardedTasks.Contains(call);
 
     internal ImmutableArray<ImmutableHashSet<IOperation>> GetTaskGroup(IOperation task) =>
-        _taskGroups.TryGetValue(task, out var members) ? members : [];
+        _taskGroups.TryGetValue(task, out var members) ? [.. members.Values] : [];
 
     internal ImmutableArray<ImmutableHashSet<IOperation>> TakeTaskGroup(IOperation task)
     {

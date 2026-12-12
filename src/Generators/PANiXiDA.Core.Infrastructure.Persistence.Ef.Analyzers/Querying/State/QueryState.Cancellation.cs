@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.State;
 
@@ -17,12 +18,23 @@ internal sealed partial class QueryState
     internal void InitializeCancellationSource(IOperation source)
     {
         Forget(new CanceledSource(source));
+        if (source is IObjectCreationOperation { Arguments.IsEmpty: true })
+        {
+            Assign(new ActiveSource(source), QueryGuarantees.Both, []);
+        }
+
         _cancellationRegistrations = _cancellationRegistrations.Remove(source);
     }
 
     internal bool IsCancellationRequested(IOperation source) => Get(new CanceledSource(source)) == QueryGuarantees.Both;
 
-    internal void MarkCancellationRequested(IOperation source) => Assign(new CanceledSource(source), QueryGuarantees.Both, []);
+    internal bool IsKnownActive(IOperation source) => Get(new ActiveSource(source)) == QueryGuarantees.Both;
+
+    internal void MarkCancellationRequested(IOperation source)
+    {
+        Forget(new ActiveSource(source));
+        Assign(new CanceledSource(source), QueryGuarantees.Both, []);
+    }
 
     internal void RetainCancellationRegistration(IOperation source, IOperation operation,
         ImmutableHashSet<IOperation> targets, ImmutableArray<QueryValue.CallbackArgument> arguments, bool optional, IOperation? linkedSource = null)
@@ -35,13 +47,25 @@ internal sealed partial class QueryState
             registrations.TryGetValue(operation, out var previous) ? previous.Merge(registration, CancellationRegistrationAttributes.Repeated) : registration));
     }
 
-    internal ImmutableArray<CancellationRegistration> TakeCancellationRegistrations(IOperation source)
+    internal IEnumerable<CancellationRegistration> TakeCancellationRegistrations(IOperation source)
     {
-        var registrations = Registrations(source);
-        _cancellationRegistrations = _cancellationRegistrations.Remove(source);
+        if (IsCancellationRequested(source))
+        {
+            yield break;
+        }
+
         MarkCancellationRequested(source);
-        return [.. registrations.OrderByDescending(pair => pair.Value.Order)
-            .ThenByDescending(pair => pair.Key.Syntax.SpanStart).Select(pair => pair.Value)];
+        var pending = Registrations(source).OrderByDescending(pair => pair.Value.Order)
+            .ThenByDescending(pair => pair.Key.Syntax.SpanStart);
+        foreach (var pair in pending)
+        {
+            var current = Registrations(source);
+            if (current.TryGetValue(pair.Key, out var registration))
+            {
+                SetRegistrations(source, current.Remove(pair.Key));
+                yield return registration;
+            }
+        }
     }
 
     internal void ReleaseCancellationRegistration(IOperation operation)
@@ -55,8 +79,7 @@ internal sealed partial class QueryState
 
             var remaining = registration.Repeated
                 ? pair.Value.SetItem(operation, registration.AsOptional()) : pair.Value.Remove(operation);
-            _cancellationRegistrations = remaining.IsEmpty
-                ? _cancellationRegistrations.Remove(pair.Key) : _cancellationRegistrations.SetItem(pair.Key, remaining);
+            SetRegistrations(pair.Key, remaining);
         }
     }
 
@@ -66,6 +89,10 @@ internal sealed partial class QueryState
     private ImmutableDictionary<IOperation, CancellationRegistration> Registrations(IOperation source) =>
         _cancellationRegistrations.TryGetValue(source, out var registrations)
             ? registrations : ImmutableDictionary<IOperation, CancellationRegistration>.Empty;
+
+    private void SetRegistrations(IOperation source, ImmutableDictionary<IOperation, CancellationRegistration> registrations) =>
+        _cancellationRegistrations = registrations.IsEmpty
+            ? _cancellationRegistrations.Remove(source) : _cancellationRegistrations.SetItem(source, registrations);
 
     private void MergeCancellationRegistrations(QueryState other)
     {
@@ -90,6 +117,11 @@ internal sealed partial class QueryState
     private static bool SameCancellationRegistrations(ImmutableDictionary<IOperation, CancellationRegistration> first,
         ImmutableDictionary<IOperation, CancellationRegistration> second) =>
         SameEntries(first, second, static (left, right) => left.SameAs(right));
+
+    private readonly struct ActiveSource(IOperation source)
+    {
+        internal IOperation Source { get; } = source;
+    }
 
     private readonly struct CanceledSource(IOperation source)
     {

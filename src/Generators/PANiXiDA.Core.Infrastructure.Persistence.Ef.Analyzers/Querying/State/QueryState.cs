@@ -14,7 +14,7 @@ internal sealed partial class QueryState
     private readonly HashSet<IOperation> _pendingAsyncCallbacks;
     private readonly Dictionary<IOperation, ImmutableHashSet<IOperation>> _copiedElements;
     private readonly Dictionary<IOperation, DelegateCombination> _delegateCombinations;
-    private readonly Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>> _taskGroups;
+    private readonly Dictionary<IOperation, ImmutableSortedDictionary<int, ImmutableHashSet<IOperation>>> _taskGroups;
     private readonly HashSet<IOperation> _forwardedTasks;
     private ControlFlowGraph? _scope;
 
@@ -38,7 +38,7 @@ internal sealed partial class QueryState
         _pendingAsyncCallbacks = [.. state._pendingAsyncCallbacks];
         _copiedElements = new Dictionary<IOperation, ImmutableHashSet<IOperation>>(state._copiedElements);
         _delegateCombinations = new Dictionary<IOperation, DelegateCombination>(state._delegateCombinations);
-        _taskGroups = new Dictionary<IOperation, ImmutableArray<ImmutableHashSet<IOperation>>>(state._taskGroups);
+        _taskGroups = new Dictionary<IOperation, ImmutableSortedDictionary<int, ImmutableHashSet<IOperation>>>(state._taskGroups);
         _forwardedTasks = [.. state._forwardedTasks];
         _cancellationRegistrations = state._cancellationRegistrations;
         _scope = state._scope;
@@ -170,8 +170,9 @@ internal sealed partial class QueryState
         return true;
     }
 
-    private static bool SameTaskGroup(ImmutableArray<ImmutableHashSet<IOperation>> first, ImmutableArray<ImmutableHashSet<IOperation>> second) =>
-        first.Length == second.Length && first.Zip(second, (left, right) => left.SetEquals(right)).All(equal => equal);
+    private static bool SameTaskGroup(ImmutableSortedDictionary<int, ImmutableHashSet<IOperation>> first,
+        ImmutableSortedDictionary<int, ImmutableHashSet<IOperation>> second) =>
+        SameEntries(first, second, static (left, right) => left.SetEquals(right));
 
     private static bool SameChanges(ImmutableDictionary<object, CompletionChange> first, ImmutableDictionary<object, CompletionChange> second) =>
         first == second || SameEntries(first, second,

@@ -5,6 +5,22 @@ public sealed partial class ReadQueriesTests
     [Theory(DisplayName = "WhenAll completion applies the effects of every supplied task")]
     [InlineData("await Task.WhenAll(SortFirst()); return first.ToArray();", "")]
     [InlineData("await Task.WhenAll(new Task[] { SortFirst(), SortSecond() }); return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("var tasks = new Task[1]; tasks[0] = SortFirst(); await Task.WhenAll(tasks); return first.ToArray();", "")]
+    [InlineData("var tasks = new Task[2]; tasks[1] = SortFirst(); tasks[0] = SortSecond(); await Task.WhenAll(tasks);"
+        + " return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("var tasks = new Task[1]; var alias = tasks; alias[0] = SortFirst(); var grouped = Task.WhenAll(tasks);"
+        + " tasks[0] = Task.CompletedTask; await grouped; return first.ToArray();", "")]
+    [InlineData("var tasks = new Task[1]; tasks[0] = SortFirst(); tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks); return first.ToArray();", "PEF021")]
+    [InlineData("var tasks = new Task[] { SortFirst(), Task.CompletedTask }; tasks[1] = SortSecond(); await Task.WhenAll(tasks);"
+        + " return choice ? first.ToArray() : second.ToArray();", "")]
+    [InlineData("Task[] tasks = [Task.CompletedTask]; tasks[0] = SortFirst(); Task.WaitAll(tasks); return first.ToArray();", "")]
+    [InlineData("var tasks = new Task[1]; tasks[0] = SortFirst(); await Task.WhenAll(tasks: [.. tasks]); return first.ToArray();", "")]
+    [InlineData("var tasks = new Task[] { SortFirst(), Task.CompletedTask }; tasks[choice ? 0 : 1] = Task.CompletedTask;"
+        + " await Task.WhenAll(tasks); return first.ToArray();", "PEF021")]
+    [InlineData("var tasks = new Task[] { SortFirst() }; var alias = choice ? tasks : new Task[1]; alias[0] = Task.CompletedTask;"
+        + " await Task.WhenAll(tasks); return first.ToArray();", "PEF021")]
+    [InlineData("var tasks = new Task[1]; tasks[0] = SortFirst(); _ = Task.WhenAll(tasks); return first.ToArray();", "PEF021")]
+    [InlineData("var tasks = new Task[1]; var child = SortFirst(); tasks[0] = child; await Task.WhenAll(tasks); return first.ToArray();", "")]
     [InlineData("var tasks = new Task[] { SortFirst() }; await Task.WhenAll(tasks); return first.ToArray();", "")]
     [InlineData("var tasks = new Task[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks); return first.ToArray();", "PEF021")]
     [InlineData("var tasks = new Task[] { SortFirst() }; var grouped = Task.WhenAll(tasks); tasks[0] = Task.CompletedTask; await grouped; return first.ToArray();", "")]
@@ -14,6 +30,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("var tasks = new[] { SortFirst() }; Task Replace() { tasks = [Task.CompletedTask]; return SortSecond(); } await Task.WhenAll(tasks: [.. tasks, Replace()]); return choice ? first.ToArray() : second.ToArray();", "")]
     [InlineData("var tasks = new[] { SortFirst() }; tasks[0] = Task.CompletedTask; await Task.WhenAll(tasks: [.. tasks]); return first.ToArray();", "PEF021")]
     [InlineData("await Task.WhenAll(SortFirst(), SortFirst()); return first.ToArray();", "")]
+    [InlineData("var grid = new Task[1, 1]; grid[0, 0] = SortFirst(); await Task.Yield(); return first.ToArray();", "PEF021")]
     [InlineData("await Task.WhenAll(new Task[0]); return first.ToArray();", "PEF021")]
     [InlineData("await Task.WhenAll((IEnumerable<Task>)new[] { SortFirst() }); return first.ToArray();", "")]
     [InlineData("await Task.WhenAll(new Task[] { new PendingTask(SortFirst()) }); return first.ToArray();", "")]

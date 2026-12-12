@@ -26,6 +26,12 @@ internal sealed partial class QueryFlow
             return true;
         }
 
+        if (evaluator.SchedulesCancellation(call.Method))
+        {
+            ApplyScheduledCancellation(call, state);
+            return true;
+        }
+
         if (evaluator.ReleasesCancellationRegistration(call.Method))
         {
             ReleaseCancellationRegistration(call.Receiver, state);
@@ -57,10 +63,30 @@ internal sealed partial class QueryFlow
         }
         else
         {
-            ApplyConditionalCallbackTargets(call.Operation, state, targets, exceptional);
+            if (optional || !state.IsKnownActive(sources.Single()))
+            {
+                ApplyConditionalCallbackTargets(call.Operation, state, targets, exceptional);
+            }
+
             foreach (var source in sources.Where(source => !state.IsCancellationRequested(source)))
             {
                 state.RetainCancellationRegistration(source, call.Operation, origins, arguments, optional);
+            }
+        }
+    }
+
+    private void ApplyScheduledCancellation(QueryValue.InvocationTarget call, QueryState state)
+    {
+        var started = state.Copy();
+        var completed = state.Copy();
+        ApplySynchronousCancellation(call, completed, exceptional: null);
+        state.Intersect(completed);
+        if (!call.Method.ReturnsVoid)
+        {
+            state.RecordCompletion(call.Operation, started, completed, completed, faulted: null);
+            foreach (var source in evaluator.InputOrigins(call.Receiver, started).Where(completed.IsCancellationRequested))
+            {
+                state.MarkCancellationRequested(source);
             }
         }
     }

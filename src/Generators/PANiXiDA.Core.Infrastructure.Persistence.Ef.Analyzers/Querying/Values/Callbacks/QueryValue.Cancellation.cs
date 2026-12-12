@@ -14,6 +14,7 @@ internal sealed partial class QueryValue
     private const string CancellationTokenType = "System.Threading.CancellationToken";
     private const string CancellationTokenSourceType = "System.Threading.CancellationTokenSource";
     private const string CancellationTokenRegistrationType = "System.Threading.CancellationTokenRegistration";
+    private const string CancelAsyncMethod = "CancelAsync";
     private const string UnsafeRegisterMethod = "UnsafeRegister";
     private const string UnregisterMethod = "Unregister";
 
@@ -23,6 +24,10 @@ internal sealed partial class QueryValue
 
     internal bool IsSynchronousCancellation(IMethodSymbol method) =>
         method.Name == nameof(CancellationTokenSource.Cancel)
+        && IsCancellationSource(method.ContainingType);
+
+    internal bool SchedulesCancellation(IMethodSymbol method) =>
+        method.Name is nameof(CancellationTokenSource.CancelAfter) or CancelAsyncMethod
         && IsCancellationSource(method.ContainingType);
 
     internal bool IsLinkedCancellationSource(IMethodSymbol method) =>
