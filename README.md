@@ -62,9 +62,6 @@ that loads the analyzers. To treat the default warnings as errors, add this to
 dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
 
-See the [architecture diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
-and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md).
-
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. A type rename fix requires the source file to already have the
 target name. Use `dotnet format analyzers --verify-no-changes` to check for
