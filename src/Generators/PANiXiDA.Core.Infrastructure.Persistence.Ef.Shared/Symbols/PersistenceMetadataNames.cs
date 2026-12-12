@@ -3,9 +3,11 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 internal static class PersistenceMetadataNames
 {
     private const string Ef = "PANiXiDA.Core.Infrastructure.Persistence.Ef.";
-    private const string App = "PANiXiDA.Core.Application.";
+    internal const string ApplicationAssembly = "PANiXiDA.Core.Application";
+    internal const string DomainAssembly = "PANiXiDA.Core.Domain";
+    private const string App = ApplicationAssembly + ".";
     private const string MicrosoftEf = "Microsoft.EntityFrameworkCore.";
-    private const string DomainLibrary = "PANiXiDA.Core.Domain.";
+    private const string DomainLibrary = DomainAssembly + ".";
 
     internal const string Repository = DomainLibrary + "Abstractions.IRepository`2";
     internal const string AggregateRoot = DomainLibrary + "AggregateRoots.IAggregateRoot";

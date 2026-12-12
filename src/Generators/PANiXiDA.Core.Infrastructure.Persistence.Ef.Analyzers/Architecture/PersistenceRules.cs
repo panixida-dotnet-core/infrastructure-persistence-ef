@@ -82,6 +82,11 @@ internal static class PersistenceRules
     internal static readonly DiagnosticDescriptor ILikeGuard = Create(
         PersistenceDiagnosticIds.ILikeGuard, "Rely on SQL null semantics for PostgreSQL ILIKE");
 
+    internal static readonly DiagnosticDescriptor RepositoryImplementation = new(
+        PersistenceDiagnosticIds.RepositoryImplementation, "Provide exactly one concrete implementation per repository contract",
+        MessageFormat, PersistenceDiagnosticIds.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
     internal static ImmutableArray<DiagnosticDescriptor> AuthorSource { get; } =
     [
         WriteRepositoryName,
@@ -96,8 +101,6 @@ internal static class PersistenceRules
         DbModelLocation,
         AuditableConfigurationLocation,
         ConfigurationLocation,
-        AuditableStoreName,
-        StoreName,
         ReadContext,
         WriteContext,
         RepositorySealed,
@@ -107,6 +110,7 @@ internal static class PersistenceRules
         QueryMapping,
         ILikeArguments,
         ILikeGuard,
+        RepositoryImplementation,
     ];
 
     private static DiagnosticDescriptor Create(string id, string title)

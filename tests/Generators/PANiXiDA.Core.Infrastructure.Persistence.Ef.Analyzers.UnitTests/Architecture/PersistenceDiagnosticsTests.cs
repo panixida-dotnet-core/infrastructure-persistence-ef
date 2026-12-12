@@ -10,9 +10,10 @@ public sealed class PersistenceDiagnosticsTests
     public void DefaultWarnings()
     {
         var rules = new PersistenceArchitectureAnalyzer().SupportedDiagnostics
+            .AddRange(new PersistenceStoreNamingAnalyzer().SupportedDiagnostics)
             .AddRange(new PersistenceMigrationAnalyzer().SupportedDiagnostics);
 
-        Assert.Equal(Enumerable.Range(1, 24).Select(number => $"PEF{number:000}"), rules.Select(rule => rule.Id).Order());
+        Assert.Equal(Enumerable.Range(1, 25).Select(number => $"PEF{number:000}"), rules.Select(rule => rule.Id).Order());
         Assert.All(rules, rule =>
         {
             Assert.Equal("PEf", rule.Category);

@@ -14,8 +14,8 @@ PEF009 | PEf | Warning | Read database model suffix
 PEF010 | PEf | Warning | Read database model location
 PEF011 | PEf | Warning | Auditable configuration location
 PEF012 | PEf | Warning | Entity configuration location
-PEF013 | PEf | Warning | Auditable configuration store names
-PEF014 | PEf | Warning | Entity configuration store names
+PEF013 | PEf | Warning | Auditable configuration store naming calls (all overloads, including generated code)
+PEF014 | PEf | Warning | Entity configuration store naming calls (all overloads, including generated code)
 PEF015 | PEf | Warning | Read DbContext name and location
 PEF016 | PEf | Warning | Write DbContext name and location
 PEF017 | PEf | Warning | Migration and snapshot location
@@ -26,3 +26,4 @@ PEF021 | PEf | Warning | Read repository result sorting
 PEF022 | PEf | Warning | Read repository result mapping
 PEF023 | PEf | Warning | Npgsql ILike substring arguments
 PEF024 | PEf | Warning | Npgsql ILike null guard
+PEF025 | PEf | Warning | Exactly one concrete implementation per module repository contract
