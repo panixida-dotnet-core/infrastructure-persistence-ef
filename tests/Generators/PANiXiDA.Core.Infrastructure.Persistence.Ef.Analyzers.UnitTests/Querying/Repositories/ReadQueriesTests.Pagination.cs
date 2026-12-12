@@ -32,7 +32,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("HeroReadDbModel, HeroSorter")]
     public async Task UnrelatedPagingHelper(string typeArguments)
     {
-        await AnalyzeAsync($"""
+        await AnalyzeAsync($$"""
             public HeroReadModel[] Read(bool choice) => GetPagedResultAsync<{{typeArguments}}>(choice);
             private static HeroReadModel[] GetPagedResultAsync<T>(bool choice) => [new HeroReadModel()];
             private static HeroReadModel[] GetPagedResultAsync<T, TSorter>(bool choice) => [new HeroReadModel()];
