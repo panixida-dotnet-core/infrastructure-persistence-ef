@@ -13,8 +13,13 @@ internal sealed partial class QueryFlow
     private bool TryAssignTaskElement(IOperation target, IOperation? value, QueryState state, QueryState input)
     {
         if (target is not IArrayElementReferenceOperation { Indices.Length: 1 } element || !evaluator.IsTaskExpression(element)
-            || PersistenceOperations.IntConstant(element.Indices[0]) is not { } index
-            || evaluator.InputOrigins(element.ArrayReference, input) is not { Count: 1 } arrays)
+            || PersistenceOperations.IntConstant(element.Indices[0]) is not { } index)
+        {
+            return false;
+        }
+
+        var arrays = evaluator.InputOrigins(element.ArrayReference, input);
+        if (arrays.Count != 1)
         {
             return false;
         }
