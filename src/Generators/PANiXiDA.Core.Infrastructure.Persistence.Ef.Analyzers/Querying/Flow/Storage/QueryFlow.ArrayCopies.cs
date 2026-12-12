@@ -38,9 +38,9 @@ internal sealed partial class QueryFlow
 
         foreach (var target in destinations)
         {
-            foreach (var element in snapshot)
+            foreach (var (index, origins) in snapshot)
             {
-                StoreArrayElement(target, element.Index, element.Origins, state, replace: false);
+                StoreArrayElement(target, index, origins, state, replace: false);
             }
         }
     }

@@ -56,13 +56,14 @@ internal sealed partial class QueryState
 
         MarkCancellationRequested(source);
         var pending = Registrations(source).OrderByDescending(pair => pair.Value.Order)
-            .ThenByDescending(pair => pair.Key.Syntax.SpanStart);
-        foreach (var pair in pending)
+            .ThenByDescending(pair => pair.Key.Syntax.SpanStart)
+            .Select(pair => pair.Key);
+        foreach (var operation in pending)
         {
             var current = Registrations(source);
-            if (current.TryGetValue(pair.Key, out var registration))
+            if (current.TryGetValue(operation, out var registration))
             {
-                SetRegistrations(source, current.Remove(pair.Key));
+                SetRegistrations(source, current.Remove(operation));
                 yield return registration;
             }
         }

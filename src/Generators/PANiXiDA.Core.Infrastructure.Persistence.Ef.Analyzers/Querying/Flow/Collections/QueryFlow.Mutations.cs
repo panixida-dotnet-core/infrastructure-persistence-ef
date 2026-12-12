@@ -67,16 +67,7 @@ internal sealed partial class QueryFlow
         var isArray = method.ContainingType.SpecialType == SpecialType.System_Array;
         if (evaluator.CopiesToCollection(method) && HasMutationExtent(call))
         {
-            foreach (var destination in call.Operation.Arguments.Where(argument => evaluator.IsCopyDestination(method, call.Parameter(argument))))
-            {
-                if (isArray)
-                {
-                    CopyArrayElements(call, call.Receiver!, destination, state);
-                }
-
-                MarkCollectionWrite(state, destination, QueryGuarantees.Both, sequence: call.Source);
-            }
-
+            ApplyCollectionCopy(call, state);
             return;
         }
 
@@ -106,6 +97,19 @@ internal sealed partial class QueryFlow
                 CopyArrayElements(call, source, target, state);
                 MarkCollectionWrite(state, target, QueryGuarantees.Both, sequence: source);
                 break;
+        }
+    }
+
+    private void ApplyCollectionCopy(QueryValue.InvocationTarget call, QueryState state)
+    {
+        foreach (var destination in call.Operation.Arguments.Where(argument => evaluator.IsCopyDestination(call.Method, call.Parameter(argument))))
+        {
+            if (call.Method.ContainingType.SpecialType == SpecialType.System_Array)
+            {
+                CopyArrayElements(call, call.Receiver!, destination, state);
+            }
+
+            MarkCollectionWrite(state, destination, QueryGuarantees.Both, sequence: call.Source);
         }
     }
 
