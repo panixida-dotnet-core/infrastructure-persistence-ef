@@ -26,12 +26,16 @@ public sealed partial class ReadQueriesTests
             """, expected);
     }
 
-    [Fact(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]
-    public async Task UnrelatedPagingHelper()
+    [Theory(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]
+    [InlineData("HeroReadModel")]
+    [InlineData("HeroReadModel, HeroSorter")]
+    [InlineData("HeroReadDbModel, HeroSorter")]
+    public async Task UnrelatedPagingHelper(string typeArguments)
     {
-        await AnalyzeAsync("""
-            public HeroReadModel[] Read(bool choice) => GetPagedResultAsync<HeroReadModel>(choice);
+        await AnalyzeAsync($"""
+            public HeroReadModel[] Read(bool choice) => GetPagedResultAsync<{{typeArguments}}>(choice);
             private static HeroReadModel[] GetPagedResultAsync<T>(bool choice) => [new HeroReadModel()];
+            private static HeroReadModel[] GetPagedResultAsync<T, TSorter>(bool choice) => [new HeroReadModel()];
             """, "PEF021,PEF022");
     }
 

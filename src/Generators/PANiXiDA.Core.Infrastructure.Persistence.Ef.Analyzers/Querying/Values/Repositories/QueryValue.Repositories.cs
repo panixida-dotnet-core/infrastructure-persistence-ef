@@ -87,11 +87,17 @@ internal sealed partial class QueryValue
         return PersistenceSymbols.Equal(method.ContainingType.OriginalDefinition, repository.OriginalDefinition);
     }
 
-    private bool IsRepositoryHelper(IMethodSymbol method) =>
-        repository is not null
-        && (method.Name, method.Arity) is (GetByIdAsyncMember, 2) or (GetPagedResultAsyncMember, 2 or 3)
-        && TypesEqual(method.TypeArguments[0], model)
-        && TypesEqual(method.ContainingType, repository);
+    private bool IsRepositoryHelper(IMethodSymbol method)
+    {
+        if (repository is null || method.Name is not (GetByIdAsyncMember or GetPagedResultAsyncMember)
+            || (method.Arity != 2 && (method.Name != GetPagedResultAsyncMember || method.Arity != 3))
+            || !TypesEqual(method.TypeArguments[0], model))
+        {
+            return false;
+        }
+
+        return TypesEqual(method.ContainingType, repository);
+    }
 
     private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
     {
