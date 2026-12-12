@@ -77,6 +77,11 @@ internal sealed partial class QueryFlow
 
     private void ApplyScheduledCancellation(QueryValue.InvocationTarget call, QueryState state)
     {
+        if (evaluator.DisablesCancellationTimer(call, state))
+        {
+            return;
+        }
+
         var started = state.Copy();
         var completed = state.Copy();
         ApplySynchronousCancellation(call, completed, exceptional: null);

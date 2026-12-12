@@ -42,8 +42,13 @@ internal sealed partial class QueryFlow
             StoreArrayElement(array, index + copied.Index, state.GetOrigins(copied), state, replace: false);
         }
 
-        var lengths = evaluator.InputOrigins(spread.Operand, state).Select(ArrayValueLength).Distinct().ToArray();
-        return index + (lengths.Length == 1 ? lengths[0] : null);
+        return index + CommonArrayLength(evaluator.InputOrigins(spread.Operand, state));
+    }
+
+    private int? CommonArrayLength(IEnumerable<IOperation> arrays)
+    {
+        var lengths = arrays.Select(ArrayValueLength).Distinct().Take(2).ToArray();
+        return lengths.Length == 1 ? lengths[0] : null;
     }
 
     private static void CaptureArraySpread(ISpreadOperation spread, ImmutableHashSet<IOperation> sources, QueryState state)

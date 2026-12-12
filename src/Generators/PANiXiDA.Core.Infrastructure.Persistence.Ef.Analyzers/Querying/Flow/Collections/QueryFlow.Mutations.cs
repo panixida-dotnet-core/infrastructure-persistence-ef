@@ -69,6 +69,11 @@ internal sealed partial class QueryFlow
         {
             foreach (var destination in call.Operation.Arguments.Where(argument => evaluator.IsCopyDestination(method, call.Parameter(argument))))
             {
+                if (isArray)
+                {
+                    CopyArrayElements(call, call.Receiver!, destination, state);
+                }
+
                 MarkCollectionWrite(state, destination, QueryGuarantees.Both, sequence: call.Source);
             }
 
@@ -96,7 +101,10 @@ internal sealed partial class QueryFlow
                 MarkCollectionWrite(state, call.Argument(ArrayParameter), QueryGuarantees.Both, call.Argument(ValueParameter));
                 break;
             case nameof(Array.Copy) or nameof(Array.ConstrainedCopy) when isArray && HasMutationExtent(call):
-                MarkCollectionWrite(state, call.Argument(DestinationArrayParameter), QueryGuarantees.Both, sequence: call.Argument(SourceArrayParameter));
+                var source = call.Argument(SourceArrayParameter)!;
+                var target = call.Argument(DestinationArrayParameter)!;
+                CopyArrayElements(call, source, target, state);
+                MarkCollectionWrite(state, target, QueryGuarantees.Both, sequence: source);
                 break;
         }
     }

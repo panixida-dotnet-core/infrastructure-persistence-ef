@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 using Microsoft.CodeAnalysis;
@@ -17,7 +18,11 @@ internal sealed partial class QueryValue
     private const string UpdateValueFactoryParameter = "updateValueFactory";
 
     private bool TracksDictionaryResult(InvocationTarget call) =>
-        ReferencedDictionary(call) is not null || ConcurrentDictionaryFactories(call) is not null;
+        ReferencedDictionary(call) is not null || ReturnsConcurrentDictionaryValue(call.Method);
+
+    private bool ReturnsConcurrentDictionaryValue(IMethodSymbol method) =>
+        method.Name is nameof(ConcurrentDictionary<,>.GetOrAdd) or nameof(ConcurrentDictionary<,>.AddOrUpdate)
+        && IsConcurrentDictionary(method.ContainingType);
 
     internal bool IsConcurrentDictionary(ITypeSymbol? type) =>
         PersistenceSymbols.IsDefinition(type, module.Type(QueryMetadataNames.ConcurrentDictionary));
@@ -28,13 +33,12 @@ internal sealed partial class QueryValue
     internal (IArgumentOperation? Add, IArgumentOperation? Update)? ConcurrentDictionaryFactories(InvocationTarget call)
     {
         var method = call.Method;
-        if (method.Name is not (nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.GetOrAdd) or nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.AddOrUpdate))
-            || !IsConcurrentDictionary(method.ContainingType))
+        if (!ReturnsConcurrentDictionaryValue(method))
         {
             return null;
         }
 
-        if (method.Name == nameof(System.Collections.Concurrent.ConcurrentDictionary<,>.AddOrUpdate))
+        if (method.Name == nameof(ConcurrentDictionary<,>.AddOrUpdate))
         {
             return (call.Argument(AddValueFactoryParameter), call.Argument(UpdateValueFactoryParameter));
         }

@@ -32,6 +32,15 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Scheduled cancellation observes pending callbacks and awaits asynchronous completion")]
+    [InlineData(Sorted, Project, "source.CancelAfter(delay);", "PEF021")]
+    [InlineData(Sorted, Project, "source.CancelAfter(-1);", "")]
+    [InlineData(Sorted, Project, "source.CancelAfter(millisecondsDelay: Timeout.Infinite);", "")]
+    [InlineData(Sorted, Project, "source.CancelAfter(delay: Timeout.InfiniteTimeSpan);", "")]
+    [InlineData(Sorted, Project, "var infinite = Timeout.InfiniteTimeSpan; source.CancelAfter(infinite);", "")]
+    [InlineData(Sorted, Project, "source.CancelAfter(Timeout.InfiniteTimeSpan); source.Cancel();", "PEF021")]
+    [InlineData(Sorted, Project, "source.CancelAfter(-1); source.CancelAfter(1);", "PEF021")]
+    [InlineData(Sorted, Project, "source.CancelAfter(TimeSpan.Zero);", "PEF021")]
+    [InlineData(Sorted, Project, "source.CancelAfter(TimeSpan.FromSeconds(1));", "PEF021")]
     [InlineData(Sorted, Project, "source.CancelAfter(1);", "PEF021")]
     [InlineData(Sorted, Project, "_ = source.CancelAsync();", "PEF021")]
     [InlineData(Project, Sorted, "_ = source.CancelAsync();", "PEF021")]
@@ -41,7 +50,7 @@ public sealed partial class ReadQueriesTests
     public Task CancellationScheduledCallbacks(string initial, string replacement, string cancel, string expected)
     {
         return AnalyzeAsync($$"""
-            public async Task<HeroReadModel[]> Read()
+            public async Task<HeroReadModel[]> Read(int delay)
             {
                 using var source = new CancellationTokenSource();
                 var query = {{initial}};

@@ -72,6 +72,10 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Concurrent dictionary value factories preserve evidence from stored values")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>();",
+        "cache.GetOrAdd(value: sorted, key: 0)", "")]
+    [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = " + Project + " };",
+        "cache.GetOrAdd(0, sorted)", "PEF021")]
     [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>> { [0] = sorted };",
         "cache.AddOrUpdate(0, sorted, (_, old) => old)", "")]
     [InlineData("var cache = new ConcurrentDictionary<int, IQueryable<HeroReadModel>>(); cache[0] = sorted;",
@@ -110,6 +114,14 @@ public sealed partial class ReadQueriesTests
             }
             """, expected, references: reference);
     }
+
+    [Theory(DisplayName = "GetOrAdd returns the supplied or stored model by reference")]
+    [InlineData("new ConcurrentDictionary<int, HeroReadModel>().GetOrAdd(0, items[0]).SortKey = int.MaxValue;", "PEF021")]
+    [InlineData("var model = cache.GetOrAdd(value: items[0], key: 0); model!.SortKey++;", "PEF021")]
+    [InlineData("cache[0] = items[0]; cache.GetOrAdd(0, new HeroReadModel())!.SortKey++;", "PEF021")]
+    [InlineData("cache.GetOrAdd(0, new HeroReadModel())!.SortKey++;", "")]
+    public Task ConcurrentDictionaryValueResult(string statements, string expected) =>
+        AnalyzeDictionaryValueEqualityAsync(statements, expected);
 
     [Theory(DisplayName = "Concurrent dictionary compares the stored value before an update")]
     [InlineData("cache[0] = items[0]; _ = cache.TryUpdate(0, items[1], new HeroReadModel());", "PEF021")]

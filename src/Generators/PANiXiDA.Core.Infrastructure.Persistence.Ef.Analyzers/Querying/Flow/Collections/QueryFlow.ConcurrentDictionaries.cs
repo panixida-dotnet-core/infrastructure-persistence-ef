@@ -64,12 +64,21 @@ internal sealed partial class QueryFlow
         }
 
         var value = call.Argument(update ? QueryParameterNames.NewValue : ValueParameter);
-        if (value is not null)
+        if (value is null)
         {
-            foreach (var owner in owners)
-            {
-                RecordConcurrentDictionaryValue(owner, CallbackValue(value, state), state);
-            }
+            return;
+        }
+
+        var supplied = CallbackValue(value, state);
+        foreach (var owner in owners)
+        {
+            RecordConcurrentDictionaryValue(owner, supplied, state);
+        }
+
+        if (method.Name == nameof(ConcurrentDictionary<,>.GetOrAdd))
+        {
+            var result = ReadConcurrentDictionaryValues(owners, state);
+            state.Assign(call.Operation, result.Evidence, result.Origins);
         }
     }
 

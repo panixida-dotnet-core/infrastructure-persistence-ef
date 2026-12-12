@@ -14,6 +14,7 @@ internal sealed partial class QueryValue
     private const string CancellationTokenType = "System.Threading.CancellationToken";
     private const string CancellationTokenSourceType = "System.Threading.CancellationTokenSource";
     private const string CancellationTokenRegistrationType = "System.Threading.CancellationTokenRegistration";
+    private const string TimeoutType = "System.Threading.Timeout";
     private const string CancelAsyncMethod = "CancelAsync";
     private const string UnsafeRegisterMethod = "UnsafeRegister";
     private const string UnregisterMethod = "Unregister";
@@ -29,6 +30,22 @@ internal sealed partial class QueryValue
     internal bool SchedulesCancellation(IMethodSymbol method) =>
         method.Name is nameof(CancellationTokenSource.CancelAfter) or CancelAsyncMethod
         && IsCancellationSource(method.ContainingType);
+
+    internal bool DisablesCancellationTimer(InvocationTarget call, QueryState state)
+    {
+        if (call.Method.Name != nameof(CancellationTokenSource.CancelAfter))
+        {
+            return false;
+        }
+
+        var delays = InputOrigins(call.Argument(0), state);
+        return delays.Count > 0 && delays.All(IsInfiniteDelay);
+    }
+
+    private bool IsInfiniteDelay(IOperation delay) =>
+        PersistenceOperations.IntConstant(delay) == Timeout.Infinite
+        || delay is IFieldReferenceOperation { Field.Name: nameof(Timeout.InfiniteTimeSpan) } field
+            && PersistenceSymbols.IsDefinition(field.Field.ContainingType, module.Type(TimeoutType));
 
     internal bool IsLinkedCancellationSource(IMethodSymbol method) =>
         method.Name == nameof(CancellationTokenSource.CreateLinkedTokenSource)
