@@ -332,6 +332,20 @@ public sealed class OrderReadRepository(AppReadDbContext dbContext)
 }
 ```
 
+When the repository has already projected an EF Core query, pass it to the two-type-parameter overload.
+For example, inside `GetPageAsync` two projections can share one sort order, total count, and page.
+
+```csharp
+var webOrders = OrderReadModelMapper.ProjectTo(Query.Where(order => order.Number.StartsWith("WEB-")));
+var storeOrders = OrderReadModelMapper.ProjectTo(Query.Where(order => order.Number.StartsWith("STORE-")));
+
+return GetPagedResultAsync<OrderReadModel, OrderReadModelSorting>(
+    webOrders.Concat(storeOrders),
+    pagination,
+    sortingParameters,
+    cancellationToken);
+```
+
 For an unpaginated list, the same sorting class applies its defaults:
 
 ```csharp

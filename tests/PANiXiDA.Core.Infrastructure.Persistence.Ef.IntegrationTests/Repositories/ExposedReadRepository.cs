@@ -35,6 +35,18 @@ internal sealed class ExposedReadRepository(WritableReadDbContext dbContext)
             TestContext.Current.CancellationToken);
     }
 
+    public Task<PaginationResult<ProductReadModel>> GetProductsPageAsync(
+        IQueryable<ProductReadModel> query,
+        PaginationParameters paginationParameters,
+        SortingParameters sortingParameters)
+    {
+        return GetPagedResultAsync<ProductReadModel, ProductReadModelSorting>(
+            query,
+            paginationParameters,
+            sortingParameters,
+            TestContext.Current.CancellationToken);
+    }
+
     public IQueryable<ProductReadDbModel> ApplyPaginationForTest(
         IQueryable<ProductReadDbModel> query,
         PaginationParameters paginationParameters)
