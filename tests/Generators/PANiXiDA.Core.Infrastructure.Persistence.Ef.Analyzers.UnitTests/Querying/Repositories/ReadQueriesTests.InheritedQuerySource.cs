@@ -38,7 +38,7 @@ public sealed partial class ReadQueriesTests
         Assert.Empty(diagnostics);
     }
 
-    [Theory(DisplayName = "Inherited diagnostics use the author-source location of the concrete repository")]
+    [Theory(DisplayName = "Inherited diagnostics use the authored identifier of a partial repository")]
     [InlineData("Repository.cs", true)]
     [InlineData("Generated/Repository.cs", false)]
     public async Task InheritedQuerySourceLocation(string repositoryPath, bool reported)
@@ -50,12 +50,16 @@ public sealed partial class ReadQueriesTests
                 internal sealed record Model : IReadModel;
                 internal class QueryBase { public Model[] Read() => [new()]; }
                 """),
+            ("Generated/Repository.Partial.cs", """
+                namespace Sample.Game.Infrastructure;
+                internal sealed partial class Repository;
+                """),
             (repositoryPath, """
                 using System.Threading;
                 using System.Threading.Tasks;
                 using PANiXiDA.Core.Application.Persistence;
                 namespace Sample.Game.Infrastructure;
-                internal sealed class Repository : QueryBase, IReadRepository<int>
+                internal sealed partial class Repository : QueryBase, IReadRepository<int>
                 {
                     public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                     public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
@@ -66,7 +70,9 @@ public sealed partial class ReadQueriesTests
         {
             var diagnostic = Assert.Single(diagnostics);
             Assert.Equal("PEF021", diagnostic.Id);
-            Assert.EndsWith(repositoryPath, diagnostic.Location.SourceTree!.FilePath, StringComparison.Ordinal);
+            var location = diagnostic.Location;
+            Assert.Equal(PersistenceWorkspace.Root + repositoryPath, location.SourceTree!.FilePath);
+            Assert.Equal("Repository", location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(location.SourceSpan));
         }
         else
         {

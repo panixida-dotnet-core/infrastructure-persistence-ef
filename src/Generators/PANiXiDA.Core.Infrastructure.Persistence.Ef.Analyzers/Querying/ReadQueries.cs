@@ -45,12 +45,14 @@ internal static partial class ReadQueries
     {
         if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } owner
             || owner.BaseType is not { DeclaringSyntaxReferences.IsEmpty: false } || !module.Contracts(owner, PersistenceMetadataNames.ReadRepository).Any()
-            || owner.Locations.FirstOrDefault(location => location.SourceTree is { } tree && module.Options.IsAuthorSource(tree)) is not { } ownerLocation)
+            || owner.DeclaringSyntaxReferences.Where(reference => module.Options.IsAuthorSource(reference.SyntaxTree))
+                .Select(reference => reference.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>().FirstOrDefault() is not { } declaration)
         {
             return;
         }
 
         var token = context.CancellationToken;
+        var ownerLocation = declaration.Identifier.GetLocation();
         var repository = module.BaseType(owner, PersistenceMetadataNames.EfReadRepository);
         var (current, _) = PaginationEvidence(owner, repository, module, token);
         for (var type = owner.BaseType; type is not null; type = type.BaseType)
