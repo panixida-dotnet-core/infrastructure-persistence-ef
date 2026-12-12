@@ -101,10 +101,13 @@ internal sealed partial class QueryValue
 
     private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
     {
-        return repository is not null && Matches(mapper, PersistenceMetadataNames.Mapper, method, contract =>
+        var contractName = method is { Parameters.Length: 2 }
+            ? PersistenceMetadataNames.TwoSourceMapper
+            : PersistenceMetadataNames.Mapper;
+        return repository is not null && Matches(mapper, contractName, method, contract =>
             TypesEqual(contract.TypeArguments[0], repository.TypeArguments[1])
             && TypesEqual(contract.TypeArguments[1], repository.TypeArguments[2])
-            && TypesEqual(contract.TypeArguments[2], model));
+            && TypesEqual(contract.TypeArguments[contract.Arity - 1], model));
     }
 
     private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>

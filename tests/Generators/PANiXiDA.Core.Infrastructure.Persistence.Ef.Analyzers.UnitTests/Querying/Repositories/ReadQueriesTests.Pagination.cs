@@ -26,6 +26,40 @@ public sealed partial class ReadQueriesTests
             """, expected);
     }
 
+    [Theory(DisplayName = "Projected pagination requires the matching mapper on both source paths")]
+    [InlineData("HeroReadDbModel", "extra", "")]
+    [InlineData("HeroReadDbModel", "Query", "PEF022")]
+    [InlineData("OtherReadDbModel", "extra", "PEF022")]
+    public async Task TwoSourcePagination(string primary, string secondary, string expected)
+    {
+        await AnalyzeAsync($$"""
+            public Task<PaginationResult<HeroReadModel>> Read(
+                bool combined, IQueryable<{{primary}}> primary, IQueryable<OtherReadDbModel> extra, PaginationParameters page)
+            {
+                var query = combined
+                    ? CombinedMapper.ProjectTo(primary, {{secondary}})
+                    : CombinedMapper.ProjectTo(Query);
+                return GetPagedResultAsync<HeroReadModel, HeroSorter>(query, page, SortingParameters.None, default);
+            }
+            """, expected, $$"""
+            internal sealed class OtherReadDbModel : ReadDbModel<int>;
+            internal sealed class CombinedMapper :
+                IReadModelMapper<int, HeroReadDbModel, HeroReadModel>,
+                IReadModelMapper<int, {{primary}}, OtherReadDbModel, HeroReadModel>
+            {
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) =>
+                    query.Select(item => new HeroReadModel());
+
+                public static IQueryable<HeroReadModel> ProjectTo(
+                    IQueryable<{{primary}}> query, IQueryable<OtherReadDbModel> extra) =>
+                    query.Select(item => new HeroReadModel()).Concat(extra.Select(item => new HeroReadModel()));
+
+                public static IQueryable<HeroReadModel> ProjectTo(
+                    IQueryable<HeroReadDbModel> query, IQueryable<HeroReadDbModel> unrelated) => throw new Exception();
+            }
+            """);
+    }
+
     [Theory(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]
     [InlineData("HeroReadModel")]
     [InlineData("HeroReadModel, HeroSorter")]

@@ -36,6 +36,33 @@ public sealed class ReadModelMapperTests
         errors.Should().ContainSingle().Which.Id.Should().Be(diagnosticId);
     }
 
+    [Theory(DisplayName = "A second mapper source must be a database read model with the same identifier type")]
+    [InlineData("ReadDbModel<int>", true)]
+    [InlineData("ReadDbModel<long>", false)]
+    [InlineData("object", false)]
+    public void Compile_TwoSourceMapper_ValidatesAdditionalModel(string baseType, bool valid)
+    {
+        var errors = Compile($$"""
+            public sealed record Projection(int Id) : IReadModel;
+            public sealed class AdditionalModel : {{baseType}} { }
+            public sealed class CombinedMapper : IReadModelMapper<int, DatabaseModel, AdditionalModel, Projection>
+            {
+                public static IQueryable<Projection> ProjectTo(
+                    IQueryable<DatabaseModel> query, IQueryable<AdditionalModel> additionalQuery) =>
+                    query.Select(model => new Projection(model.Id));
+            }
+            """);
+
+        if (valid)
+        {
+            errors.Should().BeEmpty();
+        }
+        else
+        {
+            errors.Should().ContainSingle().Which.Id.Should().Be("CS0311");
+        }
+    }
+
     private static Diagnostic[] Compile(string projection)
     {
         var source = """
