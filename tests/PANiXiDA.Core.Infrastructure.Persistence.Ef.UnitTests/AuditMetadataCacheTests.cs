@@ -83,6 +83,16 @@ public sealed class AuditMetadataCacheTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*EF.Property*DeletedAt*failed*");
     }
 
+    [Fact(DisplayName = "Soft-delete filters translate against the mapped DeletedAt column")]
+    public void ConfigureSoftDelete_UsesMappedPropertyDuringQueryTranslation()
+    {
+        using var context = new MappedAuditDbContext();
+
+        var sql = context.Set<UnsupportedAuditEntity>().ToQueryString();
+
+        sql.Should().Contain($"\"{EfConstants.DeletedAt}\" IS NULL");
+    }
+
     [Theory(DisplayName = "Audit timestamps retain CLR DateTime values when database converters store ticks")]
     [InlineData(EntityState.Added)]
     [InlineData(EntityState.Modified)]
@@ -191,11 +201,11 @@ internal sealed class MissingAuditDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.ApplyConfiguration(new MissingAuditConfiguration(true));
+        modelBuilder.ApplyConfiguration(new SoftDeleteAuditConfiguration(true));
     }
 }
 
-internal sealed class MissingAuditConfiguration(bool softDeleteEnabled) : AuditableEntityConfiguration<UnsupportedAuditEntity>
+internal sealed class SoftDeleteAuditConfiguration(bool softDeleteEnabled) : AuditableEntityConfiguration<UnsupportedAuditEntity>
 {
     protected override void ConfigureEntity(EntityTypeBuilder<UnsupportedAuditEntity> builder)
     {
@@ -207,6 +217,24 @@ internal sealed class MissingAuditConfiguration(bool softDeleteEnabled) : Audita
     }
 
     protected override bool IsSoftDeleteEnabled() => softDeleteEnabled;
+}
+
+internal sealed class MappedAuditDbContext : DbContext
+{
+    private const string RemovedAtPropertyName = "RemovedAt";
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        optionsBuilder.UseNpgsql(AuditCacheDbContext.ConnectionString);
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<UnsupportedAuditEntity>()
+            .Property<DateTime?>(RemovedAtPropertyName)
+            .HasColumnName(EfConstants.DeletedAt);
+        modelBuilder.ApplyConfiguration(new SoftDeleteAuditConfiguration(true));
+    }
 }
 
 internal sealed class TicksAuditEntity

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -275,7 +276,7 @@ public sealed class EfUnitOfWorkTests(PostgreSqlContainerFixture fixture)
         var disposeCalls = 0;
         options = new DbContextOptionsBuilder<TransactionalDbContext>(options)
             .AddInterceptors(new SaveFailureInterceptor(failureStage == "save" ? originalException : null))
-            .LogTo(_ =>
+            .LogTo([MethodImpl(MethodImplOptions.NoInlining)] (_) =>
             {
                 disposeCalls++;
                 if (disposeException is not null)
@@ -482,6 +483,7 @@ public sealed class EfUnitOfWorkTests(PostgreSqlContainerFixture fixture)
 
     private sealed class SaveFailureInterceptor(Exception? exception) : SaveChangesInterceptor
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData,
             InterceptionResult<int> result,
@@ -501,6 +503,7 @@ public sealed class EfUnitOfWorkTests(PostgreSqlContainerFixture fixture)
     {
         public int RollbackCalls { get; private set; }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override ValueTask<InterceptionResult> TransactionCommittingAsync(
             DbTransaction transaction,
             TransactionEventData eventData,
@@ -515,6 +518,7 @@ public sealed class EfUnitOfWorkTests(PostgreSqlContainerFixture fixture)
             return new ValueTask<InterceptionResult>(result);
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override ValueTask<InterceptionResult> TransactionRollingBackAsync(
             DbTransaction transaction,
             TransactionEventData eventData,

@@ -14,15 +14,12 @@
     <ItemGroup>
         <ProjectReference Include="..\..\src\PANiXiDA.Core.Infrastructure.Persistence.Ef\PANiXiDA.Core.Infrastructure.Persistence.Ef.csproj"
                           AdditionalProperties="Configuration=Release" />
+        <ProjectReference Include="../../src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
     <ItemGroup>
         <Using Include="Xunit" />
         <Using Include="FluentAssertions" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <ProjectReference Include="../../src/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.csproj"
-                          OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
     </ItemGroup>
 </Project>

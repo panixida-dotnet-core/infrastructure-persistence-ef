@@ -15,11 +15,12 @@
     <ItemGroup>
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests" />
         <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests" />
     </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="EFCore.NamingConventions" />
-        <PackageReference Include="Humanizer.Core" />
+        <PackageReference Include="Humanizer.Core" GeneratePathProperty="true" />
         <PackageReference Include="Microsoft.EntityFrameworkCore" />
         <PackageReference Include="Nerdbank.GitVersioning">
             <PrivateAssets>all</PrivateAssets>
@@ -30,13 +31,41 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.csproj"
+        <ProjectReference Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.csproj"
                           OutputItemType="Analyzer"
                           ReferenceOutputAssembly="false"
                           PrivateAssets="all" />
-        <None Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.dll"
+        <ProjectReference Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          PrivateAssets="all" />
+        <ProjectReference Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          PrivateAssets="all" />
+        <ProjectReference Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.csproj"
+                          ReferenceOutputAssembly="false"
+                          PrivateAssets="all" />
+        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.dll"
               Pack="true"
               PackagePath="analyzers/dotnet/cs"
               Visible="false" />
+        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.dll"
+              Pack="true"
+              PackagePath="analyzers/dotnet/cs"
+              Visible="false" />
+        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.dll"
+              Pack="true"
+              PackagePath="analyzers/dotnet/cs"
+              Visible="false" />
+        <None Include="../Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/bin/$(Configuration)/netstandard2.0/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.dll"
+              Pack="true"
+              PackagePath="analyzers/dotnet/cs"
+              Visible="false" />
+        <None Include="$(PkgHumanizer_Core)/lib/netstandard2.0/Humanizer.dll"
+              Pack="true"
+              PackagePath="analyzers/dotnet/cs"
+              Visible="false" />
+        <None Update="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" Visible="false" />
     </ItemGroup>
 </Project>

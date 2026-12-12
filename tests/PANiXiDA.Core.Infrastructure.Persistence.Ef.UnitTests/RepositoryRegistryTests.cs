@@ -34,6 +34,18 @@ public sealed class RepositoryRegistryTests
         services.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "Generated repository registration accepts the package assembly without concrete repositories")]
+    public void GetRegistration_AcceptsEmptyAssembly()
+    {
+        var services = new ServiceCollection();
+        var registration = RepositoryRegistry.GetRegistration(typeof(RepositoryRegistry).Assembly);
+
+        registration.RegisterWriteRepositories(services);
+        registration.RegisterReadRepositories(services);
+
+        services.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Generated write registration registers write repository contracts")]
     public void RegisterWriteRepositories_RegistersWriteRepositoryContracts()
     {

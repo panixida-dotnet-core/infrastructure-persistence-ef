@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <RootNamespace>PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators</RootNamespace>
+        <IsPackable>false</IsPackable>
+        <IsRoslynComponent>true</IsRoslynComponent>
+        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+        <ProjectReference Include="../PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.csproj" />
+    </ItemGroup>
+</Project>
