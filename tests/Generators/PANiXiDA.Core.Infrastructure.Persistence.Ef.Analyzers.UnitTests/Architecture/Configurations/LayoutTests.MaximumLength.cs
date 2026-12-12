@@ -15,20 +15,24 @@ public sealed partial class LayoutTests
     public async Task LengthConstantAssembly(string assembly, string infrastructure, string expected)
     {
         var domain = PersistenceWorkspace.CompileReference(assembly, """
+            using PANiXiDA.Core.Domain.AggregateRoots;
+            using PANiXiDA.Core.Domain.Identifiers;
             namespace Other;
+            public readonly record struct HeroId(System.Guid Value) : IStronglyTypedId;
+            public sealed class Hero() : AggregateRoot<HeroId>(default);
             public sealed class Label { public const int MaxLength = 40; }
             """);
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Config.cs", """
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Config.cs", $$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Other;
-            namespace Sample.Game.Infrastructure;
+            namespace {{infrastructure}}.Persistence.Features.Heroes.Write;
             internal sealed class Item { public string Name { get; set; } = ""; }
             internal sealed class Config : IEntityTypeConfiguration<Item>
             {
                 public void Configure(EntityTypeBuilder<Item> builder) => builder.Property(item => item.Name).HasMaxLength(Label.MaxLength);
             }
-            """)], ["ef_mapping"], infrastructure, references: domain);
+            """)], infrastructure, references: domain);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -40,12 +44,12 @@ public sealed partial class LayoutTests
     [InlineData("fromDataAnnotation: true, maxLength: HeroName.MaxLength", "")]
     public async Task ConventionPropertyLength(string arguments, string expected)
     {
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", $$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Sample.Game.Domain;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
             internal sealed class Configuration : IEntityTypeConfiguration<Hero>
             {
                 public void Configure(EntityTypeBuilder<Hero> builder)
@@ -54,7 +58,7 @@ public sealed partial class LayoutTests
                     property.Builder.HasMaxLength({{arguments}});
                 }
             }
-            """)], ["ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
 
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
@@ -65,16 +69,16 @@ public sealed partial class LayoutTests
     [InlineData("HasMaxLength(Missing)")]
     public async Task IncompleteMaxLengthCall(string call)
     {
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", $$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Sample.Game.Domain;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
             internal sealed class Configuration : IEntityTypeConfiguration<Hero>
             {
                 public void Configure(EntityTypeBuilder<Hero> builder) => builder.Property<string>("Name").{{call}};
             }
-            """)], ["ef_mapping"], compile: false, references: s_domain.Value);
+            """)], compile: false, references: s_domain.Value);
 
         Assert.Empty(diagnostics);
     }

@@ -22,17 +22,16 @@ public sealed partial class LayoutTests
                 namespace Sample.Game.Infrastructure.{{@namespace}};
                 internal sealed class {{typeName}}(DbContextOptions<{{typeName}}> options{{interceptors}})
                     : {{mode}}DbContext<{{typeName}}>({{arguments}});
-                """)], ["layout"]);
+                """)]);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
     [Theory(DisplayName = "Migration placement checks generated source and snapshots")]
-    [InlineData("Persistence/Core/Migrations", true, "")]
-    [InlineData("Obsolete/Migrations", true, "PEF017,PEF017")]
-    [InlineData("Obsolete/Migrations", false, "")]
-    [InlineData("obj/Persistence/Migrations", true, "")]
-    [InlineData("bin/Persistence/Migrations", true, "")]
-    public async Task Migrations(string directory, bool enabled, string expected)
+    [InlineData("Persistence/Core/Migrations", "")]
+    [InlineData("Obsolete/Migrations", "PEF017,PEF017")]
+    [InlineData("obj/Persistence/Migrations", "")]
+    [InlineData("bin/Persistence/Migrations", "")]
+    public async Task Migrations(string directory, string expected)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
             [
@@ -54,7 +53,7 @@ public sealed partial class LayoutTests
                         protected override void BuildModel(ModelBuilder builder) { }
                     }
                     """)
-            ], enabled ? ["layout"] : []);
+            ]);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 }

@@ -167,7 +167,7 @@ public sealed partial class QueryValueTests
 
     private static QueryValue CreateEvaluator(Compilation compilation)
     {
-        var module = new PersistenceModule(compilation, new PersistenceOptions(new PersistenceWorkspace.Configuration([])));
+        var module = new PersistenceModule(compilation, new PersistenceOptions(new PersistenceWorkspace.Configuration()));
         return new QueryValue(module, compilation.GetSpecialType(SpecialType.System_Object), sortModel: null, repository: null,
             QueryGuarantees.None, QueryGuarantees.None);
     }

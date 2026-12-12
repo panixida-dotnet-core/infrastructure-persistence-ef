@@ -23,21 +23,20 @@ public sealed class ILikeTests
         compilation = compilation.ReplaceSyntaxTree(tree, tree.WithFilePath(string.Empty));
         var cancellation = TestContext.Current.CancellationToken;
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["ilike"], includeProjectDirectory: false));
+        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration(includeProjectDirectory: false));
 
         var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
 
         Assert.Equal(["PEF023"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
-    [Theory(DisplayName = "Generated and disabled source files do not run the ILIKE convention")]
-    [InlineData("Generated/Search.cs", true)]
-    [InlineData("Persistence/Core/Migrations/Search.cs", true)]
-    [InlineData("Search.g.cs", true)]
-    [InlineData("Search.cs", false)]
-    [InlineData("bin/Search.cs", true)]
-    [InlineData("obj/Search.cs", true)]
-    public async Task GeneratedOrDisabled(string file, bool enabled)
+    [Theory(DisplayName = "Generated source files do not run the ILIKE convention")]
+    [InlineData("Generated/Search.cs")]
+    [InlineData("Persistence/Core/Migrations/Search.cs")]
+    [InlineData("Search.g.cs")]
+    [InlineData("bin/Search.cs")]
+    [InlineData("obj/Search.cs")]
+    public async Task GeneratedSource(string file)
     {
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(file, """
             using Microsoft.EntityFrameworkCore;
@@ -45,7 +44,7 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string value) => EF.Functions.ILike(value, "literal");
             }
-            """)], enabled ? ["ilike"] : [], "Sample.Game.Presentation");
+            """)], "Sample.Game.Presentation");
         Assert.Empty(diagnostics);
     }
 
@@ -62,7 +61,7 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string value) => EF.Functions.ILike(value, "literal");
             }
-            """)], ["ilike"], "Sample.Game.Presentation");
+            """)], "Sample.Game.Presentation");
 
         Assert.Equal(expected, diagnostics.Length);
         Assert.All(diagnostics, diagnostic => Assert.Equal("PEF023", diagnostic.Id));
@@ -74,7 +73,7 @@ public sealed class ILikeTests
     [InlineData("invalid", 0)]
     public async Task ExplicitGeneratedSetting(string value, int expected)
     {
-        var configuration = new PersistenceWorkspace.Configuration(["ilike"], forSource:
+        var configuration = new PersistenceWorkspace.Configuration(forSource:
             new Dictionary<string, string> { ["generated_code"] = value });
 
         var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync([("Generated/Search.cs", """
@@ -101,7 +100,7 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string a) => {{expression}};
             }
-            """)], ["ilike"], "Sample.Game.Presentation");
+            """)], "Sample.Game.Presentation");
         Assert.Equal(["PEF023"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
@@ -120,7 +119,7 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string value) => NpgsqlDbFunctionsExtensions.ILike(EF.Functions, value, "literal");
             }
-            """)], ["ilike"], assemblyName);
+            """)], assemblyName);
 
         Assert.Empty(diagnostics);
     }
@@ -142,7 +141,7 @@ public sealed class ILikeTests
         compilation = compilation.RemoveReferences(provider).AddReferences(provider.WithProperties(provider.Properties.WithAliases(["Pg"])));
         var cancellation = TestContext.Current.CancellationToken;
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["ilike"]));
+        var options = new AnalyzerOptions([], new PersistenceWorkspace.Configuration());
 
         var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer()], options).GetAnalyzerDiagnosticsAsync(cancellation);
 
@@ -163,7 +162,7 @@ public sealed class ILikeTests
             {
                 internal static bool Match(string value) => {{expression}};
             }
-            """)], ["ilike"], "Sample.Game.Presentation", compile: false);
+            """)], "Sample.Game.Presentation", compile: false);
 
         Assert.Empty(diagnostics);
     }
@@ -179,7 +178,7 @@ public sealed class ILikeTests
                 public bool Search(string text) =>
                     Field != null && EF.Functions.ILike(matchExpression: this.Field, pattern: $"%{text.Trim()}%");
             }
-            """)], ["ilike"], "Sample.Game.Presentation");
+            """)], "Sample.Game.Presentation");
         Assert.Equal(["PEF024"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
@@ -257,7 +256,7 @@ public sealed class ILikeTests
                     return {{expression}};
                 }
             }
-            """)], ["ilike"], "Sample.Game.Presentation");
+            """)], "Sample.Game.Presentation");
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 }

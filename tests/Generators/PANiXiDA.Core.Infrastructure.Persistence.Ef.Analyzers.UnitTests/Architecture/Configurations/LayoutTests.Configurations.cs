@@ -13,6 +13,7 @@ public sealed partial class LayoutTests
     [InlineData(true, "Persistence/Features/Children/Write/Config.cs", "PEF011,PEF013")]
     [InlineData(false, "Persistence/Features/Children/Write/Config.cs", "PEF012,PEF014")]
     [InlineData(false, "Outside/Config.Designer.cs", "")]
+    [InlineData(false, "Generated/Config.cs", "")]
     public async Task ConfigurationPlacement(bool auditable, string path, string expected)
     {
         var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
@@ -27,7 +28,7 @@ public sealed partial class LayoutTests
             {
                 {{method}}(EntityTypeBuilder<Hero> builder) => builder.ToTable("heroes");
             }
-            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -42,11 +43,11 @@ public sealed partial class LayoutTests
             builder.ToView(name: "view");
             builder.Property(item => item.Name).HasColumnName("name");
             """ : "builder.ToTable(table => { });";
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", $$"""
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Sample.Game.Domain;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
             internal sealed class Item { public string Name { get; set; } = ""; }
             internal static class Other { public const int MaxLength = 40; }
             internal sealed class Configuration : IEntityTypeConfiguration<Item>
@@ -60,18 +61,18 @@ public sealed partial class LayoutTests
 
                 private static void HasMaxLength(int value) { }
             }
-            """)], ["ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
     [Fact(DisplayName = "A configured store name and a domain length are checked only inside an entity configuration")]
     public async Task ConfigurationMethodScope()
     {
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", """
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", """
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Sample.Game.Domain;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
             internal abstract class BaseConfiguration : IEntityTypeConfiguration<Hero>
             {
                 public void Configure(EntityTypeBuilder<Hero> builder) => builder.ToTable("example");
@@ -92,7 +93,7 @@ public sealed partial class LayoutTests
                     ((Microsoft.EntityFrameworkCore.Metadata.IConventionEntityType)builder.Metadata).Builder.ToTable(name: null);
                 }
             }
-            """)], ["ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
         Assert.Empty(diagnostics);
     }
 
@@ -110,12 +111,12 @@ public sealed partial class LayoutTests
             }
             """);
         var aliased = lookalike.WithProperties(lookalike.Properties.WithAliases(["LookalikeEf"]));
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Configuration.cs", """
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", """
             extern alias LookalikeEf;
             using Microsoft.EntityFrameworkCore;
             using Microsoft.EntityFrameworkCore.Metadata.Builders;
             using Sample.Game.Domain;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
             internal sealed class Configuration : IEntityTypeConfiguration<Hero>
             {
                 public void Configure(EntityTypeBuilder<Hero> builder)
@@ -124,7 +125,7 @@ public sealed partial class LayoutTests
                     LookalikeEf::Lookalike.Configuration.HasMaxLength(40);
                 }
             }
-            """)], ["ef_mapping"], references: [s_domain.Value, aliased]);
+            """)], references: [s_domain.Value, aliased]);
 
         Assert.Empty(diagnostics);
     }

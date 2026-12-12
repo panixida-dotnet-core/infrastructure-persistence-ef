@@ -33,7 +33,7 @@ public sealed partial class ReadQueriesTests
                 public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                 public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
             }
-            """)], ["query"], references: reference);
+            """)], references: reference);
 
         Assert.Empty(diagnostics);
     }
@@ -60,7 +60,7 @@ public sealed partial class ReadQueriesTests
                     public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                     public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
                 }
-                """)], ["query"]);
+                """)]);
 
         if (reported)
         {
@@ -111,8 +111,8 @@ public sealed partial class ReadQueriesTests
                 public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                 public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
             }
-            """)], ["query"], references: reference);
+            """)], references: reference);
 
-        Assert.Empty(diagnostics);
+        Assert.Empty(QueryDiagnosticIds(diagnostics));
     }
 }

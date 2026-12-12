@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
@@ -131,9 +129,9 @@ public sealed partial class ReadQueriesTests
         var runtime = Assert.Single(compilation.References, reference =>
             Path.GetFileNameWithoutExtension(reference.Display) == "PANiXiDA.Core.Infrastructure.Persistence.Ef");
         var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(compilation.RemoveReferences(runtime).AddReferences(library),
-            new PersistenceWorkspace.Configuration(["query"]), compile: true);
+            new PersistenceWorkspace.Configuration(), compile: true);
 
-        Assert.Equal(["PEF021", "PEF022", "PEF022", "PEF022", "PEF022"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEF021", "PEF022", "PEF022", "PEF022", "PEF022"], QueryDiagnosticIds(diagnostics));
     }
 
     [Fact(DisplayName = "An unrelated same-named repository helper cannot establish projection")]

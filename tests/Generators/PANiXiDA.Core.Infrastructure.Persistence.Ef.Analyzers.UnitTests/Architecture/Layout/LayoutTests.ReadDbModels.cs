@@ -16,7 +16,7 @@ public sealed partial class LayoutTests
             {
                 public int HeroId { get; init; }
             }
-            """)], ["layout", "ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
         Assert.Equal(["PEF009", "PEF010", "PEF020"], diagnostics.Select(diagnostic => diagnostic.Id));
     }
 
@@ -29,7 +29,7 @@ public sealed partial class LayoutTests
     [InlineData("Children", "Unrecognized", false, "PEF010")]
     public async Task AggregateLocationPair(string folder, string featureNamespace, bool projectDirectory, string expected)
     {
-        var options = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: projectDirectory);
+        var options = new PersistenceWorkspace.Configuration(includeProjectDirectory: projectDirectory);
         var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync(
             [($"Persistence/Features/{folder}/Read/DbModels/ItemReadDbModel.cs", $$"""
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
@@ -44,10 +44,10 @@ public sealed partial class LayoutTests
     [InlineData("HeroReadDbModel", "ICollection<OtherReadDbModel>", "PEF020,PEF020")]
     public async Task Navigations(string reference, string collection, string expected)
     {
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Read/DbModels/Models.cs", $$"""
             using System.Collections.Generic;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
             internal sealed class HeroReadDbModel : ReadDbModel<int>
             {
                 public {{collection}} Children { get; } = new List<{{(collection.Contains("Other", StringComparison.Ordinal) ? "Other" : "Child")}}ReadDbModel>();
@@ -59,7 +59,7 @@ public sealed partial class LayoutTests
                 public {{reference}} Hero { get; } = null!;
             }
             internal sealed class OtherReadDbModel : ReadDbModel<int>;
-            """)], ["ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -71,10 +71,10 @@ public sealed partial class LayoutTests
     [InlineData("public HeroReadDbModel? this[int index] => null;", "PEF020")]
     public async Task AccessibleNavigations(string properties, string expected)
     {
-        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Models.cs", $$"""
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Read/DbModels/Models.cs", $$"""
             using System.Collections.Generic;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
-            namespace Sample.Game.Infrastructure;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
             internal sealed class HeroReadDbModel : ReadDbModel<int>
             {
                 public List<ChildReadDbModel> Children { get; } = [];
@@ -84,7 +84,7 @@ public sealed partial class LayoutTests
                 public int HeroId { get; }
                 {{properties}}
             }
-            """)], ["ef_mapping"], references: s_domain.Value);
+            """)], references: s_domain.Value);
 
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }

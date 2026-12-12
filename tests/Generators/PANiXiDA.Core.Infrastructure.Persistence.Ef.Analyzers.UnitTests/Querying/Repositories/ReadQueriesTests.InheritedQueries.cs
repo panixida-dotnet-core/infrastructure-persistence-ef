@@ -44,7 +44,7 @@ public sealed partial class ReadQueriesTests
                 public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
                 {{repositoryMethod}}
             }
-            """)], ["query"]);
+            """)]);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 

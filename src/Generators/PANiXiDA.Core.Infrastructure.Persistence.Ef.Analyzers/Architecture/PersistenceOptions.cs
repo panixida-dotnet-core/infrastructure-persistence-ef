@@ -8,27 +8,14 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
 {
     private const string ProjectDirectoryOption = "build_property.ProjectDir";
-    private const string ConventionOptionPrefix = "panixida_ef.";
     private const string GeneratedCodeOption = "generated_code";
     private const string GeneratedDirectory = "Generated";
     private const string GeneratedFileSuffix = ".g.cs";
     private const string IntermediateOutputDirectory = "obj";
     private const string BuildOutputDirectory = "bin";
 
-    internal const string Layout = "layout";
-    internal const string Mapping = "ef_mapping";
-    internal const string Query = "query";
-    internal const string ILike = "ilike";
-
     internal string? ProjectDirectory => provider.GlobalOptions.TryGetValue(
         ProjectDirectoryOption, out var value) ? value : null;
-
-    internal bool Enabled(SyntaxTree tree, string group)
-    {
-        var key = ConventionOptionPrefix + group;
-        return (provider.GetOptions(tree).TryGetValue(key, out var value) || provider.GlobalOptions.TryGetValue(key, out value))
-            && bool.TryParse(value, out var enabled) && enabled;
-    }
 
     internal bool IsAuthorSource(SyntaxTree tree)
     {

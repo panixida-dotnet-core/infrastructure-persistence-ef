@@ -23,25 +23,23 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
     private void Analyze()
     {
-        var authorDeclarations = Declarations().Where(declaration =>
-            module.Options.IsAuthorSource(declaration.SyntaxTree)).ToArray();
-        var concrete = _type is { TypeKind: TypeKind.Class, IsAbstract: false };
-
-        if (_type.TypeKind != TypeKind.Interface)
-        {
-            CheckLayout(authorDeclarations, concrete);
-        }
-
-        if (!concrete)
+        if (_type.TypeKind == TypeKind.Interface)
         {
             return;
         }
 
-        if (module.BaseType(_type, PersistenceMetadataNames.ReadDbModel) is not null
-            && authorDeclarations.FirstOrDefault(declaration =>
-                module.Options.Enabled(declaration.SyntaxTree, PersistenceOptions.Mapping)) is { } databaseModel)
+        var declarations = Declarations().Where(declaration =>
+            module.Options.IsAuthorSource(declaration.SyntaxTree)).ToArray();
+        if (declarations.Length == 0)
         {
-            CheckNavigations(databaseModel);
+            return;
+        }
+
+        var concrete = _type is { TypeKind: TypeKind.Class, IsAbstract: false };
+        CheckLayout(declarations, concrete);
+        if (concrete && module.BaseType(_type, PersistenceMetadataNames.ReadDbModel) is not null)
+        {
+            CheckNavigations(declarations[0]);
         }
     }
 
@@ -49,8 +47,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
     {
         var mappers = module.Contracts(_type, PersistenceMetadataNames.Mapper).ToArray();
         var sorters = module.Contracts(_type, PersistenceMetadataNames.Sorting).ToArray();
-        var layoutDeclarations = declarations.Where(UsesLayout).ToArray();
-        foreach (var declaration in layoutDeclarations)
+        foreach (var declaration in declarations)
         {
             CheckComponents(declaration, mappers, sorters, concrete);
             if (concrete)
@@ -59,9 +56,9 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
             }
         }
 
-        if (concrete && layoutDeclarations.FirstOrDefault() is { } firstDeclaration)
+        if (concrete)
         {
-            CheckSortingLocations(firstDeclaration, sorters);
+            CheckSortingLocations(declarations[0], sorters);
         }
     }
 
@@ -92,9 +89,6 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
 
     private IEnumerable<TypeDeclarationSyntax> Declarations() => _type.DeclaringSyntaxReferences
         .Select(reference => reference.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>();
-
-    private bool UsesLayout(TypeDeclarationSyntax declaration) =>
-        module.Options.Enabled(declaration.SyntaxTree, PersistenceOptions.Layout);
 
     private void Report(DiagnosticDescriptor rule, TypeDeclarationSyntax declaration, string message,
         ImmutableDictionary<string, string?>? properties = null)

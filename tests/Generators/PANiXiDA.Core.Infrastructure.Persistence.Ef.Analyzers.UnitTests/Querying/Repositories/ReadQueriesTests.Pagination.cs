@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
@@ -128,8 +126,8 @@ public sealed partial class ReadQueriesTests
                 public Model[] Read(PaginationParameters page) =>
                     ApplyPagination(Sorting.ApplySorting(Mapper.ProjectTo(Query), SortingParameters.None), page).ToArray();
             }
-            """)], ["query"], references: reference);
+            """)], references: reference);
 
-        Assert.Equal(["PEF021", "PEF022"], diagnostics.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(["PEF021", "PEF022"], QueryDiagnosticIds(diagnostics));
     }
 }

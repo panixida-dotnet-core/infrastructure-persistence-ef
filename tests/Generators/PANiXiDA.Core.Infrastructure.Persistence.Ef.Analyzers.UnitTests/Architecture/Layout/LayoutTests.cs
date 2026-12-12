@@ -22,7 +22,7 @@ public sealed partial class LayoutTests
             }
             """));
 
-    [Theory(DisplayName = "Opt-in rules can analyze compilations without the optional persistence assemblies")]
+    [Theory(DisplayName = "Analyzers support compilations without the optional persistence assemblies")]
     [InlineData("Sample.Game.Infrastructure")]
     [InlineData("Sample.Infrastructure")]
     [InlineData(null)]
@@ -32,7 +32,7 @@ public sealed partial class LayoutTests
         var initial = PersistenceWorkspace.Create(assembly, [("Other.cs", "internal class Other { public int Value => 1; }")]);
         var references = initial.References.Where(reference => reference.Display is { } path && IsOptionalPersistenceAssembly(Path.GetFileName(path)));
         var compilation = initial.RemoveReferences(references);
-        var configuration = new PersistenceWorkspace.Configuration(["layout", "ef_mapping", "query", "ilike"]);
+        var configuration = new PersistenceWorkspace.Configuration();
         var analyzers = compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer(), new PersistenceMigrationAnalyzer()],
             new AnalyzerOptions([], configuration));
 
@@ -53,21 +53,23 @@ public sealed partial class LayoutTests
             {
                 public int HeroId { get; init; }
             }
-            """)], ["ef_mapping"]);
+            """)]);
         Assert.Empty(diagnostics);
     }
 
-    [Fact(DisplayName = "A non-module project and an opt-out module do not enforce persistence layout")]
-    public async Task OptInAndModuleScope()
+    [Fact(DisplayName = "Persistence layout warnings apply to infrastructure modules by default")]
+    public async Task ModuleScope()
     {
         const string source = """
             using Microsoft.EntityFrameworkCore;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
-            internal sealed class NotNamedForModule(DbContextOptions<NotNamedForModule> options)
-                : ReadDbContext<NotNamedForModule>(options);
+            internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                : ReadDbContext<GameReadDbContext>(options);
             """;
-        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], ["layout"], "Sample.Game.Worker"));
-        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], []));
+        Assert.Empty(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)], "Sample.Game.Worker"));
+        var diagnostic = Assert.Single(await PersistenceWorkspace.AnalyzeAsync([("Outside.cs", source)]));
+        Assert.Equal("PEF015", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
     }
 
     [Fact(DisplayName = "Namespace checking remains available without project directory metadata")]
@@ -81,26 +83,11 @@ public sealed partial class LayoutTests
                 : ReadDbContext<GameReadDbContext>(options);
             """;
         var files = new[] { ("/workspace/linked/GameReadDbContext.cs", source) };
-        var withProjectRoot = await PersistenceWorkspace.AnalyzeAsync(files, ["layout"]);
+        var withProjectRoot = await PersistenceWorkspace.AnalyzeAsync(files);
         Assert.Equal(["PEF015"], withProjectRoot.Select(diagnostic => diagnostic.Id));
 
-        var metadataOnly = new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false);
+        var metadataOnly = new PersistenceWorkspace.Configuration(includeProjectDirectory: false);
         Assert.Empty(await PersistenceWorkspace.AnalyzeConfiguredAsync(files, metadataOnly));
-    }
-
-    [Fact(DisplayName = "A source-specific option overrides the global convention group")]
-    public async Task OptionOverride()
-    {
-        var options = new PersistenceWorkspace.Configuration(["layout"], forSource: new Dictionary<string, string>
-        {
-            ["panixida_ef.layout"] = "false"
-        });
-        var diagnostics = await PersistenceWorkspace.AnalyzeConfiguredAsync([("Context.cs", """
-            using Microsoft.EntityFrameworkCore;
-            using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
-            internal sealed class Incorrect(DbContextOptions<Incorrect> options) : ReadDbContext<Incorrect>(options);
-            """)], options);
-        Assert.Empty(diagnostics);
     }
 
     [Fact(DisplayName = "A module with a domain assembly and no aggregates has no valid database model feature")]
@@ -117,7 +104,7 @@ public sealed partial class LayoutTests
             {
                 public Sample.Game.Domain.Marker? Marker { get; init; }
             }
-            """)], ["layout"], references: domain);
+            """)], references: domain);
 
         Assert.Equal("PEF010", Assert.Single(diagnostics).Id);
     }

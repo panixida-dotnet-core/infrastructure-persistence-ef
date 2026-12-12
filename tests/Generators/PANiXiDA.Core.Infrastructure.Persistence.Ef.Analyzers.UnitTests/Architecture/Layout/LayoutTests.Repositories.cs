@@ -27,7 +27,7 @@ public sealed partial class LayoutTests
             }
             """;
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
-            [($"Persistence/Features/{folder}/Write/{name}.cs", source)], ["layout"], references: s_domain.Value);
+            [($"Persistence/Features/{folder}/Write/{name}.cs", source)], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -51,7 +51,7 @@ public sealed partial class LayoutTests
                     public Task<bool> ExistsByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult(false);
                     public Task<bool> AnyAsync(CancellationToken ct) => Task.FromResult(false);
                 }
-                """)], ["layout"], references: s_domain.Value);
+                """)], references: s_domain.Value);
         var name = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEF001");
         Assert.Equal("PEf", name.Descriptor.Category);
 
@@ -79,7 +79,7 @@ public sealed partial class LayoutTests
                     Task<Hero?> IRepository<HeroId, Hero>.GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Hero?>(null);
                     Task<Child?> IRepository<HeroId, Child>.GetByIdAsync(HeroId id, CancellationToken ct) => Task.FromResult<Child?>(null);
                 }
-                """)], ["layout"], references: s_domain.Value);
+                """)], references: s_domain.Value);
         var names = diagnostics.Where(diagnostic => diagnostic.Id == "PEF001").ToArray();
 
         Assert.Equal(2, names.Length);
@@ -106,7 +106,7 @@ public sealed partial class LayoutTests
                     public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                     public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
                 }
-                """)], ["layout"], references: domain ? [s_domain.Value] : []);
+                """)], references: domain ? [s_domain.Value] : []);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -133,7 +133,7 @@ public sealed partial class LayoutTests
                 namespace Sample.Game.Infrastructure.Persistence.Core;
                 internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                     : ReadDbContext<GameReadDbContext>(options);
-                """)], ["layout"], references: s_domain.Value);
+                """)], references: s_domain.Value);
         Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PEF002" or "PEF004").Select(diagnostic => diagnostic.Id)));
         Assert.Equal(suffix, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id == "PEF009").Select(diagnostic => diagnostic.Id)));
     }

@@ -22,8 +22,11 @@ public sealed partial class ReadQueriesTests
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) => {expression};", expected);
     }
 
+    private static IEnumerable<string> QueryDiagnosticIds(IEnumerable<Diagnostic> diagnostics) =>
+        diagnostics.Select(diagnostic => diagnostic.Id).Where(id => id is "PEF021" or "PEF022");
+
     private static async Task AnalyzeAsync(string method, string expected, string extra = "", bool modelAsStruct = false, bool modelAsSealed = true,
-        string? modelDeclaration = null, string sourcePath = "Repository.cs", bool enableQuery = true, bool compile = true, bool checkOverflow = false,
+        string? modelDeclaration = null, string sourcePath = "Repository.cs", bool compile = true, bool checkOverflow = false,
         params MetadataReference[] references)
     {
         var model = modelDeclaration ?? (modelAsStruct ? "readonly record struct" : modelAsSealed ? "sealed partial record" : "partial record");
@@ -74,9 +77,9 @@ public sealed partial class ReadQueriesTests
             }
             {{extra}}
             """)]).AddReferences(references);
-        var options = new PersistenceWorkspace.Configuration(enableQuery ? ["query"] : []);
+        var options = new PersistenceWorkspace.Configuration();
         var diagnostics = await PersistenceWorkspace.AnalyzeCompilationAsync(
             compilation.WithOptions(compilation.Options.WithOverflowChecks(checkOverflow)), options, compile);
-        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+        Assert.Equal(expected, string.Join(",", QueryDiagnosticIds(diagnostics)));
     }
 }

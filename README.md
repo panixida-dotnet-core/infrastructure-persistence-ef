@@ -51,21 +51,18 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 
 ## Persistence conventions
 
-Enable the desired groups in `.editorconfig` and set the severity for the `PEf`
-category.
+The package enables architecture diagnostics automatically. Assemblies ending
+in `.Infrastructure` are checked for persistence layout, EF mappings, read
+repository sorting and projection. Npgsql `ILike` checks apply in any project
+that loads the analyzers. To treat the default warnings as errors, add this to
+`.editorconfig`.
 
 ```ini
 [*.cs]
-panixida_ef.layout = true
-panixida_ef.ef_mapping = true
-panixida_ef.query = true
-panixida_ef.ilike = true
-dotnet_analyzer_diagnostic.category-pef.severity = error
+dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
 
-The groups check persistence layout, EF mappings, read repository sorting and
-projection, and Npgsql `ILike` calls. See the
-[architecture diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
+See the [architecture diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
 and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md).
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the

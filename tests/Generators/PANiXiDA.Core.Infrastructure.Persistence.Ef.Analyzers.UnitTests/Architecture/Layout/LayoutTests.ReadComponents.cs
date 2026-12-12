@@ -45,7 +45,7 @@ public sealed partial class LayoutTests
                         public static IQueryable<HeroReadModel> ApplySorting(IQueryable<HeroReadModel> query, SortingParameters sorting) => query;
                     }
                     """)
-            ], ["layout"], references: [application, s_domain.Value]);
+            ], references: [application, s_domain.Value]);
         Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEF010").Select(diagnostic => diagnostic.Id)));
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PEF010");
     }
@@ -89,7 +89,7 @@ public sealed partial class LayoutTests
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
                     internal sealed partial class HeroReadModelSorting { }
                     """)
-            ], ["layout"], references: application);
+            ], references: application);
 
         Assert.Equal(expected, diagnostics.Count(diagnostic => diagnostic.Id == "PEF008"));
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEF007"
@@ -142,7 +142,7 @@ public sealed partial class LayoutTests
         var trees = compilation.SyntaxTrees.ToArray();
         compilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(trees[0].WithFilePath(mapperPath), trees[1].WithFilePath(sortingPath));
         Assert.Empty(compilation.GetDiagnostics(cancellation).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        var options = new PersistenceOptions(new PersistenceWorkspace.Configuration(["layout"], includeProjectDirectory: false));
+        var options = new PersistenceOptions(new PersistenceWorkspace.Configuration(includeProjectDirectory: false));
         var module = new PersistenceModule(compilation, options);
         var sorter = compilation.GetTypeByMetadataName("HeroReadModelSorting")!;
         var model = compilation.GetTypeByMetadataName("HeroReadModel")!;
@@ -182,7 +182,7 @@ public sealed partial class LayoutTests
                         public static IQueryable<HeroReadModel?> ApplySorting(IQueryable<HeroReadModel?> query, SortingParameters sorting) => query;
                     }
                     """)
-            ], ["layout"], references: application);
+            ], references: application);
         Assert.Empty(diagnostics);
     }
 
@@ -207,7 +207,7 @@ public sealed partial class LayoutTests
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
                 }
-                """)], ["layout"], references: [application]);
+                """)], references: [application]);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -239,7 +239,7 @@ public sealed partial class LayoutTests
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{databaseType}}> input) => throw new System.Exception();
                 }
-                """)], ["layout"], references: [application, s_domain.Value]);
+                """)], references: [application, s_domain.Value]);
         Assert.Equal(expected, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id != "PEF010").Select(diagnostic => diagnostic.Id)));
     }
 
@@ -263,7 +263,7 @@ public sealed partial class LayoutTests
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
                 }
-                """)], ["layout"], references: [application]);
+                """)], references: [application]);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 
@@ -288,7 +288,7 @@ public sealed partial class LayoutTests
                 {
                     public static IQueryable<{{payload}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
                 }
-                """)], ["layout"], compile: false, references: application);
+                """)], compile: false, references: application);
 
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PEF007");
     }

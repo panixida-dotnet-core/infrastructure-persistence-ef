@@ -21,7 +21,7 @@ internal static class ILikeConventions
         var call = (IInvocationOperation)context.Operation;
         var method = call.TargetMethod.ReducedFrom ?? call.TargetMethod;
         if (method.Name != PersistenceMemberNames.ILike || !PersistenceSymbols.IsNpgsqlFunctions(method.ContainingType)
-            || !options.Enabled(call.Syntax.SyntaxTree, PersistenceOptions.ILike) || !options.IsAuthorSource(call.Syntax.SyntaxTree))
+            || !options.IsAuthorSource(call.Syntax.SyntaxTree))
         {
             return;
         }

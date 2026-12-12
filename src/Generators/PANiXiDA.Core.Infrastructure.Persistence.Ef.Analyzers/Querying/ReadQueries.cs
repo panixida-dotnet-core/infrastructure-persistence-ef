@@ -29,7 +29,7 @@ internal static partial class ReadQueries
 
         var body = (IMethodBodyOperation)context.Operation;
         var tree = body.Syntax.SyntaxTree;
-        if (!module.Options.Enabled(tree, PersistenceOptions.Query) || !module.Options.IsAuthorSource(tree))
+        if (!module.Options.IsAuthorSource(tree))
         {
             return;
         }
@@ -45,8 +45,7 @@ internal static partial class ReadQueries
     {
         if (context.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } owner
             || owner.BaseType is not { DeclaringSyntaxReferences.IsEmpty: false } || !module.Contracts(owner, PersistenceMetadataNames.ReadRepository).Any()
-            || owner.Locations.FirstOrDefault(location => location.SourceTree is { } tree && module.Options.IsAuthorSource(tree)
-                && module.Options.Enabled(tree, PersistenceOptions.Query)) is not { } ownerLocation)
+            || owner.Locations.FirstOrDefault(location => location.SourceTree is { } tree && module.Options.IsAuthorSource(tree)) is not { } ownerLocation)
         {
             return;
         }
@@ -84,7 +83,6 @@ internal static partial class ReadQueries
         var token = context.CancellationToken;
         var declaringRepository = module.BaseType(definition.ContainingType, PersistenceMetadataNames.EfReadRepository);
         if (module.Contracts(definition.ContainingType, PersistenceMetadataNames.ReadRepository).Any()
-            && module.Options.Enabled(reference.SyntaxTree, PersistenceOptions.Query)
             && PersistenceSymbols.Equal(repository, declaringRepository)
             && ResultModel(definition.ReturnType, module) is { } original
             && PersistenceSymbols.Equal(original.Model, result.Model) && PersistenceSymbols.Equal(original.SortModel, result.SortModel)

@@ -24,7 +24,7 @@ internal static class ConfigurationConventions
     {
         var call = (IInvocationOperation)context.Operation;
         var tree = call.Syntax.SyntaxTree;
-        if (!module.Options.Enabled(tree, PersistenceOptions.Mapping) || !module.Options.IsAuthorSource(tree))
+        if (!module.Options.IsAuthorSource(tree))
         {
             return;
         }

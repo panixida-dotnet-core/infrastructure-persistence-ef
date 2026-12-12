@@ -14,7 +14,7 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 /// <summary>
-/// Checks opt-in architecture conventions in consumers of the EF persistence package.
+/// Checks architecture conventions in consumers of the EF persistence package.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer

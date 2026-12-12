@@ -21,7 +21,7 @@ internal sealed partial class PersistenceDeclarations
 
     private void CheckMigrationLocation()
     {
-        foreach (var declaration in Declarations().Where(UsesLayout).Where(declaration =>
+        foreach (var declaration in Declarations().Where(declaration =>
             !PersistenceOptions.SplitPath(declaration.SyntaxTree.FilePath).Any(PersistenceOptions.IsBuildOutputSegment)))
         {
             CheckLocation(declaration, PersistenceRules.MigrationLocation, [[PersistenceConventions.PersistenceDirectory, PersistenceConventions.CoreDirectory, PersistenceConventions.MigrationsDirectory]]);

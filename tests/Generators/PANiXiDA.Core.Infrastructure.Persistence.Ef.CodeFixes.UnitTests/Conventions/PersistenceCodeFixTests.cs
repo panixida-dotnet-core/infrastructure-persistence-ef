@@ -79,6 +79,6 @@ public sealed partial class PersistenceCodeFixTests
     {
         var compilation = await project.GetCompilationAsync();
         return await compilation!.WithAnalyzers([new PersistenceArchitectureAnalyzer()],
-            new AnalyzerOptions([], new PersistenceWorkspace.Configuration(["layout", "ilike"]))).GetAnalyzerDiagnosticsAsync();
+            new AnalyzerOptions([], new PersistenceWorkspace.Configuration())).GetAnalyzerDiagnosticsAsync();
     }
 }

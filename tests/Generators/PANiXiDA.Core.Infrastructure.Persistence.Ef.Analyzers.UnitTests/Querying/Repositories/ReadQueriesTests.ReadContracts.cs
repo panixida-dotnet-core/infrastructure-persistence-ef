@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
@@ -87,8 +85,8 @@ public sealed partial class ReadQueriesTests
                 public static HeroReadModel[] Static() => [new HeroReadModel()];
                 public HeroReadModel[] Sorted(IQueryable<HeroReadDbModel> query) => HeroSorter.ApplySorting(HeroMapper.ProjectTo(query), SortingParameters.None).ToArray();
             }
-            """)], ["query"]);
-        Assert.Equal(["PEF021"], diagnostics.Select(diagnostic => diagnostic.Id));
+            """)]);
+        Assert.Equal(["PEF021"], QueryDiagnosticIds(diagnostics));
     }
 
     [Theory(DisplayName = "A nullable collection uses its actual nullable element type for sorting")]
@@ -118,8 +116,8 @@ public sealed partial class ReadQueriesTests
                 public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
                 public HeroReadModel?[] Read(IQueryable<HeroReadModel?> query) => {{expression}};
             }
-            """)], ["query"]);
-        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+            """)]);
+        Assert.Equal(expected, string.Join(",", QueryDiagnosticIds(diagnostics)));
     }
 
     [Theory(DisplayName = "A mapper with a different identifier, database model, or payload cannot satisfy projection")]

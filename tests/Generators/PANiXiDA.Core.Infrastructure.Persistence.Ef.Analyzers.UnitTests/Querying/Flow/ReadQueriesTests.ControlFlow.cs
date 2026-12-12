@@ -172,13 +172,12 @@ public sealed partial class ReadQueriesTests
         await AnalyzeAsync(method, "");
     }
 
-    [Theory(DisplayName = "Read repository query diagnostics honor the method's source location and opt-in")]
-    [InlineData("Repository.cs", true, "PEF021,PEF022")]
-    [InlineData("Repository.cs", false, "")]
-    [InlineData("Generated/Repository.cs", true, "")]
-    [InlineData("Persistence/Core/Migrations/Repository.cs", true, "")]
-    public async Task QuerySourceOptions(string file, bool enabled, string expected)
+    [Theory(DisplayName = "Read repository query diagnostics honor the method's source location")]
+    [InlineData("Repository.cs", "PEF021,PEF022")]
+    [InlineData("Generated/Repository.cs", "")]
+    [InlineData("Persistence/Core/Migrations/Repository.cs", "")]
+    public async Task QuerySourceOptions(string file, string expected)
     {
-        await AnalyzeAsync("public HeroReadModel[] Read() => [new()];", expected, sourcePath: file, enableQuery: enabled);
+        await AnalyzeAsync("public HeroReadModel[] Read() => [new()];", expected, sourcePath: file);
     }
 }

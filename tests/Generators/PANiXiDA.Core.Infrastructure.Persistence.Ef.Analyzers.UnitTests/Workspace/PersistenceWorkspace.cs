@@ -23,9 +23,9 @@ internal static class PersistenceWorkspace
 
     internal static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
 
-    internal static Task<Diagnostic[]> AnalyzeAsync((string Path, string Source)[] sources, string[] options,
+    internal static Task<Diagnostic[]> AnalyzeAsync((string Path, string Source)[] sources,
         string assemblyName = Infrastructure, bool compile = true, params MetadataReference[] references) =>
-        AnalyzeConfiguredAsync(sources, new Configuration(options), assemblyName, compile, references);
+        AnalyzeConfiguredAsync(sources, new Configuration(), assemblyName, compile, references);
 
     internal static Task<Diagnostic[]> AnalyzeConfiguredAsync((string Path, string Source)[] sources,
         Configuration configuration, string assemblyName = Infrastructure, bool compile = true, params MetadataReference[] references) =>
@@ -59,14 +59,12 @@ internal static class PersistenceWorkspace
         return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
-    internal sealed class Configuration(string[] groups, bool includeProjectDirectory = true,
+    internal sealed class Configuration(bool includeProjectDirectory = true,
         Dictionary<string, string>? forSource = null) : AnalyzerConfigOptionsProvider
     {
-        private readonly Options _global = new(groups.ToDictionary(group => "panixida_ef." + group, _ => "true")
-            .Concat(includeProjectDirectory ? [new KeyValuePair<string, string>("build_property.ProjectDir", Root)] : [])
-            .ToDictionary());
-
-        public override AnalyzerConfigOptions GlobalOptions => _global;
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(includeProjectDirectory
+            ? new Dictionary<string, string> { ["build_property.ProjectDir"] = Root }
+            : []);
 
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
             tree.FilePath.Contains("/Migrations/", StringComparison.Ordinal)
