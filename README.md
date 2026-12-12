@@ -42,13 +42,35 @@ The library is intentionally infrastructure-focused. Domain model design, comman
 
 ### Installation
 
-Install the package in each project containing a DbContext and keep its analyzer assets enabled.
+Reference the package directly in each project containing a DbContext or code
+you want to analyze. Keep its analyzer assets enabled.
 
 ```bash
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 ```
 
-### Configuration
+## Persistence conventions
+
+The package enables architecture diagnostics automatically. Assemblies ending
+in `.Infrastructure` are checked for persistence layout, EF mappings, read
+repository sorting and projection. Npgsql `ILike` checks apply in any project
+that loads the analyzers. To treat the default warnings as errors, add this to
+`.editorconfig`.
+
+```ini
+[*.cs]
+dotnet_analyzer_diagnostic.category-PEf.severity = error
+```
+
+See the [architecture diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/AnalyzerReleases.Unshipped.md)
+and [generator diagnostics](src/Generators/PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/AnalyzerReleases.Unshipped.md).
+
+Apply available fixes in the IDE or run `dotnet format analyzers` from the
+solution root. A type rename fix requires the source file to already have the
+target name. Use `dotnet format analyzers --verify-no-changes` to check for
+formatter changes and `dotnet build` to enforce diagnostics configured as errors.
+
+## Configuration
 
 The built-in PostgreSQL registration methods read the connection string named `PostgreSqlConnectionString`.
 
@@ -337,8 +359,16 @@ var items = await query.ToListAsync(cancellationToken);
 .
 |-- src/
 |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef/
-|   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators/
+|   `-- Generators/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes/
+|       |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared/
+|       `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators/
 |-- tests/
+|   |-- Generators/
+|   |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests/
+|   |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests/
+|   |   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators.UnitTests/
 |   |-- PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/
 |   `-- PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/
 |-- .github/workflows/ci.yml
@@ -374,7 +404,7 @@ dotnet test --configuration Release
 
 Integration tests start a PostgreSQL container through Testcontainers. Docker must be running before executing the full test suite.
 
-To run only unit tests:
+To run the package unit tests:
 
 ```bash
 dotnet test tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests/PANiXiDA.Core.Infrastructure.Persistence.Ef.UnitTests.csproj --configuration Release

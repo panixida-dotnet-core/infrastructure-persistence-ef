@@ -1,0 +1,54 @@
+namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying.Symbols;
+
+internal static partial class QueryMetadataNames
+{
+    internal const string ArraySegment = "System.ArraySegment`1";
+    internal const string AsyncEnumerable = LinqNamespace + ".AsyncEnumerable";
+    internal const string CollectionExtensions = GenericCollectionsNamespace + ".CollectionExtensions";
+    internal const string Comparer = CollectionsNamespace + ".Comparer";
+    internal const string ConcurrentDictionary = ConcurrentCollectionsNamespace + ".ConcurrentDictionary`2";
+    internal const string Dictionary = GenericCollectionsNamespace + ".Dictionary`2";
+    internal const string EqualityComparer = GenericCollectionsNamespace + ".EqualityComparer`1";
+    internal const string Enumerable = LinqNamespace + ".Enumerable";
+    internal const string Expression = LinqNamespace + ".Expressions.Expression`1";
+    internal const string GenericICollection = GenericCollectionsNamespace + ".ICollection`1";
+    internal const string GenericIEnumerable = GenericCollectionsNamespace + ".IEnumerable`1";
+    internal const string GenericIEnumerator = GenericCollectionsNamespace + ".IEnumerator`1";
+    internal const string GenericIList = GenericCollectionsNamespace + ".IList`1";
+    internal const string GenericImmutableArray = ImmutableCollectionsNamespace + ".ImmutableArray`1";
+    internal const string HashSet = GenericCollectionsNamespace + ".HashSet`1";
+    internal const string ICollection = CollectionsNamespace + ".ICollection";
+    internal const string IComparer = CollectionsNamespace + ".IComparer";
+    internal const string IDictionary = GenericCollectionsNamespace + ".IDictionary`2";
+    internal const string IEnumerable = CollectionsNamespace + ".IEnumerable";
+    internal const string IEnumerator = CollectionsNamespace + ".IEnumerator";
+    internal const string IEqualityComparer = CollectionsNamespace + ".IEqualityComparer";
+    internal const string IGrouping = LinqNamespace + ".IGrouping`2";
+    internal const string IList = CollectionsNamespace + ".IList";
+    internal const string ILookup = LinqNamespace + ".ILookup`2";
+    internal const string IOrderedEnumerable = LinqNamespace + ".IOrderedEnumerable`1";
+    internal const string IOrderedQueryable = LinqNamespace + ".IOrderedQueryable`1";
+    internal const string IQueryable = LinqNamespace + ".IQueryable`1";
+    internal const string IReadOnlyDictionary = GenericCollectionsNamespace + ".IReadOnlyDictionary`2";
+    internal const string IReadOnlySet = GenericCollectionsNamespace + ".IReadOnlySet`1";
+    internal const string ISet = GenericCollectionsNamespace + ".ISet`1";
+    internal const string ImmutableArray = ImmutableCollectionsNamespace + ".ImmutableArray";
+    internal const string KeyValuePair = GenericCollectionsNamespace + ".KeyValuePair";
+    internal const string LinkedList = GenericCollectionsNamespace + ".LinkedList`1";
+    internal const string LinkedListNode = GenericCollectionsNamespace + ".LinkedListNode`1";
+    internal const string List = GenericCollectionsNamespace + ".List`1";
+    internal const string Lookup = LinqNamespace + ".Lookup`2";
+    internal const string Memory = "System.Memory`1";
+    internal const string MemoryExtensions = "System.MemoryExtensions";
+    internal const string MemoryMarshal = "System.Runtime.InteropServices.MemoryMarshal";
+    internal const string PriorityQueue = GenericCollectionsNamespace + ".PriorityQueue`2";
+    internal const string Queryable = LinqNamespace + ".Queryable";
+    internal const string Queue = GenericCollectionsNamespace + ".Queue`1";
+    internal const string ReadOnlyCollection = CollectionsNamespace + ".ObjectModel.ReadOnlyCollection`1";
+    internal const string ReadOnlyMemory = "System.ReadOnlyMemory`1";
+    internal const string ReadOnlySpan = "System.ReadOnlySpan`1";
+    internal const string SortedDictionary = GenericCollectionsNamespace + ".SortedDictionary`2";
+    internal const string SortedSet = GenericCollectionsNamespace + ".SortedSet`1";
+    internal const string Span = "System.Span`1";
+    internal const string Stack = GenericCollectionsNamespace + ".Stack`1";
+}

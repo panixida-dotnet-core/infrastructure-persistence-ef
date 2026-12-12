@@ -29,6 +29,16 @@ public sealed class ReadDbModelRegistryTests
             .WithMessage("Generated read model registration was not found*with its analyzers*rebuild it.");
     }
 
+    [Fact(DisplayName = "Generated read model registration accepts the package assembly without concrete models")]
+    public void GetRegistration_AcceptsEmptyAssembly()
+    {
+        var builder = new ModelBuilder();
+
+        ReadDbModelRegistry.GetRegistration(typeof(ReadDbModelRegistry).Assembly)(builder, "reporting", true);
+
+        builder.Model.GetEntityTypes().Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "Generated read model registration preserves table names, schemas and migration settings")]
     [InlineData(null, true)]
     [InlineData(null, false)]

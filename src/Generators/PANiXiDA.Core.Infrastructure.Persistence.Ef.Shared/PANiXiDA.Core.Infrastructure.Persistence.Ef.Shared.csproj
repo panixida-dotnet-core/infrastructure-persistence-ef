@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes" />
+        <InternalsVisibleTo Include="PANiXiDA.Core.Infrastructure.Persistence.Ef.SourceGenerators" />
+    </ItemGroup>
+</Project>
