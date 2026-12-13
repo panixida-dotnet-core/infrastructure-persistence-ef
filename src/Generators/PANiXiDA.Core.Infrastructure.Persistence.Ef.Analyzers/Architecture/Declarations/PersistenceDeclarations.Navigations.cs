@@ -50,15 +50,22 @@ internal sealed partial class PersistenceDeclarations
                     $"{relationship} must have one nullable reference navigation to '{principal.Name}'.");
             }
 
-            var collection = module.Compilation.GetSpecialType(SpecialType.System_Collections_Generic_ICollection_T);
-            if (!NavigationProperties.PublicProperties(principal).Where(NavigationProperties.IsInstanceProperty)
-                .Any(property => property.Type.AllInterfaces.Prepend(property.Type)
-                .OfType<INamedTypeSymbol>().Any(contract => PersistenceSymbols.IsDefinition(contract, collection)
-                    && PersistenceSymbols.Equal(contract.TypeArguments[0], _type))))
+            if (!HasInverseCollection(principal))
             {
                 Report(PersistenceRules.Navigations, declaration,
                     $"'{principal.Name}' must have an ICollection<{_type.Name}> navigation for {relationship}.");
             }
         }
+    }
+
+    private bool HasInverseCollection(INamedTypeSymbol principal)
+    {
+        var collection = module.Compilation.GetSpecialType(SpecialType.System_Collections_Generic_ICollection_T);
+        return NavigationProperties.PublicProperties(principal)
+            .Where(NavigationProperties.IsInstanceProperty)
+            .SelectMany(property => property.Type.AllInterfaces.Prepend(property.Type))
+            .OfType<INamedTypeSymbol>()
+            .Any(contract => PersistenceSymbols.IsDefinition(contract, collection)
+                && PersistenceSymbols.Equal(contract.TypeArguments[0], _type));
     }
 }
