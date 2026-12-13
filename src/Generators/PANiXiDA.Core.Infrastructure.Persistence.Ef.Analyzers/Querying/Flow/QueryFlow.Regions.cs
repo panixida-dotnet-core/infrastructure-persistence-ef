@@ -39,13 +39,16 @@ internal sealed partial class QueryFlow
     private readonly struct RegionResult(QueryGuarantees? returns, QueryState? completed, ImmutableHashSet<IOperation> origins,
         ImmutableHashSet<object> storage, QueryState? rejectedFilter, QueryState? escapedException, bool? constantBoolean)
     {
-        internal QueryGuarantees? Returns { get; init; } = returns;
+        internal QueryGuarantees? Returns { get; } = returns;
         internal QueryState? Completed { get; } = completed;
         internal ImmutableHashSet<IOperation> Origins { get; } = origins;
         internal ImmutableHashSet<object> Storage { get; } = storage;
         internal QueryState? RejectedFilter { get; } = rejectedFilter;
         internal QueryState? EscapedException { get; } = escapedException;
         internal bool? ConstantBoolean { get; } = constantBoolean;
+
+        internal RegionResult WithReturns(QueryGuarantees evidence) =>
+            new(evidence, Completed, Origins, Storage, RejectedFilter, EscapedException, ConstantBoolean);
     }
 
     private sealed class RegionAnalysis(QueryFlow flow, ControlFlowGraph graph, QueryValue evaluator, ControlFlowRegion region,

@@ -26,7 +26,7 @@ internal sealed partial class QueryFlow
             .AnalyzeRegion(execution.Graph.Root, entry, observed ?? possibleCompletion, options);
         if (result.Returns is { } evidence && boundEvaluator.IsMapperProjection(method))
         {
-            result = result with { Returns = evidence | QueryGuarantees.Mapped };
+            result = result.WithReturns(evidence | QueryGuarantees.Mapped);
         }
 
         RecordEscapedException(execution, result);
