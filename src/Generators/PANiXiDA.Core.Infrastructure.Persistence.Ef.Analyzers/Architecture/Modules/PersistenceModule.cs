@@ -52,11 +52,6 @@ internal sealed partial class PersistenceModule
 
     internal string? ReadFeature(ITypeSymbol databaseModel)
     {
-        if (!HasDomain)
-        {
-            return null;
-        }
-
         var name = databaseModel.Name;
         if (name.EndsWith(PersistenceConventions.ReadDbModelSuffix, StringComparison.Ordinal))
         {

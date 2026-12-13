@@ -155,6 +155,20 @@ public sealed class ReadModelComponentTests
         Assert.Single(await Analyze(Generate(compilation, Component("Heroes.Read.Other", sorting))));
     }
 
+    [Theory(DisplayName = "Generated output paths do not impose an Infrastructure source directory")]
+    [InlineData("Generated/Components.cs")]
+    [InlineData("obj/Release/Components.cs")]
+    [InlineData("Components.g.cs")]
+    public async Task GeneratedFiles(string file)
+    {
+        var reference = PersistenceWorkspace.CompileReference(Application, $"namespace {ModelNamespace};\n" + Models);
+        var source = Component("Heroes.Read.List", Mapper + Sorting);
+
+        var diagnostics = await Analyze(PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure, [(file, source)]).AddReferences(reference));
+
+        Assert.Empty(diagnostics);
+    }
+
     [Fact(DisplayName = "A type implementing both contracts receives one diagnostic for the same misplaced model")]
     public async Task BothContracts()
     {
