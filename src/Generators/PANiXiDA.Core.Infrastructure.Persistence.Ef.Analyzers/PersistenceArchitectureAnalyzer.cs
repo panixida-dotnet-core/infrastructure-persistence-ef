@@ -3,7 +3,6 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Configurations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Repositories;
@@ -45,7 +44,6 @@ public sealed class PersistenceArchitectureAnalyzer : DiagnosticAnalyzer
             start.RegisterCompilationEndAction(end => RepositoryImplementations.Analyze(end, module));
             start.RegisterSymbolAction(symbol => PersistenceDeclarations.Analyze(symbol, module), SymbolKind.NamedType);
             start.RegisterSymbolAction(symbol => ReadQueries.AnalyzeInherited(symbol, module), SymbolKind.NamedType);
-            start.RegisterOperationAction(operation => ConfigurationConventions.AnalyzeMaximumLength(operation, module), OperationKind.Invocation);
             start.RegisterOperationAction(operation => ReadQueries.Analyze(operation, module), OperationKind.MethodBody);
         });
     }

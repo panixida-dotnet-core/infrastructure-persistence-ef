@@ -20,10 +20,10 @@ PEF015 | PEf | Warning | Read DbContext name and location
 PEF016 | PEf | Warning | Write DbContext name and location
 PEF017 | PEf | Warning | Migration and snapshot location
 PEF018 | PEf | Warning | Repository sealing
-PEF019 | PEf | Warning | Domain length constant
+PEF019 | PEf | Warning | Type-qualified domain MaxLength constant
 PEF020 | PEf | Warning | Read database model navigations
 PEF021 | PEf | Warning | Read repository result sorting
 PEF022 | PEf | Warning | Read repository result mapping
-PEF023 | PEf | Warning | Npgsql ILike substring arguments
-PEF024 | PEf | Warning | Npgsql ILike null guard
+PEF023 | PEf | Warning | Ordered named Npgsql ILike substring arguments
+PEF024 | PEf | Warning | Npgsql ILike null guard on either side of a conjunction
 PEF025 | PEf | Warning | Exactly one concrete implementation per module repository contract

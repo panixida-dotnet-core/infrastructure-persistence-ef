@@ -65,7 +65,7 @@ internal static class PersistenceRules
         PersistenceDiagnosticIds.RepositorySealed, "Seal concrete repositories");
 
     internal static readonly DiagnosticDescriptor MaximumLength = Create(
-        PersistenceDiagnosticIds.MaximumLength, "Reference a public domain MaxLength constant");
+        PersistenceDiagnosticIds.MaximumLength, "Qualify a public MaxLength constant with its domain type");
 
     internal static readonly DiagnosticDescriptor Navigations = Create(
         PersistenceDiagnosticIds.Navigations, "Declare bidirectional read database model navigations");
@@ -77,7 +77,7 @@ internal static class PersistenceRules
         PersistenceDiagnosticIds.QueryMapping, "Apply the matching mapper to the returned read model");
 
     internal static readonly DiagnosticDescriptor ILikeArguments = Create(
-        PersistenceDiagnosticIds.ILikeArguments, "Use named substring arguments for PostgreSQL ILIKE");
+        PersistenceDiagnosticIds.ILikeArguments, "Use ordered named substring arguments for PostgreSQL ILIKE");
 
     internal static readonly DiagnosticDescriptor ILikeGuard = Create(
         PersistenceDiagnosticIds.ILikeGuard, "Rely on SQL null semantics for PostgreSQL ILIKE");
@@ -104,7 +104,6 @@ internal static class PersistenceRules
         ReadContext,
         WriteContext,
         RepositorySealed,
-        MaximumLength,
         Navigations,
         QuerySorting,
         QueryMapping,

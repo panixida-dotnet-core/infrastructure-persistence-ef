@@ -10,14 +10,14 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 /// <summary>
-/// Checks EF store naming calls in authored and generated entity configurations.
+/// Checks EF store names and length limits in authored and generated entity configurations.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceStoreNamingAnalyzer : DiagnosticAnalyzer
 {
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        [PersistenceRules.AuditableStoreName, PersistenceRules.StoreName];
+        [PersistenceRules.AuditableStoreName, PersistenceRules.StoreName, PersistenceRules.MaximumLength];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -29,7 +29,7 @@ public sealed class PersistenceStoreNamingAnalyzer : DiagnosticAnalyzer
             var module = new PersistenceModule(start.Compilation, new PersistenceOptions(start.Options.AnalyzerConfigOptionsProvider));
             if (module.IsInfrastructure)
             {
-                start.RegisterOperationAction(operation => ConfigurationConventions.AnalyzeStoreNaming(operation, module), OperationKind.Invocation);
+                start.RegisterOperationAction(operation => ConfigurationConventions.Analyze(operation, module), OperationKind.Invocation);
             }
         });
     }

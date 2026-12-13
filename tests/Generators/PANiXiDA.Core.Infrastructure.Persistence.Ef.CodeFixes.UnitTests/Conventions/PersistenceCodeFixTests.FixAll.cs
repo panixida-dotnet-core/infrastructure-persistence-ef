@@ -21,6 +21,8 @@ public sealed partial class PersistenceCodeFixTests
                 internal static class Guarded
                 {
                     internal static bool Matches(string? value) => value != null && EF.Functions.ILike(value, "fixed");
+                    internal static bool Reversed(string value) =>
+                        EF.Functions.ILike(pattern: $"%{value.Trim()}%", matchExpression: value) && value != null;
                 }
                 """);
         var provider = new PersistenceConventionCodeFixProvider();
@@ -36,8 +38,9 @@ public sealed partial class PersistenceCodeFixTests
         var updatedSearch = (await solution.GetDocument(search.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString();
         Assert.Contains("ILike(matchExpression: value, pattern:", updatedSearch);
         Assert.Contains("value != null", updatedSearch);
+        Assert.Contains("""ILike(pattern: $"%{value.Trim()}%", matchExpression: value) && value != null""", updatedSearch);
         var diagnostics = (await Task.WhenAll(solution.Projects.Select(DiagnosticsAsync))).SelectMany(items => items).ToArray();
-        Assert.Equal(["PEF003", "PEF023", "PEF024"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+        Assert.Equal(["PEF003", "PEF023", "PEF023", "PEF024", "PEF024"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
     [Theory(DisplayName = "Document and project Fix All apply changes only within their selected scope")]

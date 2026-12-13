@@ -13,7 +13,7 @@ public sealed partial class LayoutTests
     [InlineData("RelationalPropertyBuilderExtensions.HasColumnName(builder.Property<string>(\"Name\"), null);", 1)]
     [InlineData("builder.ToTable(t => t.Property<string>(\"Name\").HasColumnName(\"hero\"));", 2)]
     [InlineData("builder.ToView(\"v\", v => v.Property<string>(\"Name\").HasColumnName(\"hero\"));", 2)]
-    [InlineData("builder.Property<string>(\"Name\").HasMaxLength(20);", 0)]
+    [InlineData("builder.Property<string>(\"Name\").HasMaxLength(HeroName.MaxLength);", 0)]
     [InlineData("builder.HasKey(\"Id\"); Other.ToTable(); Other.ToView(); Other.HasColumnName();", 0)]
     public async Task StoreNaming(string body, int count)
     {
