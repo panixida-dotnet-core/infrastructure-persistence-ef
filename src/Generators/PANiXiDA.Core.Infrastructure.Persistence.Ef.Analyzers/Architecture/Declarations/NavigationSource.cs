@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
@@ -15,15 +16,20 @@ internal static class NavigationSource
         type.GetAttributes().Any(attribute =>
             PersistenceSymbols.IsDefinition(attribute.AttributeClass, compilation.GetTypeByMetadataName(GeneratedCodeAttribute)));
 
-    internal static bool IsAuthored(SyntaxTree tree, PersistenceOptions options, CancellationToken cancellationToken)
+    internal static bool IsAuthored(SyntaxTree tree, PersistenceOptions options, SymbolAnalysisContext context)
     {
-        if (!options.IsAuthorSource(tree)
+        if (options.ConfiguredAuthorSource(tree) is { } authored)
+        {
+            return authored;
+        }
+
+        if (context.IsGeneratedCode || !PersistenceOptions.IsAuthorPath(tree.FilePath)
             || s_generatedSuffixes.Any(suffix => tree.FilePath.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
 
-        return !tree.GetText(cancellationToken).Lines
+        return !tree.GetText(context.CancellationToken).Lines
             .Select(line => line.ToString().TrimStart())
             .TakeWhile(text => text.Length == 0 || text.StartsWith(LineComment, StringComparison.Ordinal))
             .Any(text => text.IndexOf(GeneratedHeader, StringComparison.OrdinalIgnoreCase) >= 0);

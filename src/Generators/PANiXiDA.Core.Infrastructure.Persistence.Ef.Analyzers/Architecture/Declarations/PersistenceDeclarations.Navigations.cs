@@ -24,8 +24,8 @@ internal sealed partial class PersistenceDeclarations
     private void CheckNavigations()
     {
         var authored = Declarations().FirstOrDefault(declaration =>
-            NavigationSource.IsAuthored(declaration.SyntaxTree, module.Options, context.CancellationToken));
-        var generated = authored is null || context.IsGeneratedCode || NavigationSource.HasGeneratedAttribute(_type, module.Compilation);
+            NavigationSource.IsAuthored(declaration.SyntaxTree, module.Options, context));
+        var generated = authored is null || NavigationSource.HasGeneratedAttribute(_type, module.Compilation);
         var properties = NavigationProperties.PublicProperties(_type).ToArray();
         if (generated && !NavigationProperties.HasAdditionalProperties(properties))
         {
