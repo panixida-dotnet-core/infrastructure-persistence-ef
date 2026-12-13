@@ -94,16 +94,16 @@ internal sealed partial class QueryValue
         return TypesEqual(method.ContainingType, repository);
     }
 
-    private bool IsMapperProjection(IMethodSymbol method) =>
+    internal bool IsMapperProjection(IMethodSymbol method) =>
         method.MethodKind == MethodKind.Ordinary
         && !method.ContainingType.IsStatic
         && MatchesMapper(method.ContainingType)
         && ReadQueries.ResultModel(ResolveBoundType(method.ReturnType), module) is { } result
         && TypesEqual(result.Model, model);
 
-    private bool MatchesMapper(ITypeSymbol mapper)
+    private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
     {
-        return repository is not null && Matches(mapper, PersistenceMetadataNames.Mapper, null, contract =>
+        return repository is not null && Matches(mapper, PersistenceMetadataNames.Mapper, method, contract =>
             TypesEqual(contract.TypeArguments[0], repository.TypeArguments[1])
             && TypesEqual(contract.TypeArguments[1], repository.TypeArguments[2])
             && TypesEqual(contract.TypeArguments[2], model));

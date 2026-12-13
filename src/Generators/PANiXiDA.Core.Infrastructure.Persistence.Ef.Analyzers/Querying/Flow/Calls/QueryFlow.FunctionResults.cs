@@ -24,6 +24,11 @@ internal sealed partial class QueryFlow
             returnsBoolean: method.ReturnType.SpecialType == SpecialType.System_Boolean);
         var result = new QueryFlow(execution.Graph, boundEvaluator, functions, cancellationToken)
             .AnalyzeRegion(execution.Graph.Root, entry, observed ?? possibleCompletion, options);
+        if (result.Returns is { } evidence && boundEvaluator.IsMapperProjection(method))
+        {
+            result = result with { Returns = evidence | QueryGuarantees.Mapped };
+        }
+
         RecordEscapedException(execution, result);
         if (observed is not null)
         {
