@@ -236,27 +236,12 @@ public sealed class OrderReadDbModel : AuditableReadDbModel<Guid>
 
 public sealed record OrderReadModel(Guid Id, string Number) : IReadModel;
 
-public sealed class ArchivedOrderReadDbModel : ReadDbModel<Guid>
-{
-    public string Number { get; set; } = string.Empty;
-}
-
-internal sealed class OrderReadModelMapper
-    : IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>,
-        IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>.IWithSource<ArchivedOrderReadDbModel>
+public sealed class OrderReadModelMapper
+    : IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>
 {
     public static IQueryable<OrderReadModel> ProjectTo(IQueryable<OrderReadDbModel> query)
     {
         return query.Select(order => new OrderReadModel(order.Id, order.Number));
-    }
-
-    public static IQueryable<OrderReadModel> ProjectTo(
-        IQueryable<OrderReadDbModel> orders,
-        IQueryable<ArchivedOrderReadDbModel> archive)
-    {
-        var active = orders.Select(order => new { order.Id, order.Number });
-        var archived = archive.Select(order => new { order.Id, order.Number });
-        return active.Concat(archived).Select(order => new OrderReadModel(order.Id, order.Number));
     }
 }
 
@@ -328,8 +313,6 @@ public interface IOrderReadRepository : IReadRepository<Guid>
 public sealed class OrderReadRepository(AppReadDbContext dbContext)
     : EfReadRepository<AppReadDbContext, Guid, OrderReadDbModel>(dbContext), IOrderReadRepository
 {
-    private readonly IQueryable<ArchivedOrderReadDbModel> _archive = dbContext.Set<ArchivedOrderReadDbModel>();
-
     public Task<OrderReadModel?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
     {
         return GetByIdAsync<OrderReadModel, OrderReadModelMapper>(id, cancellationToken);
@@ -349,17 +332,19 @@ public sealed class OrderReadRepository(AppReadDbContext dbContext)
 }
 ```
 
-A mapper can implement the nested `IWithSource<TAdditionalDbReadModel>` contract for two sources.
-The first source belongs to the repository. Both sources use the same identifier type and read context.
-The analyzer checks that the called overload implements the contract for the repository's primary model and the returned read model.
+When the repository has already projected an EF Core query, pass it to the two-type-parameter overload.
+The `PEF022` analyzer accepts any projection method on a matching `IReadModelMapper` implementation.
+The method can have any name and combine multiple sources. Its result must contain the expected read model.
+Each branch must use a mapper for the repository's identifier, database model, and result model.
 
-For example, use the following body in `GetPageAsync` to sort, count, and page current and archived orders together.
+For example, inside `GetPageAsync` two projections can share one sort order, total count, and page.
 
 ```csharp
-var query = OrderReadModelMapper.ProjectTo(Query, _archive);
+var webOrders = OrderReadModelMapper.ProjectTo(Query.Where(order => order.Number.StartsWith("WEB-")));
+var storeOrders = OrderReadModelMapper.ProjectTo(Query.Where(order => order.Number.StartsWith("STORE-")));
 
 return GetPagedResultAsync<OrderReadModel, OrderReadModelSorting>(
-    query,
+    webOrders.Concat(storeOrders),
     pagination,
     sortingParameters,
     cancellationToken);

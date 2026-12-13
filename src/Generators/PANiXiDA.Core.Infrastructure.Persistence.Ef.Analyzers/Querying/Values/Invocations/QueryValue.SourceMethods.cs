@@ -46,7 +46,7 @@ internal sealed partial class QueryValue
             ContainingType.TypeKind: TypeKind.Class
         } ? method.ContainingType.DeclaringSyntaxReferences : implementation.DeclaringSyntaxReferences;
         if (!declarations.Any(reference => module.Compilation.ContainsSyntaxTree(reference.SyntaxTree) && module.Options.IsAuthorSource(reference.SyntaxTree))
-            || (method.Name == PersistenceMemberNames.ProjectTo && MatchesMapper(method.ContainingType, method))
+            || IsMapperProjection(method)
             || (method.Name == PersistenceMemberNames.ApplySorting && MatchesSorter(method.ContainingType, method)))
         {
             return null;

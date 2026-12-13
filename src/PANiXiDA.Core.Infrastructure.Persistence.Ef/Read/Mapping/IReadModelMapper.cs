@@ -20,22 +20,4 @@ public interface IReadModelMapper<TId, TDbReadModel, TReadModel>
     /// <param name="query">The database read model query to project.</param>
     /// <returns>The projected read model query.</returns>
     static abstract IQueryable<TReadModel> ProjectTo(IQueryable<TDbReadModel> query);
-
-    /// <summary>
-    /// Projects the primary query together with a second query from the same read context.
-    /// </summary>
-    /// <typeparam name="TAdditionalDbReadModel">The additional database read model.</typeparam>
-    public interface IWithSource<TAdditionalDbReadModel>
-        where TAdditionalDbReadModel : ReadDbModel<TId>
-    {
-        /// <summary>
-        /// Combines both sources into a projection for sorting and pagination.
-        /// </summary>
-        /// <param name="query">The primary query from the repository.</param>
-        /// <param name="additionalQuery">The second query participating in the projection.</param>
-        /// <returns>The projected read model query.</returns>
-        static abstract IQueryable<TReadModel> ProjectTo(
-            IQueryable<TDbReadModel> query,
-            IQueryable<TAdditionalDbReadModel> additionalQuery);
-    }
 }

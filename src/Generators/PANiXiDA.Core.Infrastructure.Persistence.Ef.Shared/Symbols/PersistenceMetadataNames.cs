@@ -17,7 +17,6 @@ internal static class PersistenceMetadataNames
     internal const string GenericResult = Result + "`1";
     internal const string EfReadRepository = Ef + "Read.EfReadRepository`3";
     internal const string Mapper = Ef + "Read.Mapping.IReadModelMapper`3";
-    internal const string TwoSourceMapper = Mapper + "+IWithSource`1";
     internal const string Sorting = Ef + "Read.Sorting.IReadModelSorting`1";
     internal const string ReadDbModel = Ef + "Read.Models.ReadDbModel`1";
     internal const string ReadContext = Ef + "DbContexts.ReadDbContext`1";

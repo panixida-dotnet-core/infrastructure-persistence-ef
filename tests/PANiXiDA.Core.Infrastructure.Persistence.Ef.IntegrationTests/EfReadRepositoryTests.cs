@@ -120,17 +120,15 @@ public sealed class EfReadRepositoryTests(PostgreSqlContainerFixture fixture)
         await using var context = await CreateContextAsync();
         await SeedProductsAsync(context);
         var repository = new ExposedReadRepository(context);
-        var unscored = context.Set<ProductAuditableReadDbModel>();
-        unscored.Add(new ProductAuditableReadDbModel { Id = 4, Name = "Delta" });
-        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var query = ProductReadModelMapper.ProjectTo(repository.Products.Where(item => item.Score > 20), unscored);
+        var low = ProductReadModelMapper.ProjectTo(repository.Products.Where(item => item.Score < 20));
+        var high = ProductReadModelMapper.ProjectTo(repository.Products.Where(item => item.Score > 20));
 
         var result = await repository.GetProductsPageAsync(
-            query,
+            low.Concat(high),
             new PaginationParameters(2, 1),
-            SortingParameters.Ascending(nameof(ProductReadModel.Score)));
+            SortingParameters.Descending(nameof(ProductReadModel.Score)));
 
-        result.Items.Should().Equal(new ProductReadModel { Id = 3, Name = "Gamma", Score = 30 });
+        result.Items.Should().Equal(new ProductReadModel { Id = 1, Name = "Alpha", Score = 10 });
         result.PageNumber.Should().Be(2);
         result.TotalCount.Should().Be(2);
         result.TotalPages.Should().Be(2);

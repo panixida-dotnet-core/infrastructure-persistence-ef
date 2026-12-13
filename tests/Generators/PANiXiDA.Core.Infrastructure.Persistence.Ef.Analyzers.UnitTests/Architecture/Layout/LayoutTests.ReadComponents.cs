@@ -9,13 +9,10 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 public sealed partial class LayoutTests
 {
     [Theory(DisplayName = "A common Application model uses Read Common and sorters require a colocated matching mapper")]
-    [InlineData("Common", false, false, "")]
-    [InlineData("Common", true, false, "PEF008")]
-    [InlineData("Details", false, false, "PEF007,PEF007")]
-    [InlineData("Common", false, true, "")]
-    [InlineData("Common", true, true, "PEF008")]
-    [InlineData("Details", false, true, "PEF007,PEF007")]
-    public async Task Components(string folder, bool wrongMapper, bool twoSources, string expected)
+    [InlineData("Common", false, "")]
+    [InlineData("Common", true, "PEF008")]
+    [InlineData("Details", false, "PEF007,PEF007")]
+    public async Task Components(string folder, bool wrongMapper, string expected)
     {
         var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", """
             namespace Sample.Game.Application.Heroes.Common.ReadModels;
@@ -23,8 +20,6 @@ public sealed partial class LayoutTests
             public sealed record OtherReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
             """);
         var mapperModel = wrongMapper ? "OtherReadModel" : "HeroReadModel";
-        var additionalSource = twoSources ? ".IWithSource<HeroReadDbModel>" : "";
-        var additionalParameter = twoSources ? ", IQueryable<HeroReadDbModel> extra" : "";
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
             [
                 ($"Persistence/Features/Heroes/Read/{folder}/{mapperModel}Mapper.cs", $$"""
@@ -33,9 +28,9 @@ public sealed partial class LayoutTests
                     using Sample.Game.Application.Heroes.Common.ReadModels;
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.{{folder}};
                     internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
-                    internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel, {{mapperModel}}>{{additionalSource}}
+                    internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel, {{mapperModel}}>
                     {
-                        public static IQueryable<{{mapperModel}}> ProjectTo(IQueryable<HeroReadDbModel> query{{additionalParameter}}) => throw new System.Exception();
+                        public static IQueryable<{{mapperModel}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
                     }
                     """),
                 ($"Persistence/Features/Heroes/Read/{folder}/HeroReadModelSorting.cs", $$"""

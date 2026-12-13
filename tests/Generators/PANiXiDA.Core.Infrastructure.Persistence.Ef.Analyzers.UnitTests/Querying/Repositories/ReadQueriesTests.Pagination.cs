@@ -26,38 +26,39 @@ public sealed partial class ReadQueriesTests
             """, expected);
     }
 
-    [Theory(DisplayName = "Projected pagination requires the matching mapper on both source paths")]
-    [InlineData("HeroReadDbModel", "extra", "")]
-    [InlineData("HeroReadDbModel", "Query", "PEF022")]
-    [InlineData("OtherReadDbModel", "extra", "PEF022")]
-    public async Task TwoSourcePagination(string primary, string secondary, string expected)
+    [Theory(DisplayName = "Projected pagination checks the mapper and result model for each branch regardless of method name")]
+    [InlineData("HeroReadDbModel", "CombinedMapper.ProjectTo(Query, extra)", "")]
+    [InlineData("HeroReadDbModel", "CombinedMapper.Combine(Query, extra)", "")]
+    [InlineData("OtherReadDbModel", "CombinedMapper.Combine(Query, extra)", "PEF022")]
+    [InlineData("HeroReadDbModel", "CombinedMapper.Details(Query)", "PEF022")]
+    [InlineData("HeroReadDbModel", "CombinedMapper.Filter(Query).Select(item => new HeroReadModel())", "PEF022")]
+    public async Task CustomMapperMethods(string primary, string projection, string expected)
     {
         await AnalyzeAsync($$"""
             public Task<PaginationResult<HeroReadModel>> Read(
-                bool combined, IQueryable<{{primary}}> primary, IQueryable<OtherReadDbModel> extra, PaginationParameters page)
+                bool combined, IQueryable<OtherReadDbModel> extra, PaginationParameters page)
             {
-                var query = combined
-                    ? CombinedMapper.ProjectTo(primary, {{secondary}})
-                    : CombinedMapper.ProjectTo(Query);
+                var query = combined ? {{projection}} : HeroMapper.ProjectTo(Query);
                 return GetPagedResultAsync<HeroReadModel, HeroSorter>(query, page, SortingParameters.None, default);
             }
             """, expected, $$"""
             internal sealed class OtherReadDbModel : ReadDbModel<int>;
-            internal sealed class CombinedMapper :
-                IReadModelMapper<int, HeroReadDbModel, HeroReadModel>,
-                IReadModelMapper<int, {{primary}}, HeroReadModel>.IWithSource<OtherReadDbModel>
+            internal sealed record DetailsReadModel : HeroReadModel;
+            internal sealed class CombinedMapper : IReadModelMapper<int, {{primary}}, HeroReadModel>
             {
-                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) =>
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{primary}}> query) =>
                     query.Select(item => new HeroReadModel());
 
-                public static IQueryable<HeroReadModel> ProjectTo(
-                    IQueryable<{{primary}}> query, IQueryable<OtherReadDbModel> extra) =>
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query, IQueryable<OtherReadDbModel> extra) =>
+                    Combine(query, extra);
+
+                public static IQueryable<HeroReadModel> Combine(IQueryable<HeroReadDbModel> query, IQueryable<OtherReadDbModel> extra) =>
                     query.Select(item => new HeroReadModel()).Concat(extra.Select(item => new HeroReadModel()));
 
-                public static IQueryable<HeroReadModel> ProjectTo(
-                    IQueryable<HeroReadDbModel> query, IQueryable<HeroReadDbModel> unrelated) => throw new Exception();
+                public static IQueryable<DetailsReadModel> Details(IQueryable<HeroReadDbModel> query) => query.Select(item => new DetailsReadModel());
+                public static IQueryable<HeroReadDbModel> Filter(IQueryable<HeroReadDbModel> query) => query.Where(item => item.Id > 0);
             }
-            """);
+            """, modelAsSealed: false);
     }
 
     [Theory(DisplayName = "An unrelated paging helper cannot establish sorting or projection")]

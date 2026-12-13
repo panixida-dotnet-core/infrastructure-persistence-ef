@@ -26,7 +26,7 @@ internal sealed partial class QueryValue
             return RepositoryHelperEvidence(call, state);
         }
 
-        if (name == PersistenceMemberNames.ProjectTo && MatchesMapper(type, method))
+        if (IsMapperProjection(method))
         {
             return QueryGuarantees.Mapped;
         }
@@ -99,18 +99,18 @@ internal sealed partial class QueryValue
         return TypesEqual(method.ContainingType, repository);
     }
 
-    private bool MatchesMapper(ITypeSymbol mapper, IMethodSymbol? method = null)
+    private bool IsMapperProjection(IMethodSymbol method) =>
+        !method.ContainingType.IsStatic
+        && MatchesMapper(method.ContainingType)
+        && ReadQueries.ResultModel(ResolveBoundType(method.ReturnType), module) is { } result
+        && TypesEqual(result.Model, model);
+
+    private bool MatchesMapper(ITypeSymbol mapper)
     {
-        var contractName = method is { Parameters.Length: 2 }
-            ? PersistenceMetadataNames.TwoSourceMapper
-            : PersistenceMetadataNames.Mapper;
-        return repository is not null && Matches(mapper, contractName, method, contract =>
-        {
-            var projection = contract.ContainingType ?? contract;
-            return TypesEqual(projection.TypeArguments[0], repository.TypeArguments[1])
-                && TypesEqual(projection.TypeArguments[1], repository.TypeArguments[2])
-                && TypesEqual(projection.TypeArguments[2], model);
-        });
+        return repository is not null && Matches(mapper, PersistenceMetadataNames.Mapper, null, contract =>
+            TypesEqual(contract.TypeArguments[0], repository.TypeArguments[1])
+            && TypesEqual(contract.TypeArguments[1], repository.TypeArguments[2])
+            && TypesEqual(contract.TypeArguments[2], model));
     }
 
     private bool MatchesSorter(ITypeSymbol sorter, IMethodSymbol? method = null) =>

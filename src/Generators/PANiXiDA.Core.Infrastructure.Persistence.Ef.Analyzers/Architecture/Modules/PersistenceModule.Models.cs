@@ -13,17 +13,12 @@ internal sealed partial class PersistenceModule
     internal IEnumerable<INamedTypeSymbol> ReadDatabaseModels => _types.Value.Where(type =>
         BaseType(type, PersistenceMetadataNames.ReadDbModel) is not null);
 
-    internal IEnumerable<INamedTypeSymbol> MapperContracts(ITypeSymbol type) =>
-        Contracts(type, PersistenceMetadataNames.Mapper)
-            .Concat(Contracts(type, PersistenceMetadataNames.TwoSourceMapper).Select(contract => contract.ContainingType))
-            .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-
     internal bool HasColocatedMapper(INamedTypeSymbol sorter, ITypeSymbol model)
     {
         var folders = new HashSet<string>(SourceDirectories(sorter), StringComparer.OrdinalIgnoreCase);
         return _types.Value.Any(mapper =>
             PersistenceSymbols.Equal(mapper.ContainingNamespace, sorter.ContainingNamespace)
-            && MapperContracts(mapper).Any(contract => PersistenceSymbols.Equal(contract.TypeArguments[2], model))
+            && Contracts(mapper, PersistenceMetadataNames.Mapper).Any(contract => PersistenceSymbols.Equal(contract.TypeArguments[2], model))
             && SourceDirectories(mapper).Any(folders.Contains));
     }
 
