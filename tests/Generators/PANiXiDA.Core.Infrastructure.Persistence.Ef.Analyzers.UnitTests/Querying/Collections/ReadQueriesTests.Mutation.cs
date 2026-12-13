@@ -51,8 +51,8 @@ public sealed partial class ReadQueriesTests
 
     [Theory(DisplayName = "Inserted items invalidate evidence from the original query")]
     [InlineData("return new List<HeroReadModel>(" + Sorted + ");", "")]
-    [InlineData("return new List<HeroReadModel>();", "")]
-    [InlineData("return new List<HeroReadModel>(4);", "")]
+    [InlineData("return new List<HeroReadModel>();", "PEF021,PEF022")]
+    [InlineData("return new List<HeroReadModel>(4);", "PEF021,PEF022")]
     [InlineData("return new List<HeroReadModel> { new HeroReadModel() };", "PEF021,PEF022")]
     [InlineData("return new List<HeroReadModel>(" + Sorted + ") { new HeroReadModel() };", "PEF021,PEF022")]
     [InlineData("var list = " + Sorted + ".ToList(); list.Add(new HeroReadModel()); return list;", "PEF021,PEF022")]
@@ -172,10 +172,10 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Set lookups return the stored projection")]
-    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out var found) ? found : null;", "")]
-    [InlineData("var set = new SortedSet<HeroReadModel>(" + Project + "); return set.TryGetValue(actualValue: out var found, equalValue: candidate) ? found : null;", "")]
-    [InlineData("var set = " + Project + ".ToHashSet(); set.Add(new()); return set.TryGetValue(candidate, out var found) ? found : null;", "PEF022")]
-    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out _) ? candidate : null;", "PEF022")]
+    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out var found) ? found : " + Project + ".FirstOrDefault();", "")]
+    [InlineData("var set = new SortedSet<HeroReadModel>(" + Project + "); return set.TryGetValue(actualValue: out var found, equalValue: candidate) ? found : " + Project + ".FirstOrDefault();", "")]
+    [InlineData("var set = " + Project + ".ToHashSet(); set.Add(new()); return set.TryGetValue(candidate, out var found) ? found : " + Project + ".FirstOrDefault();", "PEF022")]
+    [InlineData("var set = " + Project + ".ToHashSet(); return set.TryGetValue(candidate, out _) ? candidate : " + Project + ".FirstOrDefault();", "PEF022")]
     public async Task SetLookupElements(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(HeroReadModel candidate) {{ {body} }}", expected);
@@ -195,7 +195,7 @@ public sealed partial class ReadQueriesTests
             public HeroReadModel? Read(HeroReadModel candidate)
             {
                 var set = {{source}}.ToHashSet();
-                return set.TryGetValue(candidate, out {{output}}) ? _matched : null;
+                return set.TryGetValue(candidate, out {{output}}) ? _matched : {{Project}}.FirstOrDefault();
             }
             """, expected);
     }
@@ -212,7 +212,7 @@ public sealed partial class ReadQueriesTests
             {
                 var set = {{source}}.ToHashSet();
                 Lookup find = set.TryGetValue;
-                return find(candidate, out var matched) ? matched : null;
+                return find(candidate, out var matched) ? matched : {{Project}}.FirstOrDefault();
             }
             """, expected);
     }

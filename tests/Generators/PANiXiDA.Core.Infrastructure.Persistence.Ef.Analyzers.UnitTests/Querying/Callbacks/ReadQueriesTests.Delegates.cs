@@ -36,7 +36,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("Func<IQueryable<HeroReadDbModel>, bool, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; return project(Query, false).ToArray();", "PEF021")]
     [InlineData("Func<IQueryable<HeroReadDbModel>, IQueryable<HeroReadModel>> project = HeroMapper.ProjectTo; _ = project(Query); return [new()];", "PEF021,PEF022")]
     [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(" + Project + ", SortingParameters.None).ToArray();", "")]
-    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(Array.Empty<HeroReadModel>().AsQueryable(), SortingParameters.None).ToArray();", "")]
+    [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(Array.Empty<HeroReadModel>().AsQueryable(), SortingParameters.None).ToArray();", "PEF022")]
     [InlineData("Func<IQueryable<HeroReadModel>, SortingParameters, IQueryable<HeroReadModel>> sort = HeroSorter.ApplySorting; return sort(new[] { new HeroReadModel() }.AsQueryable(), SortingParameters.None).ToArray();", "PEF022")]
     [InlineData("Func<IEnumerable<HeroReadModel>, HeroReadModel[]> materialize = Enumerable.ToArray; return materialize(" + Sorted + ");", "")]
     [InlineData("var query = " + Sorted + "; Func<HeroReadModel[]> materialize = query.ToArray; return materialize();", "")]

@@ -195,7 +195,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("return new LinkedList<HeroReadModel>(" + Sorted + ");", "")]
     [InlineData("return new LinkedList<HeroReadModel>(" + Project + ");", "PEF021")]
     [InlineData("return new LinkedList<HeroReadModel>(new[] { new HeroReadModel() });", "PEF021,PEF022")]
-    [InlineData("return new LinkedList<HeroReadModel>();", "")]
+    [InlineData("return new LinkedList<HeroReadModel>();", "PEF021,PEF022")]
     [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.RemoveFirst(); return list;", "")]
     [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddLast(new HeroReadModel()); return list;", "PEF021,PEF022")]
     [InlineData("var list = new LinkedList<HeroReadModel>(" + Sorted + "); list.AddFirst(new LinkedListNode<HeroReadModel>(new())); return list;", "PEF021,PEF022")]

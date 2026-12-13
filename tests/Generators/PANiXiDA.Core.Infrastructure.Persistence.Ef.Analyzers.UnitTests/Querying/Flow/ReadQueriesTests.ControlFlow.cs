@@ -2,10 +2,10 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed partial class ReadQueriesTests
 {
-    [Theory(DisplayName = "An empty result path does not excuse a nonempty unprojected path")]
-    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Sorted + ".ToArray();", "")]
+    [Theory(DisplayName = "Each returned branch requires its own query chain including empty branches")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Sorted + ".ToArray();", "PEF021,PEF022")]
     [InlineData("if (choice) throw new Exception(); return " + Sorted + ".ToArray();", "")]
-    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Project + ".ToArray();", "PEF021")]
+    [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return " + Project + ".ToArray();", "PEF021,PEF022")]
     [InlineData("if (choice) return Array.Empty<HeroReadModel>(); return [new HeroReadModel()];", "PEF021,PEF022")]
     [InlineData("var query = " + Sorted + "; while (choice) { query = " + Project + "; choice = false; } return query.ToArray();", "PEF021")]
     [InlineData("var query = " + Sorted + "; while (choice) { query = " + Sorted + "; choice = false; } return query.ToArray();", "")]
@@ -75,7 +75,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("try { try { GC.KeepAlive(choice); } finally { query = " + Project + "; } } catch { return query.ToArray(); }", "PEF021")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Project + "; choice = false; } }", "PEF021")]
     [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = " + Sorted + "; choice = false; } }", "")]
-    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = Array.Empty<HeroReadModel>().AsQueryable(); choice = false; } }", "")]
+    [InlineData("try { GC.KeepAlive(choice); } finally { while (choice) { query = Array.Empty<HeroReadModel>().AsQueryable(); choice = false; } }", "PEF021,PEF022")]
     public async Task CatchPaths(string statement, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var query = {Sorted}; var prior = query; {statement} return query.ToArray(); }}", expected);

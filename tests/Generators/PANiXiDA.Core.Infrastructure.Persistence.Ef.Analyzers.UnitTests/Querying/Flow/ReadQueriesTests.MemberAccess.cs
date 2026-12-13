@@ -160,7 +160,7 @@ public sealed partial class ReadQueriesTests
     [Theory(DisplayName = "Nullable construction preserves evidence of the wrapped struct")]
     [InlineData("new Nullable<HeroReadModel>(" + Project + ".First())", "")]
     [InlineData("new HeroReadModel?(" + Project + ".First())", "")]
-    [InlineData("new Nullable<HeroReadModel>()", "")]
+    [InlineData("new Nullable<HeroReadModel>()", "PEF022")]
     [InlineData("new Nullable<HeroReadModel>(new HeroReadModel())", "PEF022")]
     public async Task NullableConstruction(string expression, string expected)
     {

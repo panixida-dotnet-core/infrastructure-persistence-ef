@@ -114,7 +114,7 @@ public sealed partial class ReadQueriesTests
         await AnalyzeAsync($$"""
             public HeroReadModel? Read(bool choice)
             {
-                HeroReadModel? result = null;
+                HeroReadModel? result = {{Project}}.FirstOrDefault();
                 {{consume}}
                 return result;
             }
@@ -140,7 +140,7 @@ public sealed partial class ReadQueriesTests
             public async Task<HeroReadModel?> Read(bool choice)
             {
                 await Task.Yield();
-                HeroReadModel? result = null;
+                HeroReadModel? result = {{Project}}.FirstOrDefault();
                 {{consume}}
                 return result;
             }

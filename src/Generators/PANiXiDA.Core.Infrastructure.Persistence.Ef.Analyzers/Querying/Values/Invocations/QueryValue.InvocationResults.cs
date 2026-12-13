@@ -18,7 +18,7 @@ internal sealed partial class QueryValue
         var method = call.Method;
         if (IsRepeat(method))
         {
-            return RepeatCount(call) is <= 0 ? QueryGuarantees.Both : Evaluate(call.Argument(QueryParameterNames.Element), state) & QueryGuarantees.Mapped;
+            return RepeatCount(call) is <= 0 ? EmptyResultEvidence(method.ReturnType) : Evaluate(call.Argument(QueryParameterNames.Element), state) & QueryGuarantees.Mapped;
         }
 
         if (IsChunk(method) || IsTupleIndex(method) || IsImmutableArrayMaterializer(method))
@@ -97,7 +97,7 @@ internal sealed partial class QueryValue
             || type.SpecialType == SpecialType.System_Array
             || PersistenceSymbols.IsDefinition(type, module.Type(QueryMetadataNames.Enumerable))))
         {
-            return QueryGuarantees.Both;
+            return EmptyResultEvidence(call.Method.ReturnType);
         }
 
         return QueryGuarantees.None;

@@ -120,7 +120,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("ReadOnlyMemory<HeroReadModel> view = items.AsMemory(0, 1); if (MemoryMarshal.TryGetArray(segment: out var segment, memory: view)) segment[0] = new(); return items;", "PEF021,PEF022")]
     [InlineData("GetArray get = MemoryMarshal.TryGetArray; if (get(items, out var segment)) segment[0] = new(); return items;", "PEF021,PEF022")]
     [InlineData("ReadOnlyMemory<HeroReadModel> view = new HeroReadModel[1]; if (MemoryMarshal.TryGetArray(view, out var segment)) segment[0] = new(); return items;", "")]
-    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; return MemoryMarshal.TryGetArray(view, out var segment) ? segment.ToArray() : [];", "")]
+    [InlineData("ReadOnlyMemory<HeroReadModel> view = items; return MemoryMarshal.TryGetArray(view, out var segment) ? segment.ToArray() : items;", "")]
     public async Task RecoveredArraySegments(string statements, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) {{ var items = {Sorted}.ToArray(); {statements} }}", expected, """
@@ -247,10 +247,10 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Span enumerators preserve mapping and observe their backing storage")]
-    [InlineData("var iterator = items.AsSpan().GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
-    [InlineData("ReadOnlySpan<HeroReadModel> span = items; var iterator = span.GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "")]
-    [InlineData("var iterator = items.AsSpan().GetEnumerator(); items[0] = new(); return iterator.MoveNext() ? iterator.Current : null;", "PEF022")]
-    [InlineData("var iterator = new Span<HeroReadModel>(new HeroReadModel[] { new() }).GetEnumerator(); return iterator.MoveNext() ? iterator.Current : null;", "PEF022")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); return iterator.MoveNext() ? iterator.Current : " + Project + ".FirstOrDefault();", "")]
+    [InlineData("ReadOnlySpan<HeroReadModel> span = items; var iterator = span.GetEnumerator(); return iterator.MoveNext() ? iterator.Current : " + Project + ".FirstOrDefault();", "")]
+    [InlineData("var iterator = items.AsSpan().GetEnumerator(); items[0] = new(); return iterator.MoveNext() ? iterator.Current : " + Project + ".FirstOrDefault();", "PEF022")]
+    [InlineData("var iterator = new Span<HeroReadModel>(new HeroReadModel[] { new() }).GetEnumerator(); return iterator.MoveNext() ? iterator.Current : " + Project + ".FirstOrDefault();", "PEF022")]
     public async Task SpanEnumeration(string body, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel? Read(bool choice) {{ var items = {Project}.ToArray(); {body} }}", expected);
