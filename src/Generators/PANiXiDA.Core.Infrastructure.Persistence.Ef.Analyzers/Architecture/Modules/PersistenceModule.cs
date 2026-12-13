@@ -4,6 +4,7 @@ using Humanizer;
 
 using Microsoft.CodeAnalysis;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Components;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
@@ -12,6 +13,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Mod
 internal sealed partial class PersistenceModule
 {
     private readonly string _assemblyName;
+    private readonly Lazy<ReadModelSourceIndex> _modelSources;
     private readonly Lazy<(IAssemblySymbol? Assembly, ImmutableArray<INamedTypeSymbol> Types)> _domain;
     private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _aggregates;
 
@@ -20,6 +22,7 @@ internal sealed partial class PersistenceModule
         Compilation = compilation;
         Options = options;
         _assemblyName = compilation.AssemblyName ?? string.Empty;
+        _modelSources = new(() => new ReadModelSourceIndex(compilation));
         _domain = new(FindDomain);
         _aggregates = new(FindDomainAggregates);
         _types = new(FindConcreteTypes);
@@ -27,6 +30,7 @@ internal sealed partial class PersistenceModule
 
     internal Compilation Compilation { get; }
     internal PersistenceOptions Options { get; }
+    internal ReadModelSourceIndex ModelSources => _modelSources.Value;
     internal bool IsInfrastructure => _assemblyName.EndsWith(PersistenceConventions.InfrastructureAssemblySuffix, StringComparison.Ordinal);
     internal string AssemblyName => _assemblyName;
     internal string ModuleName => _assemblyName.Substring(0, _assemblyName.Length - PersistenceConventions.InfrastructureAssemblySuffix.Length);

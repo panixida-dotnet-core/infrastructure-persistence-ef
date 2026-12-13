@@ -18,10 +18,10 @@ public sealed class ReadModelSourceTests
         """;
 
     private const string Mapper = """
-        internal sealed class HeroDb : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
-        internal sealed class HeroMapper : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping.IReadModelMapper<int, HeroDb, Hero>
+        internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+        internal sealed class HeroMapper : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping.IReadModelMapper<int, HeroReadDbModel, Hero>
         {
-            public static IQueryable<Hero> ProjectTo(IQueryable<HeroDb> query) => throw new System.NotSupportedException();
+            public static IQueryable<Hero> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.NotSupportedException();
         }
         """;
 
@@ -47,6 +47,33 @@ public sealed class ReadModelSourceTests
         var diagnostics = await Analyze(reference, Component(target, Mapper + Sorting));
 
         Assert.Empty(diagnostics);
+    }
+
+    [Theory(DisplayName = "Layout and source diagnostics agree on the physical slice of authored components")]
+    [InlineData("Heroes/Details", "Details", "Details", "")]
+    [InlineData("Heroes/Common", "Common", "Common", "")]
+    [InlineData("Heroes/class", "@class", "class", "")]
+    [InlineData("Heroes/Details", "List", "List", "PEF007,PEF007,PEF026,PEF026")]
+    [InlineData("Heroes/Details", "Details", "List", "PEF007,PEF007")]
+    [InlineData(null, "List", "List", "PEF026,PEF026")]
+    [InlineData(null, "Details", "Details", "PEF007,PEF007,PEF026,PEF026")]
+    public async Task ComponentLayout(string? location, string componentSlice, string folder, string expected)
+    {
+        const string modelNamespace = Application + ".Heroes.Read.List";
+        var source = Metadata(location, "T:" + modelNamespace + ".Hero") + Models.Replace("Unrelated", modelNamespace, StringComparison.Ordinal);
+        var reference = PersistenceWorkspace.CompileReference(Application, source);
+        var directory = $"Persistence/Features/Heroes/Read/{folder}/";
+        var compilation = PersistenceWorkspace.Create(PersistenceWorkspace.Infrastructure,
+            [(directory + "HeroMapper.cs", InSlice(Mapper)), (directory + "HeroSorting.cs", InSlice(Sorting))]).AddReferences(reference);
+        var token = TestContext.Current.CancellationToken;
+        Assert.Empty(compilation.GetDiagnostics(token).Where(item => item.Severity == DiagnosticSeverity.Error));
+
+        var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer(), new ReadModelSourceAnalyzer()],
+            new AnalyzerOptions([], new PersistenceWorkspace.Configuration())).GetAnalyzerDiagnosticsAsync(token);
+
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(item => item.Id).Order()));
+
+        string InSlice(string body) => Component("Heroes.Read." + componentSlice, body).Replace("Unrelated", modelNamespace, StringComparison.Ordinal);
     }
 
     [Theory(DisplayName = "Nullable struct sorters resolve the underlying Application model before checking the source path")]

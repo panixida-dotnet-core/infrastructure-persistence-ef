@@ -39,11 +39,11 @@ internal sealed partial class PersistenceDeclarations
         }
     }
 
-    private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates)
+    private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates, SymbolDisplayFormat? format = null)
     {
         var locations = candidates.Select(parts => (Directory: parts, Namespace: module.AssemblyName + PersistenceConventions.NamespaceSeparator
             + string.Join(PersistenceConventions.NamespaceSeparator, parts))).ToArray();
-        var declaredNamespace = _type.ContainingNamespace.ToDisplayString();
+        var declaredNamespace = _type.ContainingNamespace.ToDisplayString(format);
         var directory = module.Options.RelativeDirectory(declaration.SyntaxTree.FilePath);
         if (!locations.Any(location => location.Namespace == declaredNamespace
             && (directory is null || location.Directory.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase))))

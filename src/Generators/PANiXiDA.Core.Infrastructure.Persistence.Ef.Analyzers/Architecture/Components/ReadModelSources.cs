@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 using Microsoft.CodeAnalysis;
 
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
@@ -9,20 +7,16 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Com
 
 internal sealed class ReadModelSources(string infrastructure, Compilation compilation)
 {
-    private const string KeyPrefix = PersistenceMetadataNames.ApplicationAssembly + ".ReadModelSource.v1:";
-    private const string Conflict = "!";
-    private const string MetadataAttribute = "System.Reflection.AssemblyMetadataAttribute";
     private const string FeaturesPath = PersistenceConventions.PersistenceDirectory + "." + PersistenceConventions.FeaturesDirectory;
 
-    private static readonly SymbolDisplayFormat NamespaceFormat =
+    internal static readonly SymbolDisplayFormat NamespaceFormat =
         SymbolDisplayFormat.CSharpErrorMessageFormat.WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.None);
 
     private readonly string _application = infrastructure.Substring(0, infrastructure.Length - PersistenceConventions.InfrastructureAssemblySuffix.Length)
         + PersistenceConventions.ApplicationAssemblySuffix;
     private readonly INamedTypeSymbol? _mapper = Contract(compilation, PersistenceMetadataNames.Mapper);
     private readonly INamedTypeSymbol? _sorting = Contract(compilation, PersistenceMetadataNames.Sorting);
-    private readonly INamedTypeSymbol? _metadata = compilation.GetTypeByMetadataName(MetadataAttribute);
-    private readonly ConcurrentDictionary<IAssemblySymbol, Dictionary<string, string>> _locations = new(SymbolEqualityComparer.Default);
+    private readonly ReadModelSourceIndex _sources = new(compilation);
 
     internal bool IsComponentContract(INamedTypeSymbol contract) =>
         PersistenceSymbols.IsDefinition(contract, _mapper) || PersistenceSymbols.IsDefinition(contract, _sorting);
@@ -38,24 +32,22 @@ internal sealed class ReadModelSources(string infrastructure, Compilation compil
             return $"'{component.Name}' must use an IReadModel declared in '{_application}', but references '{model}'.";
         }
 
-        var locations = _locations.GetOrAdd(named.ContainingAssembly, ReadLocations);
-        if (!locations.TryGetValue(KeyPrefix + named.OriginalDefinition.GetDocumentationCommentId(), out var value))
+        if (_sources.Find(named) is not { } value)
         {
             return $"'{component.Name}' uses '{model}' with missing source metadata. Rebuild '{_application}' with the Application read model source generator enabled.";
         }
 
-        if (value == Conflict)
+        if (value == ReadModelSourceIndex.Conflict)
         {
             return $"'{model}' has conflicting Application source locations. Place all declarations in the same read slice.";
         }
 
-        var parts = value.Split('/');
-        if (parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace))
+        if (ReadModelSourceIndex.Parse(value) is not { } slice)
         {
             return $"'{model}' has an invalid Application source path. Use '<Feature>/Read/<UseCase>' or '<Feature>/Common/ReadModels'.";
         }
 
-        var expected = $"{infrastructure}.{FeaturesPath}.{parts[0]}.{PersistenceConventions.ReadDirectory}.{parts[1]}";
+        var expected = $"{infrastructure}.{FeaturesPath}.{slice.Feature}.{PersistenceConventions.ReadDirectory}.{slice.Slice}";
         return component.ContainingNamespace.ToDisplayString(NamespaceFormat) == expected
             ? null : $"'{component.Name}' must be in '{expected}' to match the Application source path of '{model}'.";
     }
@@ -63,22 +55,4 @@ internal sealed class ReadModelSources(string infrastructure, Compilation compil
     private static bool IsReadModel(INamedTypeSymbol contract) =>
         contract.ContainingAssembly.Name == PersistenceMetadataNames.ApplicationAssembly
         && PersistenceSymbols.IsDefinition(contract, contract.ContainingAssembly.GetTypeByMetadataName(PersistenceMetadataNames.ReadModel));
-
-    private Dictionary<string, string> ReadLocations(IAssemblySymbol assembly)
-    {
-        var locations = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var attribute in assembly.GetAttributes())
-        {
-            if (!PersistenceSymbols.IsDefinition(attribute.AttributeClass, _metadata) || attribute.ConstructorArguments.Length != 2
-                || attribute.ConstructorArguments[0].Value is not string key || !key.StartsWith(KeyPrefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var value = attribute.ConstructorArguments[1].Value as string ?? string.Empty;
-            locations[key] = locations.TryGetValue(key, out var existing) && existing != value ? Conflict : value;
-        }
-
-        return locations;
-    }
 }

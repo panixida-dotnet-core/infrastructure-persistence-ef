@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Components;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
@@ -49,7 +50,7 @@ internal sealed partial class PersistenceDeclarations
             }
             else if (feature is not null && GetSlice(arguments[2]) is { } slice && slice.Feature != feature)
             {
-                CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(feature, PersistenceConventions.ReadDirectory, slice.Slice)]);
+                CheckComponentLocation(declaration, feature, slice.Slice);
             }
         }
 
@@ -78,7 +79,7 @@ internal sealed partial class PersistenceDeclarations
         CheckName(declaration, PersistenceRules.ComponentName, model.Name + suffix, checkFile: true, canRename);
         if (GetSlice(model) is { } slice)
         {
-            CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(slice.Feature, PersistenceConventions.ReadDirectory, slice.Slice)]);
+            CheckComponentLocation(declaration, slice.Feature, slice.Slice);
             return;
         }
 
@@ -86,14 +87,29 @@ internal sealed partial class PersistenceDeclarations
             $"'{model}' must be declared in '{module.ModuleName}.Application' under '<Feature>.Read.<Slice>' or '<Feature>.Common.ReadModels'.");
     }
 
+    private void CheckComponentLocation(TypeDeclarationSyntax declaration, string feature, string slice) =>
+        CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(feature, PersistenceConventions.ReadDirectory, slice)], ReadModelSources.NamespaceFormat);
+
     private (string Feature, string Slice)? GetSlice(ITypeSymbol model)
     {
         var application = module.ModuleName + PersistenceConventions.ApplicationAssemblySuffix;
-        var modelNamespace = model.ContainingNamespace?.ToDisplayString();
-        if (model.ContainingAssembly?.Name != application
-            || !module.Contracts(model, PersistenceMetadataNames.ReadModel).Any()
-            || modelNamespace is null
-            || !modelNamespace.StartsWith(application + PersistenceConventions.NamespaceSeparator, StringComparison.Ordinal))
+        if (model.ContainingAssembly?.Name != application || !module.Contracts(model, PersistenceMetadataNames.ReadModel).Any())
+        {
+            return null;
+        }
+
+        if (module.ModelSources.Find(model) is { } source)
+        {
+            return ReadModelSourceIndex.Parse(source);
+        }
+
+        return GetLegacySlice(model, application);
+    }
+
+    private static (string Feature, string Slice)? GetLegacySlice(ITypeSymbol model, string application)
+    {
+        var modelNamespace = model.ContainingNamespace.ToDisplayString();
+        if (!modelNamespace.StartsWith(application + PersistenceConventions.NamespaceSeparator, StringComparison.Ordinal))
         {
             return null;
         }
