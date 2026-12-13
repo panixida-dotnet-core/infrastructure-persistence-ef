@@ -61,7 +61,8 @@ dotnet_analyzer_diagnostic.category-PEf.severity = error
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. Use `dotnet format analyzers --verify-no-changes` to check for
-pending fixes and `dotnet build` to enforce diagnostics configured as errors.
+pending fixes. Run `dotnet build` to enforce diagnostics configured as errors,
+including those reported in generated code.
 
 ## Configuration
 

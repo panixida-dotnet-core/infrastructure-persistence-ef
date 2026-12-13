@@ -38,7 +38,8 @@ internal static class PersistenceWorkspace
             Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         }
 
-        var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer(), new PersistenceMigrationAnalyzer(), new PersistenceStoreNamingAnalyzer(), new ReadModelComponentAnalyzer()],
+        var diagnostics = await compilation.WithAnalyzers([new PersistenceArchitectureAnalyzer(), new ReadModelNavigationAnalyzer(),
+            new PersistenceMigrationAnalyzer(), new PersistenceStoreNamingAnalyzer(), new ReadModelComponentAnalyzer()],
             new AnalyzerOptions([], configuration)).GetAnalyzerDiagnosticsAsync();
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
         return [.. diagnostics.OrderBy(diagnostic => diagnostic.Id).ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start)];

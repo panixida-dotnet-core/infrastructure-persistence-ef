@@ -32,12 +32,18 @@ internal static class NavigationProperties
         }
     }
 
-    internal static bool IsInstanceProperty(IPropertySymbol property) =>
-        !property.IsStatic && !property.IsIndexer && property.RefKind == RefKind.None;
-
-    internal static bool IsNullableReference(IPropertySymbol property, PersistenceModule module)
+    internal static bool HasAdditionalProperties(IEnumerable<IPropertySymbol> properties)
     {
-        if (!IsInstanceProperty(property) || property.GetMethod is not { } getter)
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        return properties.Any(property => property.IsStatic || property.IsIndexer || !names.Add(property.MetadataName));
+    }
+
+    internal static bool CanNavigate(IPropertySymbol property, bool generated) =>
+        property.RefKind == RefKind.None && (generated || (!property.IsStatic && !property.IsIndexer));
+
+    internal static bool IsNullableReference(IPropertySymbol property, PersistenceModule module, bool generated)
+    {
+        if (!CanNavigate(property, generated) || property.GetMethod is not { } getter)
         {
             return false;
         }
