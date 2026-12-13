@@ -103,7 +103,6 @@ internal static class PersistenceRules
         ReadContext,
         WriteContext,
         RepositorySealed,
-        Navigations,
         QuerySorting,
         QueryMapping,
         ILikeArguments,

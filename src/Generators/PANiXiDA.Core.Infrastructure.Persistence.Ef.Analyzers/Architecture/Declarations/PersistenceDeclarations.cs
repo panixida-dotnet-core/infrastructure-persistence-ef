@@ -35,12 +35,7 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
             return;
         }
 
-        var concrete = _type is { TypeKind: TypeKind.Class, IsAbstract: false };
-        CheckLayout(declarations, concrete);
-        if (concrete && module.BaseType(_type, PersistenceMetadataNames.ReadDbModel) is not null)
-        {
-            CheckNavigations(declarations[0]);
-        }
+        CheckLayout(declarations, _type is { TypeKind: TypeKind.Class, IsAbstract: false });
     }
 
     private void CheckLayout(TypeDeclarationSyntax[] declarations, bool concrete)
