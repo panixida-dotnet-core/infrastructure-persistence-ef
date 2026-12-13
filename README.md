@@ -50,18 +50,18 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 
 ## Persistence conventions
 
-Diagnostics run automatically, mostly in assemblies ending in `.Infrastructure`.
-A mapped and sorted query may return zero rows. Returning an empty collection
-or `null` directly can now trigger warnings. To treat warnings as errors, add
-this to `.editorconfig`.
+Roslyn analyzers run automatically when you reference the package. Most
+architecture checks apply to assemblies whose names end in `.Infrastructure`.
+To treat the default warnings as errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
 dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
 
-Apply fixes in the IDE or run `dotnet format analyzers`. Check for changes with
-`dotnet format analyzers --verify-no-changes` and enforce errors with `dotnet build`.
+Apply available fixes in the IDE or run `dotnet format analyzers` from the
+solution root. Use `dotnet format analyzers --verify-no-changes` to check for
+pending fixes and `dotnet build` to enforce diagnostics configured as errors.
 
 ## Configuration
 
