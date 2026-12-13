@@ -43,9 +43,7 @@ The library is intentionally infrastructure-focused. Domain model design, comman
 ### Installation
 
 Reference the package with its analyzer assets enabled in each project that
-contains a DbContext or code you want to analyze. For cross-project checks,
-build the corresponding `.Application` project with the source generators
-from `PANiXiDA.Core.Application` enabled.
+contains a DbContext or code you want to analyze.
 
 ```bash
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef

@@ -11,6 +11,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Dec
 
 internal sealed partial class PersistenceDeclarations
 {
+    private const string FeaturesDirectory = "Features";
     private const string DirectorySeparator = "/";
 
     private void CheckName(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string expected, bool checkFile, bool canRename)
@@ -39,11 +40,11 @@ internal sealed partial class PersistenceDeclarations
         }
     }
 
-    private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates, SymbolDisplayFormat? format = null)
+    private void CheckLocation(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string[][] candidates)
     {
         var locations = candidates.Select(parts => (Directory: parts, Namespace: module.AssemblyName + PersistenceConventions.NamespaceSeparator
             + string.Join(PersistenceConventions.NamespaceSeparator, parts))).ToArray();
-        var declaredNamespace = _type.ContainingNamespace.ToDisplayString(format);
+        var declaredNamespace = _type.ContainingNamespace.ToDisplayString();
         var directory = module.Options.RelativeDirectory(declaration.SyntaxTree.FilePath);
         if (!locations.Any(location => location.Namespace == declaredNamespace
             && (directory is null || location.Directory.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase))))
@@ -55,5 +56,5 @@ internal sealed partial class PersistenceDeclarations
         }
     }
 
-    private static string[] Feature(string feature, params string[] suffix) => [PersistenceConventions.PersistenceDirectory, PersistenceConventions.FeaturesDirectory, feature, .. suffix];
+    private static string[] Feature(string feature, params string[] suffix) => [PersistenceConventions.PersistenceDirectory, FeaturesDirectory, feature, .. suffix];
 }
