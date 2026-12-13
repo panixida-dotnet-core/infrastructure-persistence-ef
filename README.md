@@ -42,8 +42,10 @@ The library is intentionally infrastructure-focused. Domain model design, comman
 
 ### Installation
 
-Reference the package directly in each project containing a DbContext or code
-you want to analyze. Keep its analyzer assets enabled.
+Reference the package with its analyzer assets enabled in each project that
+contains a DbContext or code you want to analyze. For cross-project checks,
+build the corresponding `.Application` project with the source generators
+from `PANiXiDA.Core.Application` enabled.
 
 ```bash
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
@@ -51,20 +53,15 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 
 ## Persistence conventions
 
-The package enables architecture diagnostics automatically. Assemblies ending
-in `.Infrastructure` are checked for persistence layout, EF mappings, read
-repository sorting and projection. Npgsql `ILike` checks apply in any project
-that loads the analyzers. To treat the default warnings as errors, add this to
-`.editorconfig`.
+The package enables diagnostics automatically. Most architecture checks run in
+assemblies whose names end in `.Infrastructure`. Npgsql query checks run in any
+project that loads the analyzers. To treat the default warnings as errors, add
+this to `.editorconfig`.
 
 ```ini
 [*.cs]
 dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
-
-`PEF026` checks mapper and sorting namespaces against physical read model paths.
-Build the matching `.Application` project with the Application read model source
-generator enabled. Missing or conflicting locations also trigger this warning.
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. A type rename fix requires the source file to already have the
