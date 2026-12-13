@@ -11,7 +11,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Dec
 
 internal sealed partial class PersistenceDeclarations
 {
-    private const string FeaturesDirectory = "Features";
     private const string DirectorySeparator = "/";
 
     private void CheckName(TypeDeclarationSyntax declaration, DiagnosticDescriptor rule, string expected, bool checkFile, bool canRename)
@@ -56,5 +55,5 @@ internal sealed partial class PersistenceDeclarations
         }
     }
 
-    private static string[] Feature(string feature, params string[] suffix) => [PersistenceConventions.PersistenceDirectory, FeaturesDirectory, feature, .. suffix];
+    private static string[] Feature(string feature, params string[] suffix) => [PersistenceConventions.PersistenceDirectory, PersistenceConventions.FeaturesDirectory, feature, .. suffix];
 }

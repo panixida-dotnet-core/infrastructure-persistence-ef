@@ -62,6 +62,10 @@ that loads the analyzers. To treat the default warnings as errors, add this to
 dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
 
+`PEF026` checks mapper and sorting namespaces against physical read model paths.
+Build the matching `.Application` project with the Application read model source
+generator enabled. Missing or conflicting locations also trigger this warning.
+
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. A type rename fix requires the source file to already have the
 target name. Use `dotnet format analyzers --verify-no-changes` to check for

@@ -27,3 +27,4 @@ PEF022 | PEf | Warning | Read repository result mapping
 PEF023 | PEf | Warning | Ordered named Npgsql ILike substring arguments
 PEF024 | PEf | Warning | Npgsql ILike null guard on either side of a conjunction
 PEF025 | PEf | Warning | Exactly one concrete implementation per module repository contract
+PEF026 | PEf | Warning | Read model component namespace from physical Application source paths

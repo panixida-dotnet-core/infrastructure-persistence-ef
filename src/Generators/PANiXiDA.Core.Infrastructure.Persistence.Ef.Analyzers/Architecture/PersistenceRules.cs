@@ -87,6 +87,9 @@ internal static class PersistenceRules
         MessageFormat, PersistenceDiagnosticIds.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true,
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
+    internal static readonly DiagnosticDescriptor ComponentSource = Create(
+        PersistenceDiagnosticIds.ComponentSource, "Match read model components to Application source paths");
+
     internal static ImmutableArray<DiagnosticDescriptor> AuthorSource { get; } =
     [
         WriteRepositoryName,
