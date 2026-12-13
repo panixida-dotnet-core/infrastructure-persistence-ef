@@ -333,10 +333,6 @@ public sealed class OrderReadRepository(AppReadDbContext dbContext)
 ```
 
 When the repository has already projected an EF Core query, pass it to the two-type-parameter overload.
-The `PEF022` analyzer accepts any projection method on a matching `IReadModelMapper` implementation.
-The method can have any name and combine multiple sources. Its result must contain the expected read model.
-Each branch must use a mapper for the repository's identifier, database model, and result model.
-
 For example, inside `GetPageAsync` two projections can share one sort order, total count, and page.
 
 ```csharp
