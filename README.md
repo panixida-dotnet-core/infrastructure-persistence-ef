@@ -42,8 +42,7 @@ The library is intentionally infrastructure-focused. Domain model design, comman
 
 ### Installation
 
-Reference the package with its analyzer assets enabled in each project that
-contains a DbContext or code you want to analyze.
+Reference the package with its analyzer assets enabled.
 
 ```bash
 dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
@@ -52,9 +51,8 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 ## Persistence conventions
 
 The package enables diagnostics automatically. Most architecture checks run in
-assemblies whose names end in `.Infrastructure`. Npgsql query checks run in any
-project that loads the analyzers. To treat the default warnings as errors, add
-this to `.editorconfig`.
+assemblies whose names end in `.Infrastructure`. To treat the default warnings
+as errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
@@ -62,9 +60,8 @@ dotnet_analyzer_diagnostic.category-PEf.severity = error
 ```
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
-solution root. A type rename fix requires the source file to already have the
-target name. Use `dotnet format analyzers --verify-no-changes` to check for
-formatter changes and `dotnet build` to enforce diagnostics configured as errors.
+solution root. Use `dotnet format analyzers --verify-no-changes` to check for
+formatting changes and `dotnet build` to enforce diagnostics configured as errors.
 
 ## Configuration
 
