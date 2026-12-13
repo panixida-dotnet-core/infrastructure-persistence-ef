@@ -6,6 +6,78 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 
 public sealed partial class LayoutTests
 {
+    [Theory(DisplayName = "EF length limits must qualify a public domain constant in plain and auditable configurations")]
+    [InlineData(false, "MaxLength", "PEF019")]
+    [InlineData(true, "maxLength: MaxLength", "PEF019")]
+    [InlineData(true, "40", "PEF019")]
+    [InlineData(false, "HeroName.MaxLength", "")]
+    [InlineData(true, "maxLength: NameLimit.MaxLength", "")]
+    [InlineData(false, "global::Sample.Game.Domain.HeroName.MaxLength", "")]
+    [InlineData(false, "Limits.MaxLength", "PEF019")]
+    [InlineData(false, "MaxLength + 0", "PEF019")]
+    [InlineData(false, "Inherited.MaxLength", "PEF019")]
+    [InlineData(false, "StaticLimit.MaxLength", "PEF019")]
+    [InlineData(false, "Limit.Other", "PEF019")]
+    public async Task QualifiedMaximumLength(bool auditable, string length, string expected)
+    {
+        var limits = PersistenceWorkspace.CompileReference("Sample.Other.Domain", """
+            namespace Sample.Other.Domain;
+            public class Limit
+            {
+                public const int MaxLength = 40;
+                public const int Other = 40;
+            }
+            public static class StaticLimit { public static readonly int MaxLength = 40; }
+            """);
+        var contract = auditable ? "AuditableEntityConfiguration<Hero>" : "IEntityTypeConfiguration<Hero>";
+        var method = auditable ? "protected override void ConfigureEntity" : "public void Configure";
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Write/Configuration.cs", $$"""
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using PANiXiDA.Core.Infrastructure.Persistence.Ef.Write;
+            using Sample.Game.Domain;
+            using Sample.Other.Domain;
+            using static Sample.Game.Domain.HeroName;
+            using NameLimit = Sample.Game.Domain.HeroName;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal sealed class Inherited : Limit;
+            internal static class Limits { public const int MaxLength = 40; }
+            internal sealed class Configuration : {{contract}}
+            {
+                {{method}}(EntityTypeBuilder<Hero> builder) => builder.Property<string>("Name").HasMaxLength({{length}});
+            }
+            """)], references: [s_domain.Value, limits]);
+
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
+    [Theory(DisplayName = "Length limits in nested configuration helpers include generated declarations outside build outputs")]
+    [InlineData("Persistence/Features/Heroes/Write/Config.cs", "PEF019")]
+    [InlineData("Generated/Config.g.cs", "PEF019")]
+    [InlineData("Persistence/Core/Migrations/Config.cs", "PEF019")]
+    [InlineData("obj/Config.cs", "")]
+    [InlineData("bin/Config.cs", "")]
+    public async Task NestedConfigurationLength(string file, string expected)
+    {
+        var diagnostics = await PersistenceWorkspace.AnalyzeAsync([(file, """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Metadata.Builders;
+            using Sample.Game.Domain;
+            namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
+            internal sealed class Config : IEntityTypeConfiguration<Hero>
+            {
+                public void Configure(EntityTypeBuilder<Hero> builder) => Mapping.Apply(builder);
+
+                private static class Mapping
+                {
+                    internal static void Apply(EntityTypeBuilder<Hero> builder) => builder.Property<string>("Name").HasMaxLength(40);
+                }
+            }
+            """)], references: s_domain.Value);
+
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
+    }
+
     [Theory(DisplayName = "Length constants in another module must belong to the same product")]
     [InlineData("Sample.Other.Domain", "Sample.Game.Infrastructure", "")]
     [InlineData("External.Other.Domain", "Sample.Game.Infrastructure", "PEF019")]

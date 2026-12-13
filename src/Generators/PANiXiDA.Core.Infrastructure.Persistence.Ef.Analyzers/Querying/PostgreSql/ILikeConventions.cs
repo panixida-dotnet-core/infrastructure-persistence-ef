@@ -30,12 +30,12 @@ internal static class ILikeConventions
         var pattern = call.Arguments.First(argument => argument.Parameter!.Name == PersistenceMemberNames.PatternParameter);
         var isSubstringOverload = method.Parameters.Length == 3;
         var named = IsNamed(match) && IsNamed(pattern);
-        if (!isSubstringOverload || !named || !IsSubstring(pattern.Value))
+        if (!isSubstringOverload || !named || match.Syntax.SpanStart > pattern.Syntax.SpanStart || !IsSubstring(pattern.Value))
         {
             var properties = isSubstringOverload && !named
                 ? ImmutableDictionary<string, string?>.Empty.Add(PersistenceDiagnosticProperties.NameArguments, PersistenceDiagnosticProperties.Enabled) : null;
             context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.ILikeArguments, call.Syntax.GetLocation(), properties,
-                "Use named 'matchExpression' and 'pattern' arguments and a $\"%{value.Trim()}%\" pattern for PostgreSQL 'ILike'."));
+                "Specify 'matchExpression' before 'pattern' by name and use a $\"%{value.Trim()}%\" pattern for PostgreSQL 'ILike'."));
         }
 
         if (HasNullGuard(call.Syntax, match.Value, call.SemanticModel!, context.CancellationToken))
@@ -74,7 +74,8 @@ internal static class ILikeConventions
                 return false;
             }
 
-            if (conjunction.Right == expression && IsGuardingConjunct(conjunction.Left, model, match, cancellationToken))
+            var sibling = conjunction.Right == expression ? conjunction.Left : conjunction.Right;
+            if (IsGuardingConjunct(sibling, model, match, cancellationToken))
             {
                 return true;
             }

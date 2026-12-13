@@ -156,6 +156,23 @@ public sealed partial class PersistenceCodeFixTests
         Assert.Empty(await GetActionsForStaleDiagnosticAsync(document, condition.GetLocation(), "PEF023", "NameArguments", "true"));
     }
 
+    [Fact(DisplayName = "Reversed ILIKE arguments and a trailing guard have no automatic SQL or evaluation order fix")]
+    public async Task PreservesArgumentOrderAndGuard()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = AddProject(workspace.CurrentSolution, "Sample.Search.Infrastructure", "Search.cs", """
+            using Microsoft.EntityFrameworkCore;
+            internal static class Search
+            {
+                internal static bool Matches(string value, System.Func<string> read) =>
+                    EF.Functions.ILike(pattern: $"%{read().Trim()}%", matchExpression: value) && value != null;
+            }
+            """);
+
+        Assert.Empty(await GetActionsAsync(document, "PEF023"));
+        Assert.Empty(await GetActionsAsync(document, "PEF024"));
+    }
+
     [Fact(DisplayName = "A substring violation with named arguments and a SQL null guard has no safe fix")]
     public async Task LeavesSqlBehaviorToTheAuthor()
     {
