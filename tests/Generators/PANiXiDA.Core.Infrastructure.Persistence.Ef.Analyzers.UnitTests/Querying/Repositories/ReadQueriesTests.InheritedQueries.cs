@@ -8,20 +8,20 @@ public sealed partial class ReadQueriesTests
 {
     [Theory(DisplayName = "Inherited public queries are analyzed in their concrete repository context")]
     [InlineData("public HeroReadModel[] Read() => [new()];", "", "PEF021")]
-    [InlineData("public HeroReadModel[] Read() => [];", "", "")]
+    [InlineData("public HeroReadModel[] Read() => [];", "", "PEF021")]
     [InlineData("protected HeroReadModel[] Read() => [new()];", "", "")]
     [InlineData("public static HeroReadModel[] Read() => [new()];", "", "")]
-    [InlineData("public virtual HeroReadModel[] Read() => [new()];", "public override HeroReadModel[] Read() => [];", "")]
-    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];", "")]
-    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read() => [];", "PEF021")]
-    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public new HeroReadModel[] Read<TOther>(TOther argument) => [];", "")]
-    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public HeroReadModel[] Read(int argument) => [];", "PEF021")]
-    [InlineData("public HeroReadModel[] Read(ref int count) => [new()];", "public HeroReadModel[] Read(int count) => [];", "PEF021")]
-    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read(long count) => [];", "PEF021")]
+    [InlineData("public virtual HeroReadModel[] Read() => [new()];", "public override HeroReadModel[] Read() => [];", "PEF021")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];", "PEF021")]
+    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read() => [];", "PEF021,PEF021")]
+    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public new HeroReadModel[] Read<TOther>(TOther argument) => [];", "PEF021")]
+    [InlineData("public HeroReadModel[] Read<TArgument>(TArgument argument) => [new()];", "public HeroReadModel[] Read(int argument) => [];", "PEF021,PEF021")]
+    [InlineData("public HeroReadModel[] Read(ref int count) => [new()];", "public HeroReadModel[] Read(int count) => [];", "PEF021,PEF021")]
+    [InlineData("public HeroReadModel[] Read(int count) => [new()];", "public HeroReadModel[] Read(long count) => [];", "PEF021,PEF021")]
     [InlineData("public HeroReadModel[] Read() => [new()];", "public int Read => 0;", "")]
     [InlineData("public T[] Read() => [new()];", "", "PEF021")]
     [InlineData("public partial T[] Read(); public partial T[] Read() => [new()];", "", "PEF021")]
-    [InlineData("public partial T[] Read(); public partial T[] Read() => [];", "", "")]
+    [InlineData("public partial T[] Read(); public partial T[] Read() => [];", "", "PEF021")]
     [InlineData("public extern HeroReadModel[] Read();", "", "")]
     public async Task InheritedPlainQueries(string baseMethod, string repositoryMethod, string expected)
     {
@@ -101,9 +101,9 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Inherited overloads are exposed unless a declaration hides the same signature")]
-    [InlineData("long", "", "PEF021")]
-    [InlineData("int", "ref ", "PEF021")]
-    [InlineData("int", "", "")]
+    [InlineData("long", "", "PEF021,PEF021")]
+    [InlineData("int", "ref ", "PEF021,PEF021")]
+    [InlineData("int", "", "PEF021")]
     public async Task InheritedQueryOverload(string parameterType, string refKind, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -121,8 +121,8 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "A generic inherited overload is hidden only by matching parameter types")]
-    [InlineData("TItem", "new ", "")]
-    [InlineData("TItem[]", "", "PEF021")]
+    [InlineData("TItem", "new ", "PEF021")]
+    [InlineData("TItem[]", "", "PEF021,PEF021")]
     public async Task InheritedGenericQueryOverload(string parameterType, string modifier, string expected)
     {
         await AnalyzeAsync("", expected, $$"""
@@ -165,12 +165,12 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "An interface can expose an inherited query")]
-    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];")]
-    [InlineData("public HeroReadModel[] Read() => [new()];", "public new int Read => 0;")]
-    [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "public HeroReadModel[] Read() => [];")]
-    public async Task InheritedInterfaceQueries(string baseMethod, string repositoryMethod)
+    [InlineData("public HeroReadModel[] Read() => [new()];", "public new HeroReadModel[] Read() => [];", "PEF021,PEF021")]
+    [InlineData("public HeroReadModel[] Read() => [new()];", "public new int Read => 0;", "PEF021")]
+    [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "public HeroReadModel[] Read() => [];", "PEF021,PEF021")]
+    public async Task InheritedInterfaceQueries(string baseMethod, string repositoryMethod, string expected)
     {
-        await AnalyzeAsync("", "PEF021", $$"""
+        await AnalyzeAsync("", expected, $$"""
             internal interface IQueries { HeroReadModel[] Read(); }
             internal class QueryBase : IQueries
             {
@@ -186,7 +186,7 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Reimplementing an interface replaces the inherited explicit query")]
-    [InlineData("public HeroReadModel[] Read() => [];", "")]
+    [InlineData("public HeroReadModel[] Read() => [];", "PEF021")]
     [InlineData("HeroReadModel[] IQueries.Read() => [new()];", "PEF021")]
     public async Task ReimplementedInterfaceQueries(string implementation, string expected)
     {

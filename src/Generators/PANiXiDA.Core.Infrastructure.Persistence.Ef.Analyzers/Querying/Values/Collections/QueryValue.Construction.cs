@@ -45,19 +45,19 @@ internal sealed partial class QueryValue
     {
         if (array.Initializer is { } initializer)
         {
-            return Collection(initializer.ElementValues, state);
+            return Collection(initializer.ElementValues, state, array.Type);
         }
 
         return array.DimensionSizes.Any(size => PersistenceOperations.ConstantValue(size) is 0)
-            ? QueryGuarantees.Both : QueryGuarantees.None;
+            ? EmptyResultEvidence(array.Type) : QueryGuarantees.None;
     }
 
-    private QueryGuarantees Collection(IEnumerable<IOperation> elements, QueryState state, ITypeSymbol? targetType = null)
+    private QueryGuarantees Collection(IEnumerable<IOperation> elements, QueryState state, ITypeSymbol? targetType)
     {
         var values = elements.ToArray();
         if (values.Length == 0)
         {
-            return QueryGuarantees.Both;
+            return EmptyResultEvidence(targetType);
         }
 
         if (values.Length == 1 && values[0] is ISpreadOperation spread)
@@ -75,7 +75,7 @@ internal sealed partial class QueryValue
     {
         if (PersistenceSymbols.IsNullable(creation.Type))
         {
-            return creation.Arguments.Length == 0 ? QueryGuarantees.Both : Evaluate(creation.Arguments[0], state);
+            return creation.Arguments.Length == 0 ? EmptyResultEvidence(creation.Type) : Evaluate(creation.Arguments[0], state);
         }
 
         if (IsValueTask(creation.Type) || IsTaskValueTaskWrapper(creation))
@@ -97,7 +97,7 @@ internal sealed partial class QueryValue
 
         var collection = CollectionConstructorSource(creation);
         var guarantees = preservesOrder ? QueryGuarantees.Both : QueryGuarantees.Mapped;
-        return collection is null ? QueryGuarantees.Both : Evaluate(collection, state) & guarantees;
+        return collection is null ? EmptyResultEvidence(creation.Type) : Evaluate(collection, state) & guarantees;
     }
 
     internal IArgumentOperation? CollectionConstructorSource(IObjectCreationOperation creation)

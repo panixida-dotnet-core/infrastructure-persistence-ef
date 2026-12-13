@@ -70,7 +70,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("Result<HeroReadModel[]>", "Result.Success(" + Project + ".ToArray())", "PEF021")]
     [InlineData("Result<HeroReadModel[]>", "Result.Failure<HeroReadModel[]>(Array.Empty<Error>())", "")]
     [InlineData("Task<PaginationResult<HeroReadModel>>", "GetPagedResultAsync<HeroReadModel, HeroMapper, HeroSorter>(Query, default!, SortingParameters.None, default)", "")]
-    [InlineData("CursorPaginationResult<HeroReadModel>", "CursorPaginationResult<HeroReadModel>.Empty(5)", "")]
+    [InlineData("CursorPaginationResult<HeroReadModel>", "CursorPaginationResult<HeroReadModel>.Empty(5)", "PEF021,PEF022")]
     [InlineData("Task<int[]>", "Task.FromResult(Query.Select(item => item.Id).ToArray())", "")]
     public async Task Wrapped(string type, string expression, string expected)
     {

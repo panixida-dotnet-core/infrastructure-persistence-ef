@@ -10,7 +10,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("var item = items[0]; item += 1; return items;", "PEF021")]
     [InlineData("var item = items[0]; item++; return items;", "PEF021")]
     [InlineData("((HeroReadModel)items.ToArray()).SortKey++; return items;", "PEF021")]
-    [InlineData("return (List<HeroReadModel>)(ReadResult)items;", "")]
+    [InlineData("return (List<HeroReadModel>)(ReadResult)items;", "PEF021,PEF022")]
     public async Task SourceOperatorEffects(string statements, string expected)
     {
         await AnalyzeAsync($$"""

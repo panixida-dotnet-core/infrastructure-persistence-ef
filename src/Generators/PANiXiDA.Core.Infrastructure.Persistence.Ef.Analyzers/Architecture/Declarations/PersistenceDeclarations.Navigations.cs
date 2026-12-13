@@ -17,17 +17,17 @@ internal sealed partial class PersistenceDeclarations
             return;
         }
 
-        var aggregateNames = new HashSet<string>(module.Aggregates.Select(type => type.Name), StringComparer.Ordinal);
-        var models = module.ReadDatabaseModels.ToLookup(type => type.Name, StringComparer.Ordinal);
-        var properties = PublicProperties(_type).ToArray();
-        foreach (var name in properties.Select(property => property.Name))
+        var aggregateNames = new HashSet<string>(module.Aggregates.Select(type => type.MetadataName), StringComparer.Ordinal);
+        var models = module.ReadDatabaseModels.ToLookup(type => type.MetadataName, StringComparer.Ordinal);
+        var properties = NavigationProperties.PublicProperties(_type).ToArray();
+        foreach (var name in properties.Select(property => property.MetadataName).Distinct(StringComparer.Ordinal))
         {
-            if (name.Length <= 2 || !name.EndsWith(IdentifierProperty, StringComparison.Ordinal))
+            if (name.Length <= IdentifierProperty.Length || !name.EndsWith(IdentifierProperty, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var aggregate = name.Substring(0, name.Length - 2);
+            var aggregate = name.Substring(0, name.Length - IdentifierProperty.Length);
             if (!aggregateNames.Contains(aggregate))
             {
                 continue;
@@ -38,22 +38,19 @@ internal sealed partial class PersistenceDeclarations
             if (principals.Length != 1)
             {
                 Report(PersistenceRules.Navigations, declaration,
-                    $"{relationship} must identify one '{aggregate}ReadDbModel' in '{module.AssemblyName}'.");
+                    $"{relationship} must identify one '{aggregate}{PersistenceConventions.ReadDbModelSuffix}' in '{module.AssemblyName}'.");
                 continue;
             }
 
             var principal = principals[0];
-            var references = properties.Where(property => PersistenceSymbols.Equal(property.Type, principal)).ToArray();
-            if (references.Length != 1 || references[0].NullableAnnotation != NullableAnnotation.Annotated)
+            var references = properties.Where(property => property.RefKind == RefKind.None && PersistenceSymbols.Equal(property.Type, principal)).ToArray();
+            if (references.Length != 1 || !NavigationProperties.IsNullableReference(references[0], module))
             {
                 Report(PersistenceRules.Navigations, declaration,
                     $"{relationship} must have one nullable reference navigation to '{principal.Name}'.");
             }
 
-            var collection = module.Compilation.GetSpecialType(SpecialType.System_Collections_Generic_ICollection_T);
-            if (!PublicProperties(principal).Any(property => property.Type.AllInterfaces.Prepend(property.Type)
-                .OfType<INamedTypeSymbol>().Any(contract => PersistenceSymbols.IsDefinition(contract, collection)
-                    && PersistenceSymbols.Equal(contract.TypeArguments[0], _type))))
+            if (!HasInverseCollection(principal))
             {
                 Report(PersistenceRules.Navigations, declaration,
                     $"'{principal.Name}' must have an ICollection<{_type.Name}> navigation for {relationship}.");
@@ -61,18 +58,14 @@ internal sealed partial class PersistenceDeclarations
         }
     }
 
-    private static IEnumerable<IPropertySymbol> PublicProperties(INamedTypeSymbol type)
+    private bool HasInverseCollection(INamedTypeSymbol principal)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
-        {
-            foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!property.IsStatic && !property.IsIndexer && property.DeclaredAccessibility == Accessibility.Public && seen.Add(property.Name))
-                {
-                    yield return property;
-                }
-            }
-        }
+        var collection = module.Compilation.GetSpecialType(SpecialType.System_Collections_Generic_ICollection_T);
+        return NavigationProperties.PublicProperties(principal)
+            .Where(NavigationProperties.IsInstanceProperty)
+            .SelectMany(property => property.Type.AllInterfaces.Prepend(property.Type))
+            .OfType<INamedTypeSymbol>()
+            .Any(contract => PersistenceSymbols.IsDefinition(contract, collection)
+                && PersistenceSymbols.Equal(contract.TypeArguments[0], _type));
     }
 }

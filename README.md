@@ -50,9 +50,9 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 
 ## Persistence conventions
 
-The package enables diagnostics automatically. Most architecture checks run in
-assemblies whose names end in `.Infrastructure`. To treat the default warnings
-as errors, add this to `.editorconfig`.
+Roslyn analyzers run automatically when you reference the package. Most
+architecture checks apply to assemblies whose names end in `.Infrastructure`.
+To treat the default warnings as errors, add this to `.editorconfig`.
 
 ```ini
 [*.cs]
@@ -61,7 +61,7 @@ dotnet_analyzer_diagnostic.category-PEf.severity = error
 
 Apply available fixes in the IDE or run `dotnet format analyzers` from the
 solution root. Use `dotnet format analyzers --verify-no-changes` to check for
-formatting changes and `dotnet build` to enforce diagnostics configured as errors.
+pending fixes and `dotnet build` to enforce diagnostics configured as errors.
 
 ## Configuration
 

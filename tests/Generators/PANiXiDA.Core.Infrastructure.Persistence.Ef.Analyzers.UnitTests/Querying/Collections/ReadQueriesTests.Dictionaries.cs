@@ -87,14 +87,14 @@ public sealed partial class ReadQueriesTests
     }
 
     [Theory(DisplayName = "Dictionary removal and default-value lookups preserve the correct projection evidence")]
-    [InlineData("if (values.Remove(0, out var removed)) return removed; return null;", "")]
-    [InlineData("IDictionary<int, HeroReadModel> collection = values; return collection.Remove(0, out var removed) ? removed : null;", "")]
+    [InlineData("if (values.Remove(0, out var removed)) return removed; return " + Project + ".FirstOrDefault();", "")]
+    [InlineData("IDictionary<int, HeroReadModel> collection = values; return collection.Remove(0, out var removed) ? removed : " + Project + ".FirstOrDefault();", "")]
     [InlineData("return values.GetValueOrDefault(0);", "")]
     [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "")]
-    [InlineData("return values.GetValueOrDefault(0) switch { HeroReadModel matched => matched, _ => null };", "")]
-    [InlineData("if (values.GetValueOrDefault(0) is HeroReadModel matched) return matched; return null;", "")]
+    [InlineData("return values.GetValueOrDefault(0) switch { HeroReadModel matched => matched, _ => " + Project + ".FirstOrDefault() };", "")]
+    [InlineData("if (values.GetValueOrDefault(0) is HeroReadModel matched) return matched; return " + Project + ".FirstOrDefault();", "")]
     [InlineData("return values.GetValueOrDefault(0, new HeroReadModel());", "PEF022")]
-    [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : null;", "PEF022")]
+    [InlineData("values[0] = new HeroReadModel(); return values.Remove(0, out var removed) ? removed : " + Project + ".FirstOrDefault();", "PEF022")]
     [InlineData("return values.GetValueOrDefault(0);", "PEF022", true)]
     [InlineData("return values.GetValueOrDefault(0, " + Project + ".First());", "", true)]
     public async Task DictionaryReturnedValuesMapping(string statements, string expected, bool valueModel = false)

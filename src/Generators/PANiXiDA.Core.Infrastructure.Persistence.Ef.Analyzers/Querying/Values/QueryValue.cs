@@ -106,6 +106,11 @@ internal sealed partial class QueryValue(PersistenceModule module, ITypeSymbol m
             return result.Evidence;
         }
 
+        if (PersistenceOperations.IsNullConstant(operation))
+        {
+            return EmptyResultEvidence(operation.Type);
+        }
+
         if (ValueOperand(operation) is { } operand)
         {
             return Evaluate(operand, state);
@@ -155,7 +160,7 @@ internal sealed partial class QueryValue(PersistenceModule module, ITypeSymbol m
                 return Evaluate(((ISpreadOperation)operation).Operand, state);
         }
 
-        return NullEvidence(operation);
+        return QueryGuarantees.None;
     }
 
     private IOperation? ValueOperand(IOperation operation) => operation.Kind switch
@@ -181,18 +186,19 @@ internal sealed partial class QueryValue(PersistenceModule module, ITypeSymbol m
             return KeyEvidence(state.GetOrigins(operation), state);
         }
 
-        return IsValueProperty(property) ? Evaluate(operation.Instance, state) : NullEvidence(operation);
+        return IsValueProperty(property) ? Evaluate(operation.Instance, state) : QueryGuarantees.None;
     }
 
     private QueryGuarantees EvaluateIndexer(IImplicitIndexerReferenceOperation operation, QueryState state) => operation.IndexerSymbol switch
     {
         IPropertySymbol property when IsCollectionIndexer(property) => Evaluate(operation.Instance, state) & QueryGuarantees.Mapped,
         IMethodSymbol method when IsListSlice(method) || IsStorageView(method) => Evaluate(operation.Instance, state),
-        _ => NullEvidence(operation)
+        _ => QueryGuarantees.None
     };
 
-    private static QueryGuarantees NullEvidence(IOperation operation) =>
-        PersistenceOperations.IsNullConstant(operation) ? QueryGuarantees.Both : QueryGuarantees.None;
+    private QueryGuarantees EmptyResultEvidence(ITypeSymbol? type) =>
+        type is not null && ReadQueries.ResultModel(ResolveBoundType(type), module) is not null
+            ? QueryGuarantees.None : QueryGuarantees.Both;
 
     private QueryValue(PersistenceModule module, ITypeSymbol model, ITypeSymbol? sortModel, INamedTypeSymbol? repository,
         QueryGuarantees pagination, QueryGuarantees basePagination, QueryValue.RepositoryReceiver? repositoryReceiver,

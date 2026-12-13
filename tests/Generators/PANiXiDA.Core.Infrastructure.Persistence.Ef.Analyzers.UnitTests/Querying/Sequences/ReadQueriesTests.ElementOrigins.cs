@@ -21,7 +21,7 @@ public sealed partial class ReadQueriesTests
     [Theory(DisplayName = "Repeat preserves mapping of the repeated values and accepts an empty result")]
     [InlineData("HeroReadModel", "Enumerable.Repeat(" + Project + ".First(), 1).First()", "")]
     [InlineData("HeroReadModel", "Enumerable.Repeat(new HeroReadModel(), 1).First()", "PEF022")]
-    [InlineData("HeroReadModel[]", "Enumerable.Repeat(new HeroReadModel(), 0).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "Enumerable.Repeat(new HeroReadModel(), 0).ToArray()", "PEF021,PEF022")]
     [InlineData("HeroReadModel[]", "Enumerable.Repeat(" + Project + ".First(), 1).ToArray()", "PEF021")]
     public async Task RepeatedElementMapping(string type, string expression, string expected)
     {

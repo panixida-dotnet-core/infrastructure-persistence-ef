@@ -26,7 +26,7 @@ public sealed partial class ReadQueriesTests
     [Theory(DisplayName = "Queue and stack retrieval preserve mapping evidence from their actual contents")]
     [InlineData("return new Queue<HeroReadModel>(" + Project + ").Peek();", "")]
     [InlineData("return new Stack<HeroReadModel>(" + Project + ").Pop();", "")]
-    [InlineData("var copy = new Stack<HeroReadModel>(" + Project + "); return copy.TryPop(out var value) ? value : null;", "")]
+    [InlineData("var copy = new Stack<HeroReadModel>(" + Project + "); return copy.TryPop(out var value) ? value : " + Project + ".FirstOrDefault();", "")]
     [InlineData("var copy = new Queue<HeroReadModel>(" + Project + "); copy.Enqueue(new()); return copy.Peek();", "PEF022")]
     [InlineData("var copy = new Stack<HeroReadModel>(new[] { new HeroReadModel() }); return copy.Peek();", "PEF022")]
     public async Task QueueStackElementMapping(string statements, string expected)
