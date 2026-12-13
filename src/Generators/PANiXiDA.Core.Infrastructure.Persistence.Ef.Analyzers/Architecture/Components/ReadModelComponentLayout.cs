@@ -42,13 +42,13 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
     private void Check(SymbolAnalysisContext context, INamedTypeSymbol component, INamedTypeSymbol[] contracts, Location location, bool generated)
     {
         var directory = generated ? null : module.Options.RelativeDirectory(location.SourceTree!.FilePath);
-        var violations = contracts.Select(contract => Violation(component, contract, directory, generated)).Distinct(StringComparer.Ordinal);
+        var violations = contracts
+            .Select(contract => Violation(component, contract, directory, generated))
+            .Where(message => message is not null)
+            .Distinct(StringComparer.Ordinal);
         foreach (var message in violations)
         {
-            if (message is not null)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.ComponentSlice, location, message));
-            }
+            context.ReportDiagnostic(Diagnostic.Create(PersistenceRules.ComponentSlice, location, message));
         }
     }
 
