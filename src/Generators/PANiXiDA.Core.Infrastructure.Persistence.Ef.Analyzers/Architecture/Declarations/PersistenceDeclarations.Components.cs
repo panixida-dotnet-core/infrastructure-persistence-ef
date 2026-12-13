@@ -3,7 +3,6 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Diagnostics;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
@@ -11,9 +10,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Dec
 
 internal sealed partial class PersistenceDeclarations
 {
-    private const string ReadModelsDirectory = "ReadModels";
-
-    private const string CommonDirectory = "Common";
     private const string MapperSuffix = "Mapper";
     private const string SortingSuffix = "Sorting";
 
@@ -37,26 +33,16 @@ internal sealed partial class PersistenceDeclarations
             return;
         }
 
-        foreach (var arguments in mappers.Select(mapper => mapper.TypeArguments))
+        var canRename = mappers.Length + sorters.Length == 1;
+        foreach (var mapper in mappers)
         {
-            CheckComponent(declaration, arguments[2], MapperSuffix, mappers.Length + sorters.Length == 1);
-
-            var feature = module.ReadFeature(arguments[1]);
-            if (module.HasDomain && feature is null)
-            {
-                Report(PersistenceRules.ComponentSlice, declaration,
-                    $"'{_type.Name}' maps '{arguments[1]}', which must correspond to an aggregate root in '{module.ModuleName}'.");
-            }
-            else if (feature is not null && GetSlice(arguments[2]) is { } slice && slice.Feature != feature)
-            {
-                CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(feature, PersistenceConventions.ReadDirectory, slice.Slice)]);
-            }
+            CheckName(declaration, PersistenceRules.ComponentName, mapper.TypeArguments[2].Name + MapperSuffix, checkFile: true, canRename);
         }
 
         foreach (var sorter in sorters)
         {
             var model = PersistenceSymbols.UnwrapNullable(sorter.TypeArguments[0]);
-            CheckComponent(declaration, model, SortingSuffix, mappers.Length + sorters.Length == 1);
+            CheckName(declaration, PersistenceRules.ComponentName, model.Name + SortingSuffix, checkFile: true, canRename);
         }
     }
 
@@ -71,40 +57,5 @@ internal sealed partial class PersistenceDeclarations
                     $"'{_type.Name}' must share its directory and namespace with a mapper for '{model}'.");
             }
         }
-    }
-
-    private void CheckComponent(TypeDeclarationSyntax declaration, ITypeSymbol model, string suffix, bool canRename)
-    {
-        CheckName(declaration, PersistenceRules.ComponentName, model.Name + suffix, checkFile: true, canRename);
-        if (GetSlice(model) is { } slice)
-        {
-            CheckLocation(declaration, PersistenceRules.ComponentSlice, [Feature(slice.Feature, PersistenceConventions.ReadDirectory, slice.Slice)]);
-            return;
-        }
-
-        Report(PersistenceRules.ComponentSlice, declaration,
-            $"'{model}' must be declared in '{module.ModuleName}.Application' under '<Feature>.Read.<Slice>' or '<Feature>.Common.ReadModels'.");
-    }
-
-    private (string Feature, string Slice)? GetSlice(ITypeSymbol model)
-    {
-        var application = module.ModuleName + PersistenceConventions.ApplicationAssemblySuffix;
-        var modelNamespace = model.ContainingNamespace?.ToDisplayString();
-        if (model.ContainingAssembly?.Name != application
-            || !module.Contracts(model, PersistenceMetadataNames.ReadModel).Any()
-            || modelNamespace is null
-            || !modelNamespace.StartsWith(application + PersistenceConventions.NamespaceSeparator, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var parts = modelNamespace.Substring(application.Length + 1).Split('.');
-        if (parts.Length >= 3 && parts[1] == PersistenceConventions.ReadDirectory)
-        {
-            return (parts[0], parts[parts.Length - 1]);
-        }
-
-        return parts.Length >= 3 && parts[1] == CommonDirectory && parts[2] == ReadModelsDirectory
-            ? (parts[0], CommonDirectory) : null;
     }
 }

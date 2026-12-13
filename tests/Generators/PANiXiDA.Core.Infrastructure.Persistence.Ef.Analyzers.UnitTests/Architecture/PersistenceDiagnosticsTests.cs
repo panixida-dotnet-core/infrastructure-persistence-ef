@@ -11,7 +11,8 @@ public sealed class PersistenceDiagnosticsTests
     {
         var rules = new PersistenceArchitectureAnalyzer().SupportedDiagnostics
             .AddRange(new PersistenceStoreNamingAnalyzer().SupportedDiagnostics)
-            .AddRange(new PersistenceMigrationAnalyzer().SupportedDiagnostics);
+            .AddRange(new PersistenceMigrationAnalyzer().SupportedDiagnostics)
+            .AddRange(new ReadModelComponentAnalyzer().SupportedDiagnostics);
 
         Assert.Equal(Enumerable.Range(1, 25).Select(number => $"PEF{number:000}"), rules.Select(rule => rule.Id).Order());
         Assert.All(rules, rule =>

@@ -95,7 +95,6 @@ internal static class PersistenceRules
         ReadRepositoryLocation,
         ComponentName,
         ComponentDeclaration,
-        ComponentSlice,
         SortingLocation,
         DbModelName,
         DbModelLocation,

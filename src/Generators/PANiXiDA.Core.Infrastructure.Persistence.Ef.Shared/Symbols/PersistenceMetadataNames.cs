@@ -2,7 +2,8 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
 
 internal static class PersistenceMetadataNames
 {
-    private const string Ef = "PANiXiDA.Core.Infrastructure.Persistence.Ef.";
+    internal const string EfAssembly = "PANiXiDA.Core.Infrastructure.Persistence.Ef";
+    private const string Ef = EfAssembly + ".";
     internal const string ApplicationAssembly = "PANiXiDA.Core.Application";
     internal const string DomainAssembly = "PANiXiDA.Core.Domain";
     private const string App = ApplicationAssembly + ".";
