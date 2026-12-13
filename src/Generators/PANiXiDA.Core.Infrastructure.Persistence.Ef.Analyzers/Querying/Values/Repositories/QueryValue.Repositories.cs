@@ -26,17 +26,12 @@ internal sealed partial class QueryValue
             return RepositoryHelperEvidence(call, state);
         }
 
-        if (IsMapperProjection(method))
-        {
-            return QueryGuarantees.Mapped;
-        }
-
         if (name == PersistenceMemberNames.ApplySorting && MatchesSorter(type, method))
         {
             return QueryGuarantees.Sorted | InputEvidence(call.Source, state);
         }
 
-        return null;
+        return IsMapperProjection(method) ? QueryGuarantees.Mapped : null;
     }
 
     private QueryGuarantees RepositoryHelperEvidence(InvocationTarget call, QueryState state)
@@ -100,7 +95,8 @@ internal sealed partial class QueryValue
     }
 
     private bool IsMapperProjection(IMethodSymbol method) =>
-        !method.ContainingType.IsStatic
+        method.MethodKind == MethodKind.Ordinary
+        && !method.ContainingType.IsStatic
         && MatchesMapper(method.ContainingType)
         && ReadQueries.ResultModel(ResolveBoundType(method.ReturnType), module) is { } result
         && TypesEqual(result.Model, model);
