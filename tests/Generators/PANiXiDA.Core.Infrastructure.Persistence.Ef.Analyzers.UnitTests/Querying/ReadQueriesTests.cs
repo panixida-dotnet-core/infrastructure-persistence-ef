@@ -16,7 +16,7 @@ public sealed partial class ReadQueriesTests
     [InlineData("choice ? " + Sorted + ".ToArray() : " + Sorted + ".ToArray()", "")]
     [InlineData("choice switch { true => " + Sorted + ".ToArray(), false => " + Project + ".ToArray() }", "PEF021")]
     [InlineData("new[]{new HeroReadModel()}", "PEF021,PEF022")]
-    [InlineData("HeroMapper.ProjectTo(Query, false).ToArray()", "PEF021,PEF022")]
+    [InlineData("HeroMapper.ProjectTo(Query, false).ToArray()", "PEF021")]
     public async Task Expressions(string expression, string expected)
     {
         await AnalyzeAsync($"public HeroReadModel[] Read(bool choice) => {expression};", expected);
@@ -59,7 +59,8 @@ public sealed partial class ReadQueriesTests
             internal sealed class HeroMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
             {
                 public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => query.Select(item => new HeroReadModel());
-                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query, bool ignore) => throw new Exception();
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query, bool activeOnly) =>
+                    query.Where(item => !activeOnly || item.Id > 0).Select(item => new HeroReadModel());
             }
             internal sealed class HeroSorter : IReadModelSorting<HeroReadModel>
             {

@@ -8,7 +8,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Querying;
 
 internal static partial class ReadQueries
 {
-    private static (ITypeSymbol Model, ITypeSymbol? SortModel)? ResultModel(ITypeSymbol type, PersistenceModule module)
+    internal static (ITypeSymbol Model, ITypeSymbol? SortModel)? ResultModel(ITypeSymbol type, PersistenceModule module)
     {
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         var collection = false;

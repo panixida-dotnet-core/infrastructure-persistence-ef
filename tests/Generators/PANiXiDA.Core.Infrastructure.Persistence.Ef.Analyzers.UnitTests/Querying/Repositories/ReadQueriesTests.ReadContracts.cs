@@ -13,6 +13,41 @@ public sealed partial class ReadQueriesTests
         await AnalyzeAsync($"public {type} Read(bool choice) => {expression};", expected, modelAsStruct: modelAsStruct);
     }
 
+    [Theory(DisplayName = "Mapper members preserve sorting and projection across calls and property getters")]
+    [InlineData("HeroReadModel[]", "Combined.ApplySorting(Combined.ProjectTo(Query), SortingParameters.None).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "Combined.ApplySorting(Query.Select(item => new HeroReadModel()), SortingParameters.None).ToArray()", "PEF022")]
+    [InlineData("HeroReadModel[]", "Combined.Sorted(Query).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "Combined.SortedDirectly(Query).ToArray()", "")]
+    [InlineData("HeroReadModel[]", "Combined.Unsorted(Query).ToArray()", "PEF021")]
+    [InlineData("HeroReadModel", "new Combined(Query).Projected.First()", "")]
+    [InlineData("HeroReadModel", "new Combined(Query).Unmapped.First()", "PEF022")]
+    public async Task MapperMembers(string result, string expression, string expected)
+    {
+        await AnalyzeAsync($"public {result} Read() => {expression};", expected, """
+            internal sealed class Combined(IQueryable<HeroReadDbModel> source)
+                : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>, IReadModelSorting<HeroReadModel>
+            {
+                public static SortingParameters DefaultSorting => SortingParameters.None;
+                public IQueryable<HeroReadModel> Projected => ProjectTo(source);
+                public IQueryable<HeroReadModel> Unmapped => source.Select(item => new HeroReadModel());
+
+                public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) =>
+                    query.Select(item => new HeroReadModel());
+
+                public static IQueryable<HeroReadModel> Sorted(IQueryable<HeroReadDbModel> query) =>
+                    HeroSorter.ApplySorting(ProjectTo(query), SortingParameters.None);
+
+                public static IQueryable<HeroReadModel> SortedDirectly(IQueryable<HeroReadDbModel> query) =>
+                    HeroSorter.ApplySorting(query.Select(item => new HeroReadModel()), SortingParameters.None);
+
+                public static IQueryable<HeroReadModel> Unsorted(IQueryable<HeroReadDbModel> query) =>
+                    query.Select(item => new HeroReadModel());
+
+                public static IQueryable<HeroReadModel> ApplySorting(IQueryable<HeroReadModel> query, SortingParameters sorting) => query;
+            }
+            """);
+    }
+
     [Fact(DisplayName = "An overload on a sorter for another read model cannot establish sorting")]
     public async Task RequiresMatchingSorter()
     {

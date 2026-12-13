@@ -46,6 +46,9 @@ internal sealed partial class QueryFlow
         internal QueryState? RejectedFilter { get; } = rejectedFilter;
         internal QueryState? EscapedException { get; } = escapedException;
         internal bool? ConstantBoolean { get; } = constantBoolean;
+
+        internal RegionResult WithReturns(QueryGuarantees evidence) =>
+            new(evidence, Completed, Origins, Storage, RejectedFilter, EscapedException, ConstantBoolean);
     }
 
     private sealed class RegionAnalysis(QueryFlow flow, ControlFlowGraph graph, QueryValue evaluator, ControlFlowRegion region,

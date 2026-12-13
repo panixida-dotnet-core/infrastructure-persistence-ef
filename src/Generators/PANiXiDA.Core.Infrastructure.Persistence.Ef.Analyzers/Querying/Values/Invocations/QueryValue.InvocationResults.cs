@@ -124,7 +124,7 @@ internal sealed partial class QueryValue
             || (IsPassThrough(method) && (s_deferredOperators.Contains(method.Name) || IsLinqOrdering(method.Name) || IsDeduplication(method.Name)
                 || method.Name is nameof(System.Threading.Tasks.Task.ConfigureAwait) or QueryMemberNames.AsTask or nameof(System.Threading.Tasks.Task.FromResult) or WaitAsyncMember))
             || (method.Name == SuccessMember && PersistenceSymbols.IsDefinition(owner, module.Type(PersistenceMetadataNames.Result)))
-            || (method.Name == PersistenceMemberNames.ProjectTo && MatchesMapper(owner, method))
+            || IsMapperProjection(method)
             || (method.Name == PersistenceMemberNames.ApplySorting && MatchesSorter(owner, method))
             ? call.Source : null;
     }
