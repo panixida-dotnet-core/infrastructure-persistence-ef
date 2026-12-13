@@ -49,6 +49,28 @@ public sealed class ReadModelSourceTests
         Assert.Empty(diagnostics);
     }
 
+    [Theory(DisplayName = "Nullable struct sorters resolve the underlying Application model before checking the source path")]
+    [InlineData("Heroes/List", true)]
+    [InlineData("Heroes/Other", false)]
+    [InlineData(null, false)]
+    public async Task NullableSorter(string? location, bool valid)
+    {
+        var models = Models.Replace("sealed record Hero", "readonly record struct Hero", StringComparison.Ordinal);
+        var reference = PersistenceWorkspace.CompileReference(Application, Metadata(location) + models);
+        var sorting = Sorting.Replace("Hero>", "Hero?>", StringComparison.Ordinal);
+
+        var diagnostics = await Analyze(reference, Component("Heroes.Read.List", sorting));
+
+        if (valid)
+        {
+            Assert.Empty(diagnostics);
+        }
+        else
+        {
+            Assert.Contains(location is null ? "missing" : "Heroes.Read.Other", Assert.Single(diagnostics).GetMessage());
+        }
+    }
+
     [Theory(DisplayName = "A moved model reports both concrete components against the final Application slice")]
     [InlineData("Heroes/Details", "Heroes.Read.Details")]
     [InlineData("Units/List", "Units.Read.List")]

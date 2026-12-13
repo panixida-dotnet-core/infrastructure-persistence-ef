@@ -32,6 +32,7 @@ internal sealed class ReadModelSources(string infrastructure, Compilation compil
 
     internal string? Violation(INamedTypeSymbol component, ITypeSymbol model)
     {
+        model = PersistenceSymbols.UnwrapNullable(model);
         if (model is not INamedTypeSymbol named || named.ContainingAssembly.Name != _application || !named.AllInterfaces.Any(IsReadModel))
         {
             return $"'{component.Name}' must use an IReadModel declared in '{_application}', but references '{model}'.";
