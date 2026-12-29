@@ -97,7 +97,6 @@ public sealed class EfReadRepositoryTests(PostgreSqlContainerFixture fixture)
         await using var context = await CreateContextAsync();
         await SeedProductsAsync(context);
         var repository = new ExposedReadRepository(context);
-
         var pagination = new PaginationParameters(1, 2);
 
         var result = await repository.GetProductsPageAsync(

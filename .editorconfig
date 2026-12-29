@@ -139,3 +139,17 @@ dotnet_diagnostic.CS1591.severity = none
 
 [src/**/*.cs]
 dotnet_diagnostic.CS1591.severity = error
+
+[tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/Entities/TestAggregateRoot.cs]
+dotnet_diagnostic.PDOMAIN001.severity = suggestion
+dotnet_diagnostic.PDOMAIN003.severity = suggestion
+
+[tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/XminConcurrencyTests.cs]
+dotnet_diagnostic.PDOMAIN002.severity = suggestion
+dotnet_diagnostic.PDOMAIN003.severity = suggestion
+
+[tests/PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests/AggregateChildrenConcurrencyTests.cs]
+dotnet_diagnostic.PDOMAIN002.severity = suggestion
+dotnet_diagnostic.PDOMAIN003.severity = suggestion
+dotnet_diagnostic.PDOMAIN004.severity = suggestion
+dotnet_diagnostic.PDOMAIN005.severity = suggestion
