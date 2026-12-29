@@ -37,13 +37,13 @@ internal sealed partial class PersistenceDeclarations
             return;
         }
 
-        foreach (var part in sources.Select(source => source.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>())
+        var declarations = sources.Select(source => source.GetSyntax(context.CancellationToken))
+            .OfType<TypeDeclarationSyntax>()
+            .Where(part => !DeclarationSource.HasGeneratedAttribute(_type, module.Compilation, part));
+        foreach (var part in declarations)
         {
-            if (!DeclarationSource.HasGeneratedAttribute(_type, module.Compilation, part))
-            {
-                Report(PersistenceRules.PersistenceInMigrations, part,
-                    $"Move the declaration of '{_type.Name}' outside the '{PersistenceConventions.MigrationsDirectory}' directory.");
-            }
+            Report(PersistenceRules.PersistenceInMigrations, part,
+                $"Move the declaration of '{_type.Name}' outside the '{PersistenceConventions.MigrationsDirectory}' directory.");
         }
     }
 
