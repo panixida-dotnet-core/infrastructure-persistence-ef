@@ -6,7 +6,7 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Workspace;
 
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests.Architecture.Components;
 
-public sealed class ReadModelComponentTests
+public sealed partial class ReadModelComponentTests
 {
     private const string Application = "Sample.Game.Application";
     private const string ModelNamespace = Application + ".Heroes.Read.List";

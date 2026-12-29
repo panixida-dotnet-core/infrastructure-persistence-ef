@@ -54,7 +54,7 @@ public sealed partial class LayoutTests
     [Theory(DisplayName = "Length limits in nested configuration helpers include generated declarations outside build outputs")]
     [InlineData("Persistence/Features/Heroes/Write/Config.cs", "PEF019")]
     [InlineData("Generated/Config.g.cs", "PEF019")]
-    [InlineData("Persistence/Core/Migrations/Config.cs", "PEF019")]
+    [InlineData("Persistence/Core/Migrations/Config.cs", "PEF019,PEF026")]
     [InlineData("obj/Config.cs", "")]
     [InlineData("bin/Config.cs", "")]
     public async Task NestedConfigurationLength(string file, string expected)

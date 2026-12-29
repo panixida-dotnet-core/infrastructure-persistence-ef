@@ -63,7 +63,7 @@ public sealed partial class LayoutTests
 
     [Theory(DisplayName = "All parts of concrete entity configurations participate in store naming analysis")]
     [InlineData(true, "Mapping.g.cs", "PEF013")]
-    [InlineData(false, "Migrations/Mapping.cs", "PEF014")]
+    [InlineData(false, "Migrations/Mapping.cs", "PEF014,PEF026")]
     [InlineData(true, "Mapping.cs", "PEF013")]
     [InlineData(false, "Mapping.Designer.cs", "PEF014")]
     public async Task PartialConfiguration(bool auditable, string path, string expected)
@@ -86,6 +86,6 @@ public sealed partial class LayoutTests
                 }
                 """)
         ], references: s_domain.Value);
-        Assert.Equal(expected, Assert.Single(diagnostics).Id);
+        Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
 }

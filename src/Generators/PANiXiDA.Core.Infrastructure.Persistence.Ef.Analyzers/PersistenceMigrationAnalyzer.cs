@@ -10,13 +10,14 @@ using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture;
 namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers;
 
 /// <summary>
-/// Checks migration and snapshot placement, including generated declarations.
+/// Checks migration and snapshot placement and reserves migration directories for migration code.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PersistenceMigrationAnalyzer : DiagnosticAnalyzer
 {
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [PersistenceRules.MigrationLocation];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
+        => [PersistenceRules.MigrationLocation, PersistenceRules.PersistenceInMigrations];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)

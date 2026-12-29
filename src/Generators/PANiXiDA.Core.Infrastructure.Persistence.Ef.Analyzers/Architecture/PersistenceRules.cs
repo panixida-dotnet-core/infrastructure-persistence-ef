@@ -87,6 +87,9 @@ internal static class PersistenceRules
         MessageFormat, PersistenceDiagnosticIds.Category, DiagnosticSeverity.Warning, isEnabledByDefault: true,
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
+    internal static readonly DiagnosticDescriptor PersistenceInMigrations = Create(
+        PersistenceDiagnosticIds.PersistenceInMigrations, "Keep authored persistence declarations outside Migrations");
+
     internal static ImmutableArray<DiagnosticDescriptor> AuthorSource { get; } =
     [
         WriteRepositoryName,

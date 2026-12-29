@@ -10,7 +10,7 @@ internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
     private const string ProjectDirectoryOption = "build_property.ProjectDir";
     private const string GeneratedCodeOption = "generated_code";
     private const string GeneratedDirectory = "Generated";
-    private const string GeneratedFileSuffix = ".g.cs";
+    internal const string GeneratedFileSuffix = ".g.cs";
     private const string IntermediateOutputDirectory = "obj";
     private const string BuildOutputDirectory = "bin";
 
@@ -33,11 +33,13 @@ internal sealed class PersistenceOptions(AnalyzerConfigOptionsProvider provider)
     internal static bool IsAuthorPath(string path)
     {
         var parts = SplitPath(path);
-        return !parts.Any(part => part.Equals(GeneratedDirectory, StringComparison.OrdinalIgnoreCase)
-                || part.Equals(PersistenceConventions.MigrationsDirectory, StringComparison.OrdinalIgnoreCase)
-                || IsBuildOutputSegment(part))
+        return !parts.Any(part => IsGeneratedDirectory(part)
+                || part.Equals(PersistenceConventions.MigrationsDirectory, StringComparison.OrdinalIgnoreCase))
             && parts.LastOrDefault()?.EndsWith(GeneratedFileSuffix, StringComparison.OrdinalIgnoreCase) != true;
     }
+
+    internal static bool IsGeneratedDirectory(string segment) =>
+        segment.Equals(GeneratedDirectory, StringComparison.OrdinalIgnoreCase) || IsBuildOutputSegment(segment);
 
     internal static bool IsBuildOutputSegment(string segment) => segment.Equals(IntermediateOutputDirectory, StringComparison.OrdinalIgnoreCase)
         || segment.Equals(BuildOutputDirectory, StringComparison.OrdinalIgnoreCase);
