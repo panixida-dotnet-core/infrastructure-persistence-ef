@@ -47,6 +47,16 @@ internal sealed class ExposedReadRepository(WritableReadDbContext dbContext)
             TestContext.Current.CancellationToken);
     }
 
+    internal PaginationParameters? AppliedPagination { get; private set; }
+
+    protected override IQueryable<TReadModel> ApplyPagination<TReadModel>(
+        IQueryable<TReadModel> query,
+        PaginationParameters paginationParameters)
+    {
+        AppliedPagination = paginationParameters;
+        return base.ApplyPagination(query, paginationParameters);
+    }
+
     public IQueryable<ProductReadDbModel> ApplyPaginationForTest(
         IQueryable<ProductReadDbModel> query,
         PaginationParameters paginationParameters)

@@ -98,11 +98,14 @@ public sealed class EfReadRepositoryTests(PostgreSqlContainerFixture fixture)
         await SeedProductsAsync(context);
         var repository = new ExposedReadRepository(context);
 
+        var pagination = new PaginationParameters(1, 2);
+
         var result = await repository.GetProductsPageAsync(
             repository.Products,
-            new PaginationParameters(1, 2),
+            pagination,
             SortingParameters.Descending(nameof(ProductReadModel.Score)));
 
+        repository.AppliedPagination.Should().Be(pagination);
         result.Items.Should().Equal(
             new ProductReadModel { Id = 3, Name = "Gamma", Score = 30 },
             new ProductReadModel { Id = 2, Name = "Beta", Score = 20 });

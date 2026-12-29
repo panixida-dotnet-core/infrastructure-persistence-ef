@@ -19,6 +19,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <CompilerVisibleProperty Include="IsTestingPlatformApplication" />
         <Using Include="Xunit" />
         <Using Include="FluentAssertions" />
     </ItemGroup>
