@@ -135,8 +135,6 @@ public abstract class EfReadRepository
     /// <param name="query">The query to paginate.</param>
     /// <param name="paginationParameters">The page-based pagination parameters.</param>
     /// <returns>The paginated query.</returns>
-    [SuppressMessage("PApplication", "PAPPLICATION021",
-        Justification = "GetPagedResultAsync sorts first. This virtual hook preserves existing overrides that page an ordered query.")]
     protected virtual IQueryable<TReadModel> ApplyPagination<TReadModel>(
         IQueryable<TReadModel> query,
         PaginationParameters paginationParameters)
