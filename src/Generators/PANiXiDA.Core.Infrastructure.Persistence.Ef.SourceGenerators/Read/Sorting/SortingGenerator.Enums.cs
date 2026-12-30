@@ -64,10 +64,10 @@ public sealed partial class SortingGenerator
     {
         var source = new StringBuilder("item => ");
         var position = 0;
-        foreach (var member in members.OrderBy(member => member.Order is null))
+        foreach (var field in members.OrderBy(member => member.Order is null).Select(member => member.Field))
         {
-            var type = member.Field.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var value = SymbolDisplay.FormatPrimitive(member.Field.ConstantValue!, quoteStrings: false, useHexadecimalNumbers: false);
+            var type = field.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var value = SymbolDisplay.FormatPrimitive(field.ConstantValue!, quoteStrings: false, useHexadecimalNumbers: false);
             source.Append("global::System.Object.Equals(").Append(selector).Append(", (").Append(type).Append(")(").Append(value)
                 .Append(")) ? ").Append(position.ToString(CultureInfo.InvariantCulture)).Append(" : ");
             position++;
