@@ -85,7 +85,7 @@ public sealed partial class LayoutTests
             (ModelDirectory + GeneratedModel, DependentModel(HeroKey, attribute)),
             (ModelDirectory + second, $$"""
                 namespace Sample.Game.Infrastructure.Persistence.Features.Children.Read.DbModels;
-                internal sealed partial class ChildReadDbModel { {{extra}} }
+                public sealed partial class ChildReadDbModel { {{extra}} }
                 """)], references: s_domain.Value);
 
         Assert.Equal(expected, diagnostics.Length);
@@ -104,8 +104,8 @@ public sealed partial class LayoutTests
         using System.Collections.Generic;
         using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
         namespace Sample.Game.Infrastructure.Persistence.Features.Children.Read.DbModels;
-        internal abstract class Base : AuditableReadDbModel<int> { {{inherited}} }
+        public abstract class Base : AuditableReadDbModel<int> { {{inherited}} }
         {{attribute}}
-        internal sealed partial class ChildReadDbModel : Base { {{members}} }
+        public sealed partial class ChildReadDbModel : Base { {{members}} }
         """;
 }

@@ -27,7 +27,7 @@ public sealed partial class LayoutTests
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                     using Sample.Game.Application.Heroes.Common.ReadModels;
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.{{folder}};
-                    internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                    public sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
                     internal sealed class {{mapperModel}}Mapper : IReadModelMapper<int, HeroReadDbModel, {{mapperModel}}>
                     {
                         public static IQueryable<{{mapperModel}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
@@ -67,7 +67,7 @@ public sealed partial class LayoutTests
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
                     using Sample.Game.Application.Heroes.Read.Details;
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                    internal sealed class HeroReadDbModel : ReadDbModel<int>;
+                    public sealed class HeroReadDbModel : ReadDbModel<int>;
                     internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
                     {
                         public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();
@@ -164,7 +164,7 @@ public sealed partial class LayoutTests
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                     using Sample.Game.Application.Heroes.Read.Details;
                     namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                    internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                    public sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
                     internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
                     {
                         public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
@@ -187,6 +187,7 @@ public sealed partial class LayoutTests
     }
 
     [Theory(DisplayName = "Invalid component declarations are diagnosed even when they are non-concrete")]
+    [InlineData("public sealed class", "PEF006")]
     [InlineData("internal abstract class", "PEF006")]
     [InlineData("internal readonly struct", "PEF006")]
     [InlineData("internal class", "PEF006")]
@@ -202,7 +203,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                 using Sample.Game.Application.Heroes.Read.Details;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                public sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
                 {{declaration}} HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
@@ -234,7 +235,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                 using {{modelNamespace}};
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                internal sealed class {{databaseType}} : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                public sealed class {{databaseType}} : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
                 internal sealed class HeroReadModelMapper : IReadModelMapper<int, {{databaseType}}, HeroReadModel>
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<{{databaseType}}> input) => throw new System.Exception();
@@ -258,7 +259,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                 using Sample.Game.Application.Heroes.Read.Details;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                internal sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
+                public sealed class HeroReadDbModel : PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models.ReadDbModel<int>;
                 internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, HeroReadModel>
                 {
                     public static IQueryable<HeroReadModel> ProjectTo(IQueryable<HeroReadDbModel> input) => throw new System.Exception();
@@ -283,7 +284,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
                 using Sample.Game.Application.Heroes.Read.Details;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.Details;
-                internal sealed class HeroReadDbModel : ReadDbModel<int>;
+                public sealed class HeroReadDbModel : ReadDbModel<int>;
                 internal sealed class HeroReadModelMapper : IReadModelMapper<int, HeroReadDbModel, {{payload}}>
                 {
                     public static IQueryable<{{payload}}> ProjectTo(IQueryable<HeroReadDbModel> query) => throw new System.Exception();

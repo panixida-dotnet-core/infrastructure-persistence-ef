@@ -15,7 +15,7 @@ public sealed class PersistenceDiagnosticsTests
             .AddRange(new ReadModelNavigationAnalyzer().SupportedDiagnostics)
             .AddRange(new ReadModelComponentAnalyzer().SupportedDiagnostics);
 
-        Assert.Equal(Enumerable.Range(1, 26).Select(number => $"PEF{number:000}"), rules.Select(rule => rule.Id).Order());
+        Assert.Equal(Enumerable.Range(1, 27).Select(number => $"PEF{number:000}"), rules.Select(rule => rule.Id).Order());
         Assert.All(rules, rule =>
         {
             Assert.Equal("PEf", rule.Category);

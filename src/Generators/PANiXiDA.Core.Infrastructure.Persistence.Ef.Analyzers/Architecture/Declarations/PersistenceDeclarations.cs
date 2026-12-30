@@ -42,6 +42,11 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
     {
         var mappers = module.Contracts(_type, PersistenceMetadataNames.Mapper).ToArray();
         var sorters = module.Contracts(_type, PersistenceMetadataNames.Sorting).ToArray();
+        if (mappers.Length == 0 && sorters.Length == 0)
+        {
+            CheckFeatureVisibility(declarations);
+        }
+
         foreach (var declaration in declarations)
         {
             CheckComponents(declaration, mappers, sorters, concrete);

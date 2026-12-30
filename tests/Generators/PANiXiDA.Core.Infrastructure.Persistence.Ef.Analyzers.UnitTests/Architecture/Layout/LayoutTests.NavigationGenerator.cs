@@ -20,7 +20,7 @@ public sealed partial class LayoutTests
         var source = DependentModel(ExtraProperty + HeroKey + reference)
             + $$"""
 
-            internal sealed class HeroReadDbModel : ReadDbModel<int> { {{collection}} }
+            public sealed class HeroReadDbModel : ReadDbModel<int> { {{collection}} }
             """;
         var diagnostics = await GenerateModels(source, []);
 
@@ -46,7 +46,7 @@ public sealed partial class LayoutTests
         const string path = ModelDirectory + "ChildReadDbModel.cs";
         var diagnostics = await GenerateModels(DependentModel(HeroKey), [(path, """
             namespace Sample.Game.Infrastructure.Persistence.Features.Children.Read.DbModels;
-            internal sealed partial class ChildReadDbModel;
+            public sealed partial class ChildReadDbModel;
             """)]);
 
         var diagnostic = Assert.Single(diagnostics);

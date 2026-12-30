@@ -11,7 +11,7 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.CodeFixes.UnitTests;
 
 public sealed partial class PersistenceCodeFixTests
 {
-    [Fact(DisplayName = "Solution Fix All applies safe edits across projects and leaves SQL and layout diagnostics")]
+    [Fact(DisplayName = "Solution Fix All applies safe edits across projects and leaves SQL, layout and visibility diagnostics")]
     public async Task FixAllAcrossProjects()
     {
         using var workspace = new AdhocWorkspace();
@@ -40,7 +40,7 @@ public sealed partial class PersistenceCodeFixTests
         Assert.Contains("value != null", updatedSearch);
         Assert.Contains("""ILike(pattern: $"%{value.Trim()}%", matchExpression: value) && value != null""", updatedSearch);
         var diagnostics = (await Task.WhenAll(solution.Projects.Select(DiagnosticsAsync))).SelectMany(items => items).ToArray();
-        Assert.Equal(["PEF003", "PEF023", "PEF023", "PEF024", "PEF024"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
+        Assert.Equal(["PEF003", "PEF023", "PEF023", "PEF024", "PEF024", "PEF027"], diagnostics.Select(diagnostic => diagnostic.Id).Order());
     }
 
     [Theory(DisplayName = "Document and project Fix All apply changes only within their selected scope")]

@@ -89,7 +89,7 @@ public sealed partial class LayoutTests
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Children/Read/DbModels/ChildReadDbModel.cs", """
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
             namespace Sample.Game.Infrastructure.Persistence.Features.Children.Read.DbModels;
-            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            public sealed class ChildReadDbModel : ReadDbModel<int>
             {
                 public static int HeroId => 1;
                 public static int RemoteId => 2;
@@ -110,10 +110,10 @@ public sealed partial class LayoutTests
             using System.Runtime.CompilerServices;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
-            internal abstract class Base : AuditableReadDbModel<int> { {{inherited}} }
-            internal sealed class ChildReadDbModel : Base { {{dependent}} }
-            internal abstract class Parent : ReadDbModel<int> { {{parent}} }
-            internal sealed class HeroReadDbModel : Parent { {{principal}} }
+            public abstract class Base : AuditableReadDbModel<int> { {{inherited}} }
+            public sealed class ChildReadDbModel : Base { {{dependent}} }
+            public abstract class Parent : ReadDbModel<int> { {{parent}} }
+            public sealed class HeroReadDbModel : Parent { {{principal}} }
             """)], references: s_domain.Value);
 
         Assert.Equal(expected, diagnostics.Length);

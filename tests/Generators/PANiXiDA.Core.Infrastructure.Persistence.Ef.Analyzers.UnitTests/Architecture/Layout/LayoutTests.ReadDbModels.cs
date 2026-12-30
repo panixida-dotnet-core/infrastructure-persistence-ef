@@ -34,7 +34,7 @@ public sealed partial class LayoutTests
             [($"Persistence/Features/{folder}/Read/DbModels/ItemReadDbModel.cs", $$"""
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
                 namespace Sample.Game.Infrastructure.Persistence.Features.{{featureNamespace}}.Read.DbModels;
-                internal sealed class ItemReadDbModel : AuditableReadDbModel<int>;
+                public sealed class ItemReadDbModel : AuditableReadDbModel<int>;
                 """)], options, references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
@@ -48,17 +48,17 @@ public sealed partial class LayoutTests
             using System.Collections.Generic;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
-            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            public sealed class HeroReadDbModel : ReadDbModel<int>
             {
                 public {{collection}} Children { get; } = new List<{{(collection.Contains("Other", StringComparison.Ordinal) ? "Other" : "Child")}}ReadDbModel>();
             }
-            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            public sealed class ChildReadDbModel : ReadDbModel<int>
             {
                 public int HeroId { get; }
                 public int UnrelatedModuleId { get; }
                 public {{reference}} Hero { get; } = null!;
             }
-            internal sealed class OtherReadDbModel : ReadDbModel<int>;
+            public sealed class OtherReadDbModel : ReadDbModel<int>;
             """)], references: s_domain.Value);
         Assert.Equal(expected, string.Join(",", diagnostics.Select(diagnostic => diagnostic.Id)));
     }
@@ -75,11 +75,11 @@ public sealed partial class LayoutTests
             using System.Collections.Generic;
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
-            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            public sealed class HeroReadDbModel : ReadDbModel<int>
             {
                 public List<ChildReadDbModel> Children { get; } = [];
             }
-            internal sealed class ChildReadDbModel : ReadDbModel<int>
+            public sealed class ChildReadDbModel : ReadDbModel<int>
             {
                 public int HeroId { get; }
                 {{properties}}

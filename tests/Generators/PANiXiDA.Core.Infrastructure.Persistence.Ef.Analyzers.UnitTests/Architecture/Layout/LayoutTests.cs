@@ -100,7 +100,7 @@ public sealed partial class LayoutTests
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync([("Persistence/Features/Heroes/Read/DbModels/HeroReadDbModel.cs", """
             using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
             namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read.DbModels;
-            internal sealed class HeroReadDbModel : ReadDbModel<int>
+            public sealed class HeroReadDbModel : ReadDbModel<int>
             {
                 public Sample.Game.Domain.Marker? Marker { get; init; }
             }
