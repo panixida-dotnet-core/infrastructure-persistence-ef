@@ -40,6 +40,7 @@ public sealed partial class SortingGenerator : IIncrementalGenerator
             return;
         }
 
+        var displayAttribute = compilation.GetTypeByMetadataName(DisplayAttribute);
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var sortingType in candidates.OfType<INamedTypeSymbol>())
         {
@@ -48,11 +49,12 @@ public sealed partial class SortingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            GenerateSorting(context, compilation, sortingType, contract);
+            GenerateSorting(context, sortingType, contract, displayAttribute);
         }
     }
 
-    private static void GenerateSorting(SourceProductionContext context, Compilation compilation, INamedTypeSymbol sortingType, INamedTypeSymbol contract)
+    private static void GenerateSorting(SourceProductionContext context, INamedTypeSymbol sortingType,
+        INamedTypeSymbol contract, INamedTypeSymbol? displayAttribute)
     {
         var contracts = sortingType.AllInterfaces.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract)).ToArray();
         if (contracts.Length == 0)
@@ -80,7 +82,7 @@ public sealed partial class SortingGenerator : IIncrementalGenerator
             return;
         }
 
-        var paths = new List<(string Path, string Selector)>();
+        var paths = new List<(string Path, string Selector, ITypeSymbol Type)>();
         var models = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         List<string> guards = model.IsReferenceType && model.NullableAnnotation == NullableAnnotation.Annotated ? ["item == null"] : [];
         var projectionModel = model;
@@ -100,13 +102,7 @@ public sealed partial class SortingGenerator : IIncrementalGenerator
             return;
         }
 
-        var mappings = GetEnumerationMappings(context, compilation, sortingType, model, contract, access, guards);
-        if (mappings is null)
-        {
-            return;
-        }
-
-        var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models), mappings);
+        var source = BuildSource(sortingType, model, containers, paths, ConstructorProjection.Build(models), displayAttribute);
         var hintName = (sortingType.ContainingNamespace.IsGlobalNamespace ? "" : sortingType.ContainingNamespace.ToDisplayString() + ".")
             + string.Join("_", containers.Select(type => type.MetadataName)) + GeneratedFileSuffix;
         context.AddSource(hintName, SourceText.From(source, Encoding.UTF8));

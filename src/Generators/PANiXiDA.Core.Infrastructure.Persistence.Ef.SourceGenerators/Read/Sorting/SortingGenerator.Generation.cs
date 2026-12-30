@@ -6,20 +6,17 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Generators.Read.Sorting;
 
 public sealed partial class SortingGenerator
 {
+    private const string DirectionType = "global::PANiXiDA.Core.Application.Querying.Sorting.SortDirection";
+
     private static string BuildSource(INamedTypeSymbol sortingType, INamedTypeSymbol model, INamedTypeSymbol[] containers,
-        List<(string Path, string Selector)> paths, string projectionRewriter,
-        Dictionary<string, EnumerationMapping> mappings)
+        List<(string Path, string Selector, ITypeSymbol Type)> paths, string projectionRewriter, INamedTypeSymbol? displayAttribute)
     {
         var modelName = model.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
             SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
         var queryType = $"global::System.Linq.IQueryable<{modelName}>";
         var orderedType = $"global::System.Linq.IOrderedQueryable<{modelName}>";
         const string parametersType = "global::PANiXiDA.Core.Application.Querying.Sorting.SortingParameters";
-        const string directionType = "global::PANiXiDA.Core.Application.Querying.Sorting.SortDirection";
         var sortingTypeName = sortingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        var enumerationCache = mappings.Count > 0 ? GetEnumerationCacheName(sortingType) : "";
-        var selectorType = $"global::System.Linq.Expressions.Expression<global::System.Func<{modelName}, ";
-        var keysType = $"({selectorType}int>> Ascending, {selectorType}int>> Descending, {selectorType}string?>> Code)";
         var source = new StringBuilder("#nullable enable\n");
         AppendTypeDeclarations(source, sortingType.ContainingNamespace, containers);
 
@@ -46,7 +43,7 @@ public sealed partial class SortingGenerator
         source.Append(orderedType).AppendLine("? ordered = null;")
             .AppendLine("foreach (var field in effectiveSorting.Fields)")
             .AppendLine("{")
-            .Append("if (field.Order is not (").Append(directionType).Append(".Asc or ").Append(directionType).AppendLine(".Desc))")
+            .Append("if (field.Order is not (").Append(DirectionType).Append(".Asc or ").Append(DirectionType).AppendLine(".Desc))")
             .AppendLine("{")
             .AppendLine("throw new global::System.ArgumentOutOfRangeException(nameof(sortingParameters), field.Order, \"Unsupported sorting direction.\");")
             .AppendLine("}");
@@ -58,15 +55,8 @@ public sealed partial class SortingGenerator
         {
             source.Append("var name when global::System.String.Equals(name, ").Append(SymbolDisplay.FormatLiteral(path.Path, true))
                 .Append(", global::System.StringComparison.OrdinalIgnoreCase) => ");
-            if (mappings.TryGetValue(path.Path, out var mapping))
-            {
-                source.Append("OrderEnumeration(query, ordered, ").Append(enumerationCache).Append(".@")
-                    .Append(mapping.Field.Name).AppendLine(", field.Order),");
-            }
-            else
-            {
-                source.Append("Order(query, ordered, item => ").Append(path.Selector).AppendLine(", field.Order),");
-            }
+            var previous = GetEnumOrdering(path.Type, path.Selector, displayAttribute);
+            source.Append("Order(query, ").Append(previous).Append(", item => ").Append(path.Selector).AppendLine(", field.Order),");
         }
 
         source.AppendLine("_ => throw new global::System.ArgumentException($\"Sorting field '{field.Field}' is not supported.\", nameof(sortingParameters))")
@@ -78,41 +68,25 @@ public sealed partial class SortingGenerator
             .AppendLine("return TSorting.DefaultSorting;")
             .AppendLine("}");
 
-        if (paths.Count > 0 || mappings.Count > 0)
+        if (paths.Count > 0)
         {
             source.Append("static ").Append(orderedType).Append(" Order<TKey>(").Append(queryType).Append(" source, ")
                 .Append(orderedType).Append("? previous, global::System.Linq.Expressions.Expression<global::System.Func<")
-                .Append(modelName).Append(", TKey>> selector, ").Append(directionType).AppendLine(" direction)")
+                .Append(modelName).Append(", TKey>> selector, ").Append(DirectionType).AppendLine(" direction)")
                 .AppendLine("{")
                 .AppendLine("if (previous is null)")
                 .AppendLine("{")
-                .Append("return direction == ").Append(directionType).AppendLine(".Desc")
+                .Append("return direction == ").Append(DirectionType).AppendLine(".Desc")
                 .AppendLine("? global::System.Linq.Queryable.OrderByDescending(source, selector)")
                 .AppendLine(": global::System.Linq.Queryable.OrderBy(source, selector);")
                 .AppendLine("}")
-                .Append("return direction == ").Append(directionType).AppendLine(".Desc")
+                .Append("return direction == ").Append(DirectionType).AppendLine(".Desc")
                 .AppendLine("? global::System.Linq.Queryable.ThenByDescending(previous, selector)")
                 .AppendLine(": global::System.Linq.Queryable.ThenBy(previous, selector);")
                 .AppendLine("}");
         }
 
-        if (mappings.Count > 0)
-        {
-            source.Append("static ").Append(orderedType).Append(" OrderEnumeration(").Append(queryType).Append(" source, ")
-                .Append(orderedType).Append("? previous, ").Append(keysType).Append(" keys, ").Append(directionType).AppendLine(" direction)")
-                .AppendLine("{")
-                .Append("var position = direction == ").Append(directionType).AppendLine(".Desc ? keys.Descending : keys.Ascending;")
-                .Append("var byPosition = Order(source, previous, position, ").Append(directionType).AppendLine(".Asc);")
-                .AppendLine("return Order(source, byPosition, keys.Code, direction);")
-                .AppendLine("}");
-        }
-
         source.AppendLine("}");
-        if (mappings.Count > 0)
-        {
-            AppendEnumerationCache(source, keysType, sortingTypeName, enumerationCache, mappings.Values);
-        }
-
         source.Append(projectionRewriter);
         foreach (var _ in containers)
         {

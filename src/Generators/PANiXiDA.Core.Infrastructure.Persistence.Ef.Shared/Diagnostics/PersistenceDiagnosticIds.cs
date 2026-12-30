@@ -37,6 +37,4 @@ internal static class PersistenceDiagnosticIds
     internal const string InaccessibleReadDbModelRegistrationType = "PEF105";
     internal const string OpenReadDbModelRegistrationType = "PEF106";
     internal const string InaccessibleConfigurationRegistrationType = "PEF107";
-    internal const string InvalidEnumerationSortMapping = "PEF108";
-    internal const string DuplicateEnumerationSortMapping = "PEF109";
 }
