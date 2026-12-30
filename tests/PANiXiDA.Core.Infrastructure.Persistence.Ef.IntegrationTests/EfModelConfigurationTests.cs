@@ -84,6 +84,42 @@ public sealed class EfModelConfigurationTests(PostgreSqlContainerFixture fixture
         entityType.IsTableExcludedFromMigrations().Should().BeTrue();
     }
 
+    [Fact(DisplayName = "ReadDbContext maps enum and nullable enum properties to their names in PostgreSQL")]
+    public async Task ReadDbContext_StoresEnumNamesAndPreservesNulls()
+    {
+        await using var context = await CreateReadContextAsync<IncludedReadDbContext>(
+            options => new IncludedReadDbContext(options));
+        context.AddRange(
+            new ProductReadDbModel { Id = 1, Status = ProductStatus.ZStart },
+            new DepartmentReadDbModel { Id = 1, Status = ProductStatus.ABuild },
+            new DepartmentReadDbModel { Id = 2, Status = null });
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var products = await context.Database.SqlQueryRaw<string>("SELECT \"Status\" FROM products")
+            .ToArrayAsync(TestContext.Current.CancellationToken);
+        var departments = await context.Database.SqlQueryRaw<string?>("SELECT \"Status\" FROM departments ORDER BY \"Id\"")
+            .ToArrayAsync(TestContext.Current.CancellationToken);
+        var statuses = await context.Set<DepartmentReadDbModel>().OrderBy(item => item.Id)
+            .Select(item => item.Status).ToArrayAsync(TestContext.Current.CancellationToken);
+
+        products.Should().Equal(nameof(ProductStatus.ZStart));
+        departments.Should().Equal(nameof(ProductStatus.ABuild), null);
+        statuses.Should().Equal(ProductStatus.ABuild, null);
+    }
+
+    [Fact(DisplayName = "An explicit numeric conversion overrides the read enum convention for a single property")]
+    public async Task ReadDbContext_RespectsExplicitEnumConversion()
+    {
+        await using var context = await CreateReadContextAsync<WritableReadDbContext>(
+            options => new WritableReadDbContext(options));
+
+        var department = context.Model.FindEntityType(typeof(DepartmentReadDbModel))!;
+        var product = context.Model.FindEntityType(typeof(ProductReadDbModel))!;
+
+        department.FindProperty(nameof(DepartmentReadDbModel.Status))!.GetColumnType().Should().Be("integer");
+        product.FindProperty(nameof(ProductReadDbModel.Status))!.GetColumnType().Should().Be("text");
+    }
+
     [Fact(DisplayName = "ReadDbContext can use context name as schema")]
     public async Task ReadDbContext_CanUseContextNameAsSchema()
     {
