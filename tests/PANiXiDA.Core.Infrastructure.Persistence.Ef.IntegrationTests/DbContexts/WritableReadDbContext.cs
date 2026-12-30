@@ -14,6 +14,6 @@ internal sealed class WritableReadDbContext(
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-        modelBuilder.Entity<ProductReadDbModel>().Property(product => product.Status).HasConversion<string>();
+        modelBuilder.Entity<DepartmentReadDbModel>().Property(department => department.Status).HasConversion<int>();
     }
 }

@@ -284,8 +284,10 @@ last. EF applies the generated SQL `CASE` before pagination. Enums without
 display names or orders keep their normal ordering.
 
 When upgrading to version 7, remove `EnumerationSortMapping` fields and change
-the corresponding string properties to typed enums. For text columns, configure
-`HasConversion<string>()` on the EF property. Plain strings retain string ordering.
+the corresponding string properties to typed enums. `ReadDbContext<TDbContext>`
+maps enums and nullable enums to their member names by default. For existing
+integer columns, override the property with `HasConversion<int>()` in
+`OnModelCreating`. Write contexts keep their existing mappings.
 
 ### Read Repository
 
