@@ -5,5 +5,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.IntegrationTests.ReadModel
 internal sealed class DepartmentReadDbModel : ReadDbModel<int>
 {
     public string Name { get; set; } = string.Empty;
+    public ProductStatus? Status { get; set; }
     public int Rank { get; set; }
 }

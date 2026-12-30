@@ -13,7 +13,7 @@ public sealed partial class SortingGenerator
     private const string TimeSpanType = SystemNamespacePrefix + "TimeSpan";
 
     private static void CollectPaths(INamedTypeSymbol model, string prefix, string access, List<string> guards,
-        HashSet<INamedTypeSymbol> ancestors, (HashSet<INamedTypeSymbol> Models, List<(string Path, string Selector)> Paths) projection, CancellationToken cancellationToken)
+        HashSet<INamedTypeSymbol> ancestors, (HashSet<INamedTypeSymbol> Models, List<(string Path, string Selector, ITypeSymbol Type)> Paths) projection, CancellationToken cancellationToken)
     {
         var canDescend = ancestors.Add(model.OriginalDefinition);
 
@@ -37,7 +37,7 @@ public sealed partial class SortingGenerator
 
     private static void CollectPropertyPath(IPropertySymbol property, string prefix, string access, List<string> guards,
         (HashSet<INamedTypeSymbol> Ancestors, bool CanDescend) traversal,
-        (HashSet<INamedTypeSymbol> Models, List<(string Path, string Selector)> Paths) projection, CancellationToken cancellationToken)
+        (HashSet<INamedTypeSymbol> Models, List<(string Path, string Selector, ITypeSymbol Type)> Paths) projection, CancellationToken cancellationToken)
     {
         var type = property.Type;
         var nullable = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
@@ -51,7 +51,7 @@ public sealed partial class SortingGenerator
         if (IsScalar(type))
         {
             var resultType = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            projection.Paths.Add((path, GuardSelector(propertyAccess, resultType, guards)));
+            projection.Paths.Add((path, GuardSelector(propertyAccess, resultType, guards), type));
             return;
         }
 

@@ -9,5 +9,3 @@ PEF104 | PEf | Error | Repository types and contracts must be accessible from ge
 PEF105 | PEf | Error | Read models must be accessible from generated code
 PEF106 | PEf | Error | Read models must not be open generic types
 PEF107 | PEf | Error | Entity configurations and their entity types must be accessible from generated code
-PEF108 | PEf | Error | Enumeration sorting fields must directly select a public string property of the projected model and provide a display name
-PEF109 | PEf | Error | A projected property can have only one enumeration sorting mapping
