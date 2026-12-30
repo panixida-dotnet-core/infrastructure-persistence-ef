@@ -18,7 +18,7 @@ public sealed partial class LayoutTests
             using PANiXiDA.Core.Domain.Abstractions;
             using Sample.Game.Domain;
             namespace Sample.Game.Infrastructure.Persistence.Features.{{feature}}.Write;
-            internal {{(seal ? "sealed" : "")}} class {{name}} : IRepository<HeroId, {{aggregate}}>
+            public {{(seal ? "sealed" : "")}} class {{name}} : IRepository<HeroId, {{aggregate}}>
             {
                 public void Add({{aggregate}} entity) { }
                 public void Update({{aggregate}} entity) { }
@@ -42,7 +42,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Domain.Abstractions;
                 using Sample.Game.Domain;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
-                internal sealed class HybridRepository : IRepository<HeroId, Hero>, IReadRepository<HeroId>
+                public sealed class HybridRepository : IRepository<HeroId, Hero>, IReadRepository<HeroId>
                 {
                     public void Add(Hero entity) { }
                     public void Update(Hero entity) { }
@@ -68,7 +68,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Domain.Abstractions;
                 using Sample.Game.Domain;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Write;
-                internal sealed class CompositeRepository : IRepository<HeroId, Hero>, IRepository<HeroId, Child>
+                public sealed class CompositeRepository : IRepository<HeroId, Hero>, IRepository<HeroId, Child>
                 {
                     public void Add(Hero entity) { }
                     public void Update(Hero entity) { }
@@ -101,7 +101,7 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Application.Persistence;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
                 internal interface IHeroesReadRepository<T> : IReadRepository<T> where T : struct;
-                internal sealed class {{typeName}} : {{contract}}<int>
+                public sealed class {{typeName}} : {{contract}}<int>
                 {
                     public Task<bool> AnyAsync(CancellationToken token) => Task.FromResult(false);
                     public Task<bool> ExistsByIdAsync(int id, CancellationToken token) => Task.FromResult(false);
@@ -123,15 +123,15 @@ public sealed partial class LayoutTests
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read;
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
                 namespace Sample.Game.Infrastructure.Persistence.Features.Heroes.Read;
-                internal sealed class {{type}} : ReadDbModel<int>;
-                internal sealed class HeroesReadRepository(GameReadDbContext context)
+                public sealed class {{type}} : ReadDbModel<int>;
+                public sealed class HeroesReadRepository(GameReadDbContext context)
                     : EfReadRepository<GameReadDbContext, int, {{type}}>(context);
                 """),
              ("Persistence/Core/GameReadDbContext.cs", """
                 using Microsoft.EntityFrameworkCore;
                 using PANiXiDA.Core.Infrastructure.Persistence.Ef.DbContexts;
                 namespace Sample.Game.Infrastructure.Persistence.Core;
-                internal sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
+                public sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                     : ReadDbContext<GameReadDbContext>(options);
                 """)], references: s_domain.Value);
         Assert.Equal(adapter, string.Join(",", diagnostics.Where(diagnostic => diagnostic.Id is "PEF002" or "PEF004").Select(diagnostic => diagnostic.Id)));

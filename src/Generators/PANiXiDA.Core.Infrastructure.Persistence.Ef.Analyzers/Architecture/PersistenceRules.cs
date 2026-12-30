@@ -90,6 +90,9 @@ internal static class PersistenceRules
     internal static readonly DiagnosticDescriptor PersistenceInMigrations = Create(
         PersistenceDiagnosticIds.PersistenceInMigrations, "Keep authored persistence declarations outside Migrations");
 
+    internal static readonly DiagnosticDescriptor FeatureVisibility = Create(
+        PersistenceDiagnosticIds.FeatureVisibility, "Use the intended visibility for persistence feature classes");
+
     internal static ImmutableArray<DiagnosticDescriptor> AuthorSource { get; } =
     [
         WriteRepositoryName,
@@ -111,6 +114,7 @@ internal static class PersistenceRules
         ILikeArguments,
         ILikeGuard,
         RepositoryImplementation,
+        FeatureVisibility,
     ];
 
     private static DiagnosticDescriptor Create(string id, string title)

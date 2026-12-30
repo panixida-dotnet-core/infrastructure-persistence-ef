@@ -30,6 +30,7 @@ internal static class PersistenceDiagnosticIds
     internal const string ILikeGuard = "PEF024";
     internal const string RepositoryImplementation = "PEF025";
     internal const string PersistenceInMigrations = "PEF026";
+    internal const string FeatureVisibility = "PEF027";
     internal const string SortingRequiresPartialType = "PEF101";
     internal const string SortingRequiresConcreteProjection = "PEF102";
     internal const string AmbiguousSortingFields = "PEF103";
