@@ -1,6 +1,8 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
+using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Declarations;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Modules;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Conventions;
 using PANiXiDA.Core.Infrastructure.Persistence.Ef.Shared.Symbols;
@@ -10,8 +12,8 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Com
 internal sealed class ReadModelComponentLayout(PersistenceModule module)
 {
     private readonly string _application = module.ModuleName + PersistenceConventions.ApplicationAssemblySuffix;
-    private readonly INamedTypeSymbol? _mapper = Contract(module.Compilation, PersistenceMetadataNames.Mapper);
-    private readonly INamedTypeSymbol? _sorting = Contract(module.Compilation, PersistenceMetadataNames.Sorting);
+    private readonly INamedTypeSymbol? _mapper = PersistenceContracts.EfContract(module.Compilation, PersistenceMetadataNames.Mapper);
+    private readonly INamedTypeSymbol? _sorting = PersistenceContracts.EfContract(module.Compilation, PersistenceMetadataNames.Sorting);
 
     internal void Analyze(SymbolAnalysisContext context)
     {
@@ -26,7 +28,11 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
             return;
         }
 
-        var locations = component.Locations.Where(location => !context.IsGeneratedCode && module.Options.IsAuthorSource(location.SourceTree!)).ToArray();
+        var locations = component.DeclaringSyntaxReferences
+            .Where(reference => DeclarationSource.IsAuthored(reference.SyntaxTree, module.Options, context))
+            .Select(reference => reference.GetSyntax(context.CancellationToken)).OfType<TypeDeclarationSyntax>()
+            .Where(part => !DeclarationSource.HasGeneratedAttribute(component, module.Compilation, part))
+            .Select(part => part.Identifier.GetLocation()).ToArray();
         if (locations.Length == 0)
         {
             Check(context, component, contracts, component.Locations[0], generated: true);
@@ -80,7 +86,4 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
 
     private bool IsComponentContract(INamedTypeSymbol contract) =>
         PersistenceSymbols.IsDefinition(contract, _mapper) || PersistenceSymbols.IsDefinition(contract, _sorting);
-
-    private static INamedTypeSymbol? Contract(Compilation compilation, string name) =>
-        compilation.GetTypesByMetadataName(name).FirstOrDefault(type => type.ContainingAssembly.Name == PersistenceMetadataNames.EfAssembly);
 }
