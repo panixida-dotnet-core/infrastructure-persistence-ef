@@ -52,11 +52,6 @@ dotnet add package PANiXiDA.Core.Infrastructure.Persistence.Ef
 
 Roslyn analyzers run automatically when you reference the package. Most
 architecture checks apply to assemblies whose names end in `.Infrastructure`.
-In the assembly's `Persistence.Features` namespace and its descendants, declare
-`*Repository` and `*ReadDbModel` classes as `public` and `*Mapper` classes as
-`internal` (PEF027). Read model mappers and sorters must be top-level
-`internal sealed` classes (PEF006).
-
 To treat the default warnings as errors, add this to `.editorconfig`.
 
 ```ini
@@ -238,7 +233,7 @@ public sealed class OrderReadDbModel : AuditableReadDbModel<Guid>
 
 public sealed record OrderReadModel(Guid Id, string Number) : IReadModel;
 
-internal sealed class OrderReadModelMapper
+public sealed class OrderReadModelMapper
     : IReadModelMapper<Guid, OrderReadDbModel, OrderReadModel>
 {
     public static IQueryable<OrderReadModel> ProjectTo(IQueryable<OrderReadDbModel> query)
@@ -247,7 +242,7 @@ internal sealed class OrderReadModelMapper
     }
 }
 
-internal sealed partial class OrderReadModelSorting : IReadModelSorting<OrderReadModel>
+public sealed partial class OrderReadModelSorting : IReadModelSorting<OrderReadModel>
 {
     public static SortingParameters DefaultSorting { get; } =
         SortingParameters.Ascending(nameof(OrderReadModel.Number));
