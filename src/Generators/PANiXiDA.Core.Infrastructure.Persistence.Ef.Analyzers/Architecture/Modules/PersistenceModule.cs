@@ -14,6 +14,7 @@ internal sealed partial class PersistenceModule
     private readonly string _assemblyName;
     private readonly Lazy<(IAssemblySymbol? Assembly, ImmutableArray<INamedTypeSymbol> Types)> _domain;
     private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _aggregates;
+    private readonly Lazy<(string Feature, string RepositoryStem, string ModelName)[]> _childReadTargets;
 
     internal PersistenceModule(Compilation compilation, PersistenceOptions options)
     {
@@ -22,6 +23,7 @@ internal sealed partial class PersistenceModule
         _assemblyName = compilation.AssemblyName ?? string.Empty;
         _domain = new(FindDomain);
         _aggregates = new(FindDomainAggregates);
+        _childReadTargets = new(() => Aggregates.SelectMany(DiscoverChildReadTargets).Distinct().ToArray());
         _types = new(FindConcreteTypes);
     }
 

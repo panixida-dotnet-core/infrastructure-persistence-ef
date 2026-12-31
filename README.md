@@ -291,6 +291,10 @@ integer columns, override the property with `HasConversion<int>()` in
 
 ### Read Repository
 
+For a child collection with its own read repository, use the child `ReadDbModel` as
+the `EfReadRepository` type argument and keep the repository and its read mappers
+under the owning aggregate's `Read` folder.
+
 ```csharp
 using PANiXiDA.Core.Application.Persistence;
 using PANiXiDA.Core.Application.Querying.Pagination;
