@@ -23,7 +23,7 @@ internal sealed partial class PersistenceModule
         _assemblyName = compilation.AssemblyName ?? string.Empty;
         _domain = new(FindDomain);
         _aggregates = new(FindDomainAggregates);
-        _childReadTargets = new(() => Aggregates.SelectMany(DiscoverChildReadTargets).Distinct().ToArray());
+        _childReadTargets = new(() => [.. Aggregates.SelectMany(DiscoverChildReadTargets).Distinct()]);
         _types = new(FindConcreteTypes);
     }
 
