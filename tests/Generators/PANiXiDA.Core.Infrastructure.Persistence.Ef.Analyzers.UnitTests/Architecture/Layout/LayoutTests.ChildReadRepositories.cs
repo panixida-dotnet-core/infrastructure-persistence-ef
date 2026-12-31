@@ -6,9 +6,11 @@ public sealed partial class LayoutTests
 {
     [Theory(DisplayName = "Typed child repositories and mappers follow the owning aggregate read slice")]
     [InlineData("Products", "ProductVariants", "Variant", false, false)]
+    [InlineData("Products", "ProductAlternateVariants", "Variant", false, false)]
     [InlineData("Products", "ProductLabels", "Variant", true, false)]
     [InlineData("OtherProducts", "ProductVariants", "Variant", false, true)]
     [InlineData("Products", "ProductVariants", "Orphan", true, true)]
+    [InlineData("Products", "ProductAbstractVariants", "AbstractVariant", true, true)]
     public async Task ChildReadRepositoryLayout(string feature, string repository, string entity, bool naming, bool mapper)
     {
         var domain = PersistenceWorkspace.CompileReference("Sample.Game.Domain", """
@@ -21,10 +23,19 @@ public sealed partial class LayoutTests
             public sealed class Product() : AggregateRoot<Id>(default)
             {
                 public IReadOnlyCollection<Variant> Variants => [];
+                public Variant[] AlternateVariants => [];
                 public IReadOnlyCollection<string> Labels => [];
+                public IReadOnlyCollection<Product> ParentProducts => [];
+                public IReadOnlyCollection<AbstractVariant> AbstractVariants => [];
+                public IReadOnlyCollection<IEntity> UnknownVariants => [];
+                public IReadOnlyCollection<Orphan> this[int index] => [];
+                public IReadOnlyCollection<Orphan> WriteOnlyVariants { set { } }
+                public static IReadOnlyCollection<Orphan> StaticVariants => [];
+                private IReadOnlyCollection<Orphan> HiddenVariants => [];
             }
             public sealed class Variant() : Entity<Id>(default);
             public sealed class Orphan() : Entity<Id>(default);
+            public abstract class AbstractVariant() : Entity<Id>(default);
             """);
         var application = PersistenceWorkspace.CompileReference("Sample.Game.Application", $$"""
             namespace Sample.Game.Application.Products.Abstractions

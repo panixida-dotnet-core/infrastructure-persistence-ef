@@ -26,9 +26,7 @@ internal sealed partial class PersistenceModule
             }
         }
 
-        bool IsChild(INamedTypeSymbol child) =>
-            child is { TypeKind: TypeKind.Class, IsAbstract: false, DeclaredAccessibility: Accessibility.Public, IsGenericType: false }
-            && SymbolEqualityComparer.Default.Equals(child.ContainingAssembly, aggregate.ContainingAssembly)
+        bool IsChild(INamedTypeSymbol child) => child is { TypeKind: TypeKind.Class, IsAbstract: false }
             && Contracts(child, PersistenceMetadataNames.Entity).Any()
             && !Contracts(child, PersistenceMetadataNames.AggregateRoot).Any();
     }
