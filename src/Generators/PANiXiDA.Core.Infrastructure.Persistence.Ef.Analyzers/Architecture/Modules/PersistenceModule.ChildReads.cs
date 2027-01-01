@@ -7,6 +7,8 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Mod
 
 internal sealed partial class PersistenceModule
 {
+    private const string EntitiesNamespaceSegment = "Entities";
+
     internal IEnumerable<(string Feature, string RepositoryStem, string ModelName)> ChildReadTargets(ITypeSymbol databaseModel) =>
         _childReadTargets.Value.Where(target => target.ModelName == databaseModel.Name);
 
@@ -28,7 +30,9 @@ internal sealed partial class PersistenceModule
 
         bool IsChild(INamedTypeSymbol child) => child is { TypeKind: TypeKind.Class, IsAbstract: false }
             && Contracts(child, PersistenceMetadataNames.Entity).Any()
-            && !Contracts(child, PersistenceMetadataNames.AggregateRoot).Any();
+            && !Contracts(child, PersistenceMetadataNames.AggregateRoot).Any()
+            && child.ContainingNamespace.ContainingNamespace is { Name: EntitiesNamespaceSegment } entities
+            && PersistenceSymbols.Equal(entities.ContainingNamespace, aggregate.ContainingNamespace);
     }
 
     private static IEnumerable<ITypeSymbol> CollectionElements(ITypeSymbol type) =>
