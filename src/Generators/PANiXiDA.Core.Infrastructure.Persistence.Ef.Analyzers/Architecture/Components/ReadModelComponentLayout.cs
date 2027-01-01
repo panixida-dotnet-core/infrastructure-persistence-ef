@@ -85,7 +85,7 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
     }
 
     private bool MapsToFeature(ITypeSymbol model, string feature) =>
-        module.ReadFeature(model) == feature || module.ChildReadTargets(model).Any(child => child.Feature == feature);
+        (module.ChildReadTargets(model).Select(child => child.Feature).FirstOrDefault() ?? module.ReadFeature(model)) == feature;
 
     private bool IsComponentContract(INamedTypeSymbol contract) =>
         PersistenceSymbols.IsDefinition(contract, _mapper) || PersistenceSymbols.IsDefinition(contract, _sorting);

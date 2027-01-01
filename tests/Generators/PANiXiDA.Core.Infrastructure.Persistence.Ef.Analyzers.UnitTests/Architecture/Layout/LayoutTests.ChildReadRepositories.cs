@@ -17,6 +17,9 @@ public sealed partial class LayoutTests
     [InlineData("Catalogs", "Catalogs", "CatalogVariants", "CatalogVariant", false, false)]
     [InlineData("Products", "Catalogs", "ProductVariants", "Variant", true, true)]
     [InlineData("Catalogs", "Catalogs", "CatalogVariantOptions", "Variant", false, false)]
+    [InlineData("Catalogs", "Catalogs", "CatalogProducts", "Product", false, false)]
+    [InlineData("Products", "Catalogs", "Products", "Product", true, true)]
+    [InlineData("Products", "Products", "Products", "Product", false, false)]
     public async Task ChildReadRepositoryLayout(string feature, string databaseFeature, string repository, string entity, bool naming, bool mapper)
     {
         var domain = PersistenceWorkspace.CompileReference("Sample.Game.Domain", """
@@ -28,6 +31,7 @@ public sealed partial class LayoutTests
             using Sample.Game.Domain.Products;
             using Sample.Game.Domain.Products.Entities.Variants;
             using CatalogItemVariant = Sample.Game.Domain.Catalogs.Entities.Variants.Variant;
+            using CatalogItemProduct = Sample.Game.Domain.Catalogs.Entities.Products.Product;
 
             namespace Sample.Game.Domain.Products
             {
@@ -65,6 +69,7 @@ public sealed partial class LayoutTests
                 {
                     public IReadOnlyCollection<CatalogVariant> Variants => [];
                     public IReadOnlyCollection<CatalogItemVariant> VariantOptions => [];
+                    public IReadOnlyCollection<CatalogItemProduct> Products => [];
                 }
             }
 
@@ -76,6 +81,11 @@ public sealed partial class LayoutTests
             namespace Sample.Game.Domain.Catalogs.Entities.Variants
             {
                 public sealed class Variant() : Entity<Id>(default);
+            }
+
+            namespace Sample.Game.Domain.Catalogs.Entities.Products
+            {
+                public sealed class Product() : Entity<Id>(default);
             }
 
             public sealed class GlobalVariant() : Entity<Id>(default);

@@ -54,16 +54,16 @@ internal sealed partial class PersistenceDeclarations
         if (module.BaseType(_type, PersistenceMetadataNames.EfReadRepository) is { } repository)
         {
             var databaseModel = repository.TypeArguments[2];
-            if (module.ReadFeature(databaseModel) is { } readFeature)
-            {
-                return (readFeature, readFeature + ReadRepositorySuffix);
-            }
-
             var children = module.ChildReadTargets(databaseModel).ToArray();
             if (children.Length > 0)
             {
                 var matches = children.Where(child => HasReadContract(child.RepositoryStem)).Take(2).ToArray();
                 return matches.Length == 1 ? (matches[0].Feature, matches[0].RepositoryStem + ReadRepositorySuffix) : null;
+            }
+
+            if (module.ReadFeature(databaseModel) is { } readFeature)
+            {
+                return (readFeature, readFeature + ReadRepositorySuffix);
             }
         }
 
