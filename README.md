@@ -291,6 +291,12 @@ integer columns, override the property with `HasConversion<int>()` in
 
 ### Read Repository
 
+For `Product.Variants`, use `ProductVariantsReadRepository` with
+`EfReadRepository<PaymentsReadDbContext, Guid, ProductVariantReadDbModel>`.
+Keep the repository, read database model, and projection mappers under
+`Persistence/Features/Products/Read`. Filter the child `Query` by
+`ProductId` and pass it to `GetPagedResultAsync` with the child mapper and sorter.
+
 ```csharp
 using PANiXiDA.Core.Application.Persistence;
 using PANiXiDA.Core.Application.Querying.Pagination;

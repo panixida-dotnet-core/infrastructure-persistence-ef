@@ -12,8 +12,6 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.Architecture.Dec
 
 internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext context, PersistenceModule module)
 {
-    private const string DbModelsDirectory = "DbModels";
-
     private readonly INamedTypeSymbol _type = (INamedTypeSymbol)context.Symbol;
 
     internal static void Analyze(SymbolAnalysisContext context, PersistenceModule module)
@@ -84,7 +82,8 @@ internal sealed partial class PersistenceDeclarations(SymbolAnalysisContext cont
                 $"'{_type.Name}' must end with '{PersistenceConventions.ReadDbModelSuffix}'.");
         }
 
-        CheckAggregateLocation(declaration, PersistenceRules.DbModelLocation, PersistenceConventions.ReadDirectory, DbModelsDirectory);
+        CheckAggregateLocation(declaration,
+            PersistenceRules.DbModelLocation, PersistenceConventions.ReadDirectory, PersistenceConventions.DbModelsDirectory);
     }
 
     private IEnumerable<TypeDeclarationSyntax> Declarations() => _type.DeclaringSyntaxReferences

@@ -12,6 +12,7 @@ internal static class PersistenceMetadataNames
 
     internal const string Repository = DomainLibrary + "Abstractions.IRepository`2";
     internal const string AggregateRoot = DomainLibrary + "AggregateRoots.IAggregateRoot";
+    internal const string Entity = DomainLibrary + "Entities.IEntity";
     internal const string ReadRepository = App + "Persistence.IReadRepository`1";
     internal const string ReadModel = App + "Querying.IReadModel";
     internal const string Pagination = App + "Querying.Pagination.PaginationResult`1";

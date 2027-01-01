@@ -36,31 +36,43 @@ internal sealed partial class PersistenceDeclarations
 
         if (reads.Length != 0 && module.HasDomain)
         {
-            var feature = GetReadFeature();
-            if (feature is null)
+            if (GetReadRepositoryTarget() is not { } target)
             {
                 Report(PersistenceRules.ReadRepositoryName, declaration,
-                    $"Read repository '{_type.Name}' must correspond to one aggregate root in '{module.ModuleName}'.");
+                    $"Read repository '{_type.Name}' must correspond to an aggregate or one of its child collections in '{module.ModuleName}'.");
                 return;
             }
 
-            CheckName(declaration, PersistenceRules.ReadRepositoryName, feature + ReadRepositorySuffix, checkFile: true,
+            CheckName(declaration, PersistenceRules.ReadRepositoryName, target.Name, checkFile: true,
                 canRename: writes.Length == 0);
-            CheckLocation(declaration, PersistenceRules.ReadRepositoryLocation, [Feature(feature, PersistenceConventions.ReadDirectory)]);
+            CheckLocation(declaration, PersistenceRules.ReadRepositoryLocation, [Feature(target.Feature, PersistenceConventions.ReadDirectory)]);
         }
     }
 
-    private string? GetReadFeature()
+    private (string Feature, string Name)? GetReadRepositoryTarget()
     {
-        if (module.BaseType(_type, PersistenceMetadataNames.EfReadRepository) is { } repository
-            && module.ReadFeature(repository.TypeArguments[2]) is { } readFeature)
+        if (module.BaseType(_type, PersistenceMetadataNames.EfReadRepository) is { } repository)
         {
-            return readFeature;
+            var databaseModel = repository.TypeArguments[2];
+            var children = module.ChildReadTargets(databaseModel).ToArray();
+            if (children.Length > 0)
+            {
+                var matches = children.Where(child => HasReadContract(child.RepositoryStem)).Take(2).ToArray();
+                return matches.Length == 1 ? (matches[0].Feature, matches[0].RepositoryStem + ReadRepositorySuffix) : null;
+            }
+
+            if (module.ReadFeature(databaseModel) is { } readFeature)
+            {
+                return (readFeature, readFeature + ReadRepositorySuffix);
+            }
         }
 
         var features = module.Aggregates.Select(type => PersistenceModule.Pluralize(type.Name))
-            .Where(feature => _type.AllInterfaces.Any(contract => contract.Name == InterfacePrefix + feature + ReadRepositorySuffix))
+            .Where(HasReadContract)
             .Take(2).ToArray();
-        return features.Length == 1 ? features[0] : null;
+        return features.Length == 1 ? (features[0], features[0] + ReadRepositorySuffix) : null;
     }
+
+    private bool HasReadContract(string stem) =>
+        _type.AllInterfaces.Any(contract => contract.Name == InterfacePrefix + stem + ReadRepositorySuffix);
 }

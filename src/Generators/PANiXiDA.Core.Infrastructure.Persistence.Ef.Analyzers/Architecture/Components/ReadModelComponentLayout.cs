@@ -68,9 +68,9 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
         }
 
         if (!generated && PersistenceSymbols.IsDefinition(contract, _mapper) && module.HasDomain
-            && module.ReadFeature(contract.TypeArguments[1]) != slice.Feature)
+            && !MapsToFeature(contract.TypeArguments[1], slice.Feature))
         {
-            return $"'{component.Name}' maps '{contract.TypeArguments[1]}', which must correspond to an aggregate root for '{slice.Feature}' in '{module.ModuleName}'.";
+            return $"'{component.Name}' maps '{contract.TypeArguments[1]}', which must correspond to the aggregate or one of its children for '{slice.Feature}' in '{module.ModuleName}'.";
         }
 
         var expected = module.AssemblyName + PersistenceConventions.NamespaceSeparator
@@ -83,6 +83,9 @@ internal sealed class ReadModelComponentLayout(PersistenceModule module)
         return directory is not null && !slice.Directory.SequenceEqual(directory, StringComparer.OrdinalIgnoreCase)
             ? $"'{component.Name}' must be declared in '{string.Join("/", slice.Directory)}'." : null;
     }
+
+    private bool MapsToFeature(ITypeSymbol model, string feature) =>
+        (module.ChildReadTargets(model).Select(child => child.Feature).FirstOrDefault() ?? module.ReadFeature(model)) == feature;
 
     private bool IsComponentContract(INamedTypeSymbol contract) =>
         PersistenceSymbols.IsDefinition(contract, _mapper) || PersistenceSymbols.IsDefinition(contract, _sorting);
