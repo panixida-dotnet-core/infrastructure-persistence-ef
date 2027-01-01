@@ -5,17 +5,19 @@ namespace PANiXiDA.Core.Infrastructure.Persistence.Ef.Analyzers.UnitTests;
 public sealed partial class LayoutTests
 {
     [Theory(DisplayName = "Typed child repositories and mappers follow the owning aggregate read slice")]
-    [InlineData("Products", "ProductVariants", "Variant", false, false)]
-    [InlineData("Products", "ProductAlternateVariants", "Variant", false, false)]
-    [InlineData("Products", "ProductLabels", "Variant", true, false)]
-    [InlineData("OtherProducts", "ProductVariants", "Variant", false, true)]
-    [InlineData("Products", "ProductVariants", "Orphan", true, true)]
-    [InlineData("Products", "ProductAbstractVariants", "AbstractVariant", true, true)]
-    [InlineData("Products", "ProductCatalogVariants", "CatalogVariant", true, true)]
-    [InlineData("Products", "ProductMisplacedVariants", "MisplacedVariant", true, true)]
-    [InlineData("Products", "ProductGlobalVariants", "GlobalVariant", true, true)]
-    [InlineData("Catalogs", "CatalogVariants", "CatalogVariant", false, false)]
-    public async Task ChildReadRepositoryLayout(string feature, string repository, string entity, bool naming, bool mapper)
+    [InlineData("Products", "Products", "ProductVariants", "Variant", false, false)]
+    [InlineData("Products", "Products", "ProductAlternateVariants", "Variant", false, false)]
+    [InlineData("Products", "Products", "ProductLabels", "Variant", true, false)]
+    [InlineData("OtherProducts", "Products", "ProductVariants", "Variant", false, true)]
+    [InlineData("Products", "Products", "ProductVariants", "Orphan", true, true)]
+    [InlineData("Products", "Products", "ProductAbstractVariants", "AbstractVariant", true, true)]
+    [InlineData("Products", "Products", "ProductCatalogVariants", "CatalogVariant", true, true)]
+    [InlineData("Products", "Products", "ProductMisplacedVariants", "MisplacedVariant", true, true)]
+    [InlineData("Products", "Products", "ProductGlobalVariants", "GlobalVariant", true, true)]
+    [InlineData("Catalogs", "Catalogs", "CatalogVariants", "CatalogVariant", false, false)]
+    [InlineData("Products", "Catalogs", "ProductVariants", "Variant", true, true)]
+    [InlineData("Catalogs", "Catalogs", "CatalogVariantOptions", "Variant", false, false)]
+    public async Task ChildReadRepositoryLayout(string feature, string databaseFeature, string repository, string entity, bool naming, bool mapper)
     {
         var domain = PersistenceWorkspace.CompileReference("Sample.Game.Domain", """
             using System.Collections.Generic;
@@ -25,6 +27,7 @@ public sealed partial class LayoutTests
             using Sample.Game.Domain.Catalogs.Entities.CatalogVariants;
             using Sample.Game.Domain.Products;
             using Sample.Game.Domain.Products.Entities.Variants;
+            using CatalogItemVariant = Sample.Game.Domain.Catalogs.Entities.Variants.Variant;
 
             namespace Sample.Game.Domain.Products
             {
@@ -61,12 +64,18 @@ public sealed partial class LayoutTests
                 public sealed class Catalog() : AggregateRoot<Id>(default)
                 {
                     public IReadOnlyCollection<CatalogVariant> Variants => [];
+                    public IReadOnlyCollection<CatalogItemVariant> VariantOptions => [];
                 }
             }
 
             namespace Sample.Game.Domain.Catalogs.Entities.CatalogVariants
             {
                 public sealed class CatalogVariant() : Entity<Id>(default);
+            }
+
+            namespace Sample.Game.Domain.Catalogs.Entities.Variants
+            {
+                public sealed class Variant() : Entity<Id>(default);
             }
 
             public sealed class GlobalVariant() : Entity<Id>(default);
@@ -81,15 +90,17 @@ public sealed partial class LayoutTests
                 public sealed record DetailsReadModel : PANiXiDA.Core.Application.Querying.IReadModel;
             }
             """);
+        var databaseNamespace = $"Sample.Game.Infrastructure.Persistence.Features.{databaseFeature}.Read.DbModels";
 
         var diagnostics = await PersistenceWorkspace.AnalyzeAsync(
             [
                 ($"Persistence/Features/{feature}/Read/{repository}ReadRepository.cs", $$"""
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read;
                     using Sample.Game.Application.Products.Abstractions;
+                    using DatabaseModel = {{databaseNamespace}}.{{entity}}ReadDbModel;
                     namespace Sample.Game.Infrastructure.Persistence.Features.{{feature}}.Read;
                     public sealed class {{repository}}ReadRepository(Core.GameReadDbContext context)
-                        : EfReadRepository<Core.GameReadDbContext, int, DbModels.{{entity}}ReadDbModel>(context), I{{repository}}ReadRepository;
+                        : EfReadRepository<Core.GameReadDbContext, int, DatabaseModel>(context), I{{repository}}ReadRepository;
                     """),
                 ("Persistence/Core/GameReadDbContext.cs", """
                     using Microsoft.EntityFrameworkCore;
@@ -98,19 +109,20 @@ public sealed partial class LayoutTests
                     public sealed class GameReadDbContext(DbContextOptions<GameReadDbContext> options)
                         : ReadDbContext<GameReadDbContext>(options);
                     """),
-                ($"Persistence/Features/{feature}/Read/DbModels/{entity}ReadDbModel.cs", $$"""
+                ($"Persistence/Features/{databaseFeature}/Read/DbModels/{entity}ReadDbModel.cs", $$"""
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Models;
-                    namespace Sample.Game.Infrastructure.Persistence.Features.{{feature}}.Read.DbModels;
+                    namespace {{databaseNamespace}};
                     public sealed class {{entity}}ReadDbModel : ReadDbModel<int>;
                     """),
                 ($"Persistence/Features/{feature}/Read/Details/DetailsReadModelMapper.cs", $$"""
                     using System.Linq;
                     using PANiXiDA.Core.Infrastructure.Persistence.Ef.Read.Mapping;
                     using Sample.Game.Application.{{feature}}.Read.Details;
+                    using DatabaseModel = {{databaseNamespace}}.{{entity}}ReadDbModel;
                     namespace Sample.Game.Infrastructure.Persistence.Features.{{feature}}.Read.Details;
-                    internal sealed class DetailsReadModelMapper : IReadModelMapper<int, DbModels.{{entity}}ReadDbModel, DetailsReadModel>
+                    internal sealed class DetailsReadModelMapper : IReadModelMapper<int, DatabaseModel, DetailsReadModel>
                     {
-                        public static IQueryable<DetailsReadModel> ProjectTo(IQueryable<DbModels.{{entity}}ReadDbModel> input) => throw new System.Exception();
+                        public static IQueryable<DetailsReadModel> ProjectTo(IQueryable<DatabaseModel> input) => throw new System.Exception();
                     }
                     """),
             ], references: [application, domain]);

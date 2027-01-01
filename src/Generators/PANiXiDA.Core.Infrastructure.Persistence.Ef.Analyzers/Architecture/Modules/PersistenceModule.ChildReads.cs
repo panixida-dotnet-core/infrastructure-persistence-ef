@@ -9,8 +9,18 @@ internal sealed partial class PersistenceModule
 {
     private const string EntitiesNamespaceSegment = "Entities";
 
-    internal IEnumerable<(string Feature, string RepositoryStem, string ModelName)> ChildReadTargets(ITypeSymbol databaseModel) =>
-        _childReadTargets.Value.Where(target => target.ModelName == databaseModel.Name);
+    internal IEnumerable<(string Feature, string RepositoryStem, string ModelName)> ChildReadTargets(ITypeSymbol databaseModel)
+    {
+        var modelNamespace = databaseModel.ContainingNamespace.ToDisplayString();
+        return _childReadTargets.Value.Where(target => target.ModelName == databaseModel.Name
+            && modelNamespace == string.Join(PersistenceConventions.NamespaceSeparator,
+                AssemblyName,
+                PersistenceConventions.PersistenceDirectory,
+                PersistenceConventions.FeaturesDirectory,
+                target.Feature,
+                PersistenceConventions.ReadDirectory,
+                PersistenceConventions.DbModelsDirectory));
+    }
 
     private IEnumerable<(string Feature, string RepositoryStem, string ModelName)> DiscoverChildReadTargets(INamedTypeSymbol aggregate)
     {

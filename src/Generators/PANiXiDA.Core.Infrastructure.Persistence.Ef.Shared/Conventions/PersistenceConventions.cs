@@ -10,6 +10,7 @@ internal static class PersistenceConventions
     internal const string FeaturesDirectory = "Features";
     internal const string CoreDirectory = "Core";
     internal const string ReadDirectory = "Read";
+    internal const string DbModelsDirectory = "DbModels";
     internal const string WriteDirectory = "Write";
     internal const string MigrationsDirectory = "Migrations";
     internal const string CSharpExtension = ".cs";
